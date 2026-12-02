@@ -1,0 +1,1000 @@
+import { updateMediaSession, clearMediaSession } from "./mobile.js?v=1";
+
+// Motor universal de reproducción:
+// - Radio en directo (MP3/AAC/HLS)
+// - Canciones y Playlists Solo Audio (YouTube IFrame API oculto, sin ventana de vídeo)
+// - TV / IPTV / VOD (HLS/MPEG-TS/MP4)
+// - Vídeos de YouTube (visor de vídeo)
+
+let hlsVideoInstance = null;
+let hlsAudioInstance = null;
+let mpegtsInstance = null;
+let hlsLibPromise = null;
+let mpegtsLibPromise = null;
+
+function loadExternalScript(src) {
+  return new Promise((resolve) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.async = true;
+    s.onload = () => resolve(true);
+    s.onerror = () => resolve(false);
+    document.head.appendChild(s);
+  });
+}
+
+async function ensureHlsLib() {
+  if (window.Hls) return window.Hls;
+  if (!hlsLibPromise) {
+    hlsLibPromise = loadExternalScript("https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js");
+  }
+  await hlsLibPromise;
+  return window.Hls || null;
+}
+
+async function ensureMpegtsLib() {
+  if (window.mpegts) return window.mpegts;
+  if (!mpegtsLibPromise) {
+    mpegtsLibPromise = loadExternalScript("https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.min.js");
+  }
+  await mpegtsLibPromise;
+  return window.mpegts || null;
+}
+
+// YouTube Solo Audio (reproductor oculto controlado por API)
+let ytApiPromise = null;
+let ytAudioPlayer = null;
+let ytAudioReady = false;
+let ytProgressTimer = null;
+let ytAudioQueue = [];
+let ytAudioIndex = -1;
+let ytShuffle = false;
+let ytRepeat = false;
+let isSeeking = false;
+
+let currentAudioMode = null; // "radio" | "music" | null
+let musicEngine = "html5"; // "html5" (audio directo /api/yt-audio) | "youtube" (IFrame fallback)
+let consecutiveMusicErrors = 0;
+let currentAudioItem = null;
+let currentVideoItem = null;
+let currentVideoOptions = [];
+let currentVideoOptionIdx = 0;
+let useProxyForVideo = true;
+let audioAttemptFallback = false;
+
+let callbacks = {
+  isFavorite: () => false,
+  toggleFavorite: () => false,
+  addRecent: () => {},
+  toast: () => {},
+  onPlaybackChange: () => {},
+  onAddToPlaylist: () => {},
+};
+
+const els = {
+  // Video overlay
+  videoOverlay: document.getElementById("videoOverlay"),
+  videoTitle: document.getElementById("videoTitle"),
+  videoSubtitle: document.getElementById("videoSubtitle"),
+  videoLiveBadge: document.getElementById("videoLiveBadge"),
+  videoSourceSelect: document.getElementById("videoSourceSelect"),
+  videoAddPlaylistBtn: document.getElementById("videoAddPlaylistBtn"),
+  videoFavBtn: document.getElementById("videoFavBtn"),
+  videoMinimizeBtn: document.getElementById("videoMinimizeBtn"),
+  videoCloseBtn: document.getElementById("videoCloseBtn"),
+  html5Video: document.getElementById("html5Video"),
+  youtubeContainer: document.getElementById("youtubeContainer"),
+  videoStatusOverlay: document.getElementById("videoStatusOverlay"),
+  videoStatusText: document.getElementById("videoStatusText"),
+  videoErrorActions: document.getElementById("videoErrorActions"),
+  videoRetryBtn: document.getElementById("videoRetryBtn"),
+  videoDirectFallbackBtn: document.getElementById("videoDirectFallbackBtn"),
+  openNowPlayingBtn: document.getElementById("openNowPlayingBtn"),
+
+  // Audio bar
+  audioBar: document.getElementById("audioBar"),
+  html5Audio: document.getElementById("html5Audio"),
+  ytAudioHost: document.getElementById("ytAudioHost"),
+  audioCover: document.getElementById("audioCover"),
+  audioTitle: document.getElementById("audioTitle"),
+  audioSubtitle: document.getElementById("audioSubtitle"),
+  audioEq: document.getElementById("audioEq"),
+  audioShuffleBtn: document.getElementById("audioShuffleBtn"),
+  audioPrevBtn: document.getElementById("audioPrevBtn"),
+  audioPlayPauseBtn: document.getElementById("audioPlayPauseBtn"),
+  audioNextBtn: document.getElementById("audioNextBtn"),
+  audioRepeatBtn: document.getElementById("audioRepeatBtn"),
+  audioRetryBtn: document.getElementById("audioRetryBtn"),
+  audioAddPlaylistBtn: document.getElementById("audioAddPlaylistBtn"),
+  audioFavBtn: document.getElementById("audioFavBtn"),
+  audioProgressWrap: document.getElementById("audioProgressWrap"),
+  audioCurrentTime: document.getElementById("audioCurrentTime"),
+  audioSeek: document.getElementById("audioSeek"),
+  audioDuration: document.getElementById("audioDuration"),
+  audioVolume: document.getElementById("audioVolume"),
+  audioCloseBtn: document.getElementById("audioCloseBtn"),
+};
+
+function formatTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const s = Math.floor(sec);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? "0" : ""}${r}`;
+}
+
+function loadYouTubeIframeAPI() {
+  if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = new Promise((resolve) => {
+    if (window.YT && window.YT.Player) {
+      resolve(window.YT);
+      return;
+    }
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof prev === "function") prev();
+      resolve(window.YT);
+    };
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(tag);
+  });
+  return ytApiPromise;
+}
+
+async function ensureYtAudioPlayer() {
+  const YT = await loadYouTubeIframeAPI();
+  if (ytAudioPlayer && ytAudioReady) return ytAudioPlayer;
+
+  return new Promise((resolve) => {
+    els.ytAudioHost.innerHTML = `<div id="ytAudioMount"></div>`;
+    const isSecureOrigin =
+      window.location.protocol === "https:" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+    const playerVars = {
+      autoplay: 1,
+      controls: 0,
+      disablekb: 1,
+      fs: 0,
+      rel: 0,
+      playsinline: 1,
+    };
+    if (isSecureOrigin) {
+      playerVars.origin = window.location.origin;
+    }
+    ytAudioPlayer = new YT.Player("ytAudioMount", {
+      height: "160",
+      width: "240",
+      playerVars,
+      events: {
+        onReady: () => {
+          ytAudioReady = true;
+          ytAudioPlayer.setVolume(Math.round(parseFloat(els.audioVolume.value) * 100));
+          resolve(ytAudioPlayer);
+        },
+        onStateChange: (event) => {
+          if (currentAudioMode !== "music" || musicEngine !== "youtube") return;
+          const st = event.data;
+          if (st === YT.PlayerState.PLAYING) {
+            consecutiveMusicErrors = 0;
+            els.audioPlayPauseBtn.textContent = "⏸";
+            els.audioEq.classList.remove("paused");
+            if (currentAudioItem) {
+              els.audioSubtitle.textContent = currentAudioItem.subtitle;
+            }
+            startYtProgressPolling();
+          } else if (st === YT.PlayerState.PAUSED) {
+            els.audioPlayPauseBtn.textContent = "▶";
+            els.audioEq.classList.add("paused");
+          } else if (st === YT.PlayerState.BUFFERING) {
+            els.audioSubtitle.textContent = "Cargando audio...";
+          } else if (st === YT.PlayerState.ENDED) {
+            playNextAudioTrack(true);
+          }
+        },
+        onError: () => {
+          if (currentAudioMode !== "music" || musicEngine !== "youtube") return;
+          consecutiveMusicErrors += 1;
+          if (ytAudioQueue.length > 1 && consecutiveMusicErrors < ytAudioQueue.length) {
+            callbacks.toast("No se pudo reproducir esta pista; probando la siguiente...");
+            playNextAudioTrack(true);
+          } else {
+            els.audioSubtitle.textContent = "Pista no disponible para reproducción externa";
+            els.audioPlayPauseBtn.textContent = "▶";
+            els.audioEq.classList.add("paused");
+          }
+        },
+      },
+    });
+  });
+}
+
+function startYtProgressPolling() {
+  stopYtProgressPolling();
+  ytProgressTimer = setInterval(() => {
+    if (!ytAudioPlayer || !ytAudioReady || currentAudioMode !== "music" || isSeeking) return;
+    try {
+      const cur = ytAudioPlayer.getCurrentTime() || 0;
+      const dur = ytAudioPlayer.getDuration() || 0;
+      els.audioCurrentTime.textContent = formatTime(cur);
+      els.audioDuration.textContent = formatTime(dur);
+      if (dur > 0) {
+        els.audioSeek.max = String(Math.floor(dur));
+        els.audioSeek.value = String(Math.floor(cur));
+      }
+    } catch (_) {}
+  }, 500);
+}
+
+function stopYtProgressPolling() {
+  if (ytProgressTimer) {
+    clearInterval(ytProgressTimer);
+    ytProgressTimer = null;
+  }
+}
+
+export function initPlayer(cbs) {
+  callbacks = { ...callbacks, ...cbs };
+
+  // Eventos de barra de Audio (Radio + Música Solo Audio)
+  els.audioPlayPauseBtn.addEventListener("click", () => {
+    if (!currentAudioItem) return;
+    if (currentAudioMode === "music" && musicEngine === "youtube" && ytAudioPlayer && ytAudioReady) {
+      const st = ytAudioPlayer.getPlayerState();
+      if (st === 1) ytAudioPlayer.pauseVideo();
+      else ytAudioPlayer.playVideo();
+      return;
+    }
+    if (els.html5Audio.paused) {
+      els.html5Audio.play().catch(() => {});
+    } else {
+      els.html5Audio.pause();
+    }
+  });
+
+  els.audioPrevBtn.addEventListener("click", () => {
+    if (currentAudioMode === "music") playPrevAudioTrack();
+  });
+
+  els.audioNextBtn.addEventListener("click", () => {
+    if (currentAudioMode === "music") playNextAudioTrack(false);
+  });
+
+  els.audioShuffleBtn.addEventListener("click", () => {
+    ytShuffle = !ytShuffle;
+    els.audioShuffleBtn.classList.toggle("toggle-active", ytShuffle);
+    callbacks.toast(ytShuffle ? "Modo aleatorio activado" : "Modo aleatorio desactivado");
+  });
+
+  els.audioRepeatBtn.addEventListener("click", () => {
+    ytRepeat = !ytRepeat;
+    els.audioRepeatBtn.classList.toggle("toggle-active", ytRepeat);
+    callbacks.toast(ytRepeat ? "Repetir lista activado" : "Repetir lista desactivado");
+  });
+
+  els.audioSeek.addEventListener("input", () => {
+    isSeeking = true;
+    els.audioCurrentTime.textContent = formatTime(parseFloat(els.audioSeek.value));
+  });
+
+  els.audioSeek.addEventListener("change", () => {
+    isSeeking = false;
+    const targetSec = parseFloat(els.audioSeek.value);
+    if (currentAudioMode === "music") {
+      if (musicEngine === "html5") {
+        if (Number.isFinite(targetSec)) {
+          try { els.html5Audio.currentTime = targetSec; } catch (_) {}
+        }
+      } else if (ytAudioPlayer && ytAudioReady) {
+        ytAudioPlayer.seekTo(targetSec, true);
+      }
+    }
+  });
+
+  els.audioRetryBtn.addEventListener("click", () => {
+    if (!currentAudioItem || currentAudioMode !== "radio") return;
+    audioAttemptFallback = !audioAttemptFallback;
+    callbacks.toast("Reconectando emisora...");
+    startRadioStream(currentAudioItem, audioAttemptFallback);
+  });
+
+  els.audioAddPlaylistBtn.addEventListener("click", () => {
+    if (!currentAudioItem || !currentAudioItem.videoId) return;
+    callbacks.onAddToPlaylist({
+      videoId: currentAudioItem.videoId,
+      title: currentAudioItem.name,
+      channel: currentAudioItem.channel || "",
+      duration: currentAudioItem.duration || "",
+      thumbnail: currentAudioItem.thumbnail || "",
+      audioOnly: true,
+    });
+  });
+
+  els.audioFavBtn.addEventListener("click", () => {
+    if (!currentAudioItem) return;
+    const isFav = callbacks.toggleFavorite(currentAudioItem);
+    updateFavButton(els.audioFavBtn, isFav);
+  });
+
+  els.audioVolume.addEventListener("input", () => {
+    const v = parseFloat(els.audioVolume.value);
+    els.html5Audio.volume = v;
+    if (ytAudioPlayer && ytAudioReady) {
+      ytAudioPlayer.setVolume(Math.round(v * 100));
+    }
+  });
+  els.html5Audio.volume = parseFloat(els.audioVolume.value);
+
+  els.audioCloseBtn.addEventListener("click", stopAudio);
+
+  els.html5Audio.addEventListener("play", () => {
+    if (currentAudioMode === "radio") {
+      els.audioPlayPauseBtn.textContent = "⏸";
+      els.audioEq.classList.remove("paused");
+    } else if (currentAudioMode === "music" && musicEngine === "html5") {
+      consecutiveMusicErrors = 0;
+      els.audioPlayPauseBtn.textContent = "⏸";
+      els.audioEq.classList.remove("paused");
+      if (currentAudioItem) {
+        els.audioSubtitle.textContent = currentAudioItem.subtitle;
+      }
+    }
+  });
+
+  els.html5Audio.addEventListener("pause", () => {
+    if (currentAudioMode === "radio" || (currentAudioMode === "music" && musicEngine === "html5")) {
+      els.audioPlayPauseBtn.textContent = "▶";
+      els.audioEq.classList.add("paused");
+    }
+  });
+
+  els.html5Audio.addEventListener("loadedmetadata", () => {
+    if (currentAudioMode !== "music" || musicEngine !== "html5") return;
+    const dur = els.html5Audio.duration;
+    if (Number.isFinite(dur) && dur > 0) {
+      els.audioDuration.textContent = formatTime(dur);
+      els.audioSeek.max = String(Math.floor(dur));
+    }
+  });
+
+  els.html5Audio.addEventListener("timeupdate", () => {
+    if (currentAudioMode !== "music" || musicEngine !== "html5" || isSeeking) return;
+    const cur = els.html5Audio.currentTime || 0;
+    const dur = els.html5Audio.duration || 0;
+    els.audioCurrentTime.textContent = formatTime(cur);
+    if (Number.isFinite(dur) && dur > 0) {
+      els.audioDuration.textContent = formatTime(dur);
+      els.audioSeek.max = String(Math.floor(dur));
+      els.audioSeek.value = String(Math.floor(cur));
+    }
+  });
+
+  els.html5Audio.addEventListener("ended", () => {
+    if (currentAudioMode === "music" && musicEngine === "html5") {
+      playNextAudioTrack(true);
+    }
+  });
+
+  els.html5Audio.addEventListener("error", () => {
+    if (!currentAudioItem) return;
+    if (currentAudioMode === "radio") {
+      if (!audioAttemptFallback) {
+        audioAttemptFallback = true;
+        startRadioStream(currentAudioItem, true);
+      } else {
+        els.audioSubtitle.textContent = "Señal no disponible — pulsa ↻ para reintentar";
+        els.audioEq.classList.add("paused");
+      }
+      return;
+    }
+    if (currentAudioMode === "music" && musicEngine === "html5") {
+      // Fallback automático al reproductor YouTube IFrame si el stream directo falla
+      startYtIframeFallback(currentAudioItem);
+    }
+  });
+
+  // Eventos de Vídeo
+  els.videoCloseBtn.addEventListener("click", stopVideo);
+
+  els.videoMinimizeBtn.addEventListener("click", () => {
+    els.videoOverlay.classList.toggle("minimized");
+  });
+
+  els.openNowPlayingBtn.addEventListener("click", () => {
+    if (currentVideoItem) {
+      els.videoOverlay.classList.remove("hidden");
+      els.videoOverlay.classList.remove("minimized");
+    }
+  });
+
+  els.videoAddPlaylistBtn.addEventListener("click", () => {
+    if (!currentVideoItem || !currentVideoItem.videoId) return;
+    callbacks.onAddToPlaylist({
+      videoId: currentVideoItem.videoId,
+      title: currentVideoItem.name,
+      channel: currentVideoItem.subtitle || "",
+      duration: "",
+      thumbnail: currentVideoItem.thumbnail || "",
+      audioOnly: true,
+    });
+  });
+
+  els.videoFavBtn.addEventListener("click", () => {
+    if (!currentVideoItem) return;
+    const isFav = callbacks.toggleFavorite(currentVideoItem);
+    updateFavButton(els.videoFavBtn, isFav);
+  });
+
+  els.videoSourceSelect.addEventListener("change", () => {
+    currentVideoOptionIdx = parseInt(els.videoSourceSelect.value, 10) || 0;
+    useProxyForVideo = true;
+    loadCurrentVideoOption();
+  });
+
+  els.videoRetryBtn.addEventListener("click", () => {
+    loadCurrentVideoOption();
+  });
+
+  els.videoDirectFallbackBtn.addEventListener("click", () => {
+    useProxyForVideo = !useProxyForVideo;
+    els.videoDirectFallbackBtn.textContent = useProxyForVideo ? "Probar sin proxy" : "Probar con proxy";
+    loadCurrentVideoOption();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !els.videoOverlay.classList.contains("hidden") && !els.videoOverlay.classList.contains("minimized")) {
+      els.videoOverlay.classList.add("minimized");
+    }
+  });
+}
+
+function updateFavButton(btn, isFav) {
+  btn.textContent = isFav ? "★" : "☆";
+  btn.classList.toggle("fav-active", isFav);
+}
+
+function proxyUrl(url) {
+  if (!url) return "";
+  if (url.startsWith("/api/proxy")) return url;
+  return `/api/proxy?url=${encodeURIComponent(url)}`;
+}
+
+function setAudioBarUI(mode) {
+  const isMusic = mode === "music";
+  els.audioShuffleBtn.classList.toggle("hidden", !isMusic);
+  els.audioPrevBtn.classList.toggle("hidden", !isMusic);
+  els.audioNextBtn.classList.toggle("hidden", !isMusic);
+  els.audioRepeatBtn.classList.toggle("hidden", !isMusic);
+  els.audioProgressWrap.classList.toggle("hidden", !isMusic);
+  els.audioAddPlaylistBtn.classList.toggle("hidden", !isMusic);
+  els.audioRetryBtn.classList.toggle("hidden", isMusic);
+}
+
+// ---------------------------------------------------------------------------
+// DETENER AUDIO (RADIO O MÚSICA)
+// ---------------------------------------------------------------------------
+
+export function stopAudio() {
+  // Ocultar y colapsar la UI de inmediato para evitar bloqueos en iOS Safari
+  currentAudioMode = null;
+  currentAudioItem = null;
+  els.audioBar.classList.remove("expanded");
+  els.audioBar.classList.add("hidden");
+  document.body.classList.remove("player-sheet-open", "has-active-audio");
+
+  stopYtProgressPolling();
+  if (hlsAudioInstance) {
+    try {
+      hlsAudioInstance.destroy();
+    } catch (_) {}
+    hlsAudioInstance = null;
+  }
+  try {
+    els.html5Audio.pause();
+    els.html5Audio.removeAttribute("src");
+    els.html5Audio.src = "";
+  } catch (_) {}
+
+  if (ytAudioPlayer && ytAudioReady) {
+    try {
+      ytAudioPlayer.stopVideo();
+    } catch (_) {}
+  }
+
+  clearMediaSession();
+  callbacks.onPlaybackChange(null);
+}
+
+// ---------------------------------------------------------------------------
+// RADIO EN DIRECTO
+// ---------------------------------------------------------------------------
+
+export function playRadio(station) {
+  if (currentVideoItem) stopVideo();
+  stopYtProgressPolling();
+  if (ytAudioPlayer && ytAudioReady) {
+    try {
+      ytAudioPlayer.stopVideo();
+    } catch (_) {}
+  }
+
+  const item = {
+    favKey: `radio:${station.id || station.stream}`,
+    kind: "radio",
+    id: station.id,
+    name: station.name,
+    subtitle: station.groupName || (station.tags && station.tags.slice(0, 2).join(" · ")) || "Radio en directo",
+    stream: station.stream,
+    fallback: station.fallback || "",
+    logo: station.logo || "",
+    color: station.color || "#6366f1",
+  };
+
+  currentAudioMode = "radio";
+  currentAudioItem = item;
+  audioAttemptFallback = false;
+
+  setAudioBarUI("radio");
+  els.audioBar.classList.remove("hidden");
+  document.body.classList.add("has-active-audio");
+  els.audioTitle.textContent = item.name;
+  els.audioSubtitle.textContent = "Conectando...";
+  if (item.logo) {
+    els.audioCover.innerHTML = `<img src="${item.logo}" alt="" onerror="this.parentElement.textContent='📻'"/>`;
+  } else {
+    els.audioCover.style.background = item.color;
+    els.audioCover.textContent = item.name.slice(0, 2).toUpperCase();
+  }
+
+  updateFavButton(els.audioFavBtn, callbacks.isFavorite(item.favKey));
+  updateMediaSession(item, {
+    isPlaying: true,
+    onPlay: () => els.html5Audio.play().catch(() => {}),
+    onPause: () => els.html5Audio.pause(),
+  });
+  callbacks.addRecent(item);
+  callbacks.onPlaybackChange(item);
+
+  startRadioStream(item, false);
+}
+
+async function startRadioStream(item, useFallback) {
+  if (hlsAudioInstance) {
+    hlsAudioInstance.destroy();
+    hlsAudioInstance = null;
+  }
+
+  const rawUrl = useFallback && item.fallback ? item.fallback : item.stream;
+  const isHls = rawUrl.toLowerCase().includes(".m3u8");
+  const finalUrl = isHls || useFallback ? proxyUrl(rawUrl) : rawUrl;
+
+  els.audioSubtitle.textContent = item.subtitle;
+
+  const canNativeHls = !!els.html5Audio.canPlayType("application/vnd.apple.mpegurl");
+  if (isHls && !canNativeHls) {
+    const Hls = await ensureHlsLib();
+    if (currentAudioItem !== item) return;
+    if (Hls && Hls.isSupported()) {
+      hlsAudioInstance = new Hls({ enableWorker: true, lowLatencyMode: true });
+      hlsAudioInstance.loadSource(proxyUrl(rawUrl));
+      hlsAudioInstance.attachMedia(els.html5Audio);
+      hlsAudioInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+        els.html5Audio.play().catch(() => {});
+      });
+      hlsAudioInstance.on(Hls.Events.ERROR, (_, data) => {
+        if (data.fatal && !useFallback) {
+          audioAttemptFallback = true;
+          startRadioStream(item, true);
+        }
+      });
+      return;
+    }
+  }
+
+  els.html5Audio.src = finalUrl;
+  els.html5Audio.play().catch(() => {
+    if (!useFallback) {
+      audioAttemptFallback = true;
+      startRadioStream(item, true);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// CANCIONES Y PLAYLISTS (SOLO AUDIO, SIN VÍDEO)
+// ---------------------------------------------------------------------------
+
+export async function playAudioTrack(track, playlistTracks = null, startIndex = 0) {
+  if (currentVideoItem) stopVideo();
+  if (hlsAudioInstance) {
+    hlsAudioInstance.destroy();
+    hlsAudioInstance = null;
+  }
+  els.html5Audio.pause();
+  els.html5Audio.removeAttribute("src");
+
+  consecutiveMusicErrors = 0;
+  if (Array.isArray(playlistTracks) && playlistTracks.length > 0) {
+    ytAudioQueue = playlistTracks.slice();
+    ytAudioIndex = Math.max(0, Math.min(startIndex, ytAudioQueue.length - 1));
+  } else {
+    ytAudioQueue = [track];
+    ytAudioIndex = 0;
+  }
+
+  const active = ytAudioQueue[ytAudioIndex] || track;
+  await startYtAudioTrack(active);
+}
+
+async function startYtAudioTrack(track) {
+  stopYtProgressPolling();
+  if (ytAudioPlayer && ytAudioReady) {
+    try {
+      ytAudioPlayer.stopVideo();
+    } catch (_) {}
+  }
+
+  const item = {
+    favKey: `music:${track.videoId}`,
+    kind: "music",
+    videoId: track.videoId,
+    name: track.title || track.name || "Canción",
+    subtitle: `${track.channel || "Música"}${track.duration ? ` · ${track.duration}` : ""} · Solo Audio`,
+    channel: track.channel || "",
+    duration: track.duration || "",
+    thumbnail: track.thumbnail || "",
+  };
+
+  currentAudioMode = "music";
+  musicEngine = "html5";
+  currentAudioItem = item;
+
+  setAudioBarUI("music");
+  els.audioBar.classList.remove("hidden");
+  document.body.classList.add("has-active-audio");
+  els.audioTitle.textContent = item.name;
+  els.audioSubtitle.textContent = "Cargando audio...";
+  els.audioPlayPauseBtn.textContent = "⏸";
+  els.audioEq.classList.remove("paused");
+  els.audioCurrentTime.textContent = "0:00";
+  els.audioDuration.textContent = item.duration || "0:00";
+  els.audioSeek.value = "0";
+
+  if (item.thumbnail) {
+    els.audioCover.innerHTML = `<img src="${item.thumbnail}" style="object-fit:cover;padding:0;background:#000;" alt="" onerror="this.parentElement.textContent='🎵'"/>`;
+  } else {
+    els.audioCover.style.background = "linear-gradient(135deg, #6366f1, #ec4899)";
+    els.audioCover.textContent = "🎵";
+  }
+
+  updateFavButton(els.audioFavBtn, callbacks.isFavorite(item.favKey));
+  updateMediaSession(item, {
+    isPlaying: true,
+    onPlay: () => {
+      if (musicEngine === "html5") els.html5Audio.play().catch(() => {});
+      else if (ytAudioPlayer && ytAudioReady) ytAudioPlayer.playVideo();
+    },
+    onPause: () => {
+      if (musicEngine === "html5") els.html5Audio.pause();
+      else if (ytAudioPlayer && ytAudioReady) ytAudioPlayer.pauseVideo();
+    },
+    onPrev: () => playPrevAudioTrack(),
+    onNext: () => playNextAudioTrack(false),
+  });
+  callbacks.addRecent(item);
+  callbacks.onPlaybackChange(item);
+
+  // 1) En iPhone/iPad (AVPlayer nativo) usar manifiesto HLS v7 fMP4 (/api/yt-hls.m3u8),
+  //    y en Android/Escritorio usar stream directo (/api/yt-audio) -> funciona 100% incluso con pantalla bloqueada
+  const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const supportsNativeHls = !!els.html5Audio.canPlayType("application/vnd.apple.mpegurl");
+  const directAudioUrl = (isAppleTouch && supportsNativeHls)
+    ? `/api/yt-hls.m3u8?v=${encodeURIComponent(item.videoId)}`
+    : `/api/yt-audio?v=${encodeURIComponent(item.videoId)}`;
+  els.html5Audio.src = directAudioUrl;
+  els.html5Audio.volume = parseFloat(els.audioVolume.value);
+  els.html5Audio.play().catch(() => {
+    // Si falla el arranque inmediato en HTML5, el evento 'error' o este catch pasan a YouTube IFrame
+    if (currentAudioItem === item && musicEngine === "html5" && els.html5Audio.error) {
+      startYtIframeFallback(item);
+    }
+  });
+}
+
+async function startYtIframeFallback(item) {
+  if (!item || currentAudioItem !== item || currentAudioMode !== "music") return;
+  musicEngine = "youtube";
+  try {
+    els.html5Audio.pause();
+    els.html5Audio.removeAttribute("src");
+  } catch (_) {}
+
+  els.audioSubtitle.textContent = "Conectando reproductor alternativo...";
+  try {
+    const player = await ensureYtAudioPlayer();
+    if (currentAudioItem !== item || currentAudioMode !== "music") return;
+    player.loadVideoById(item.videoId);
+    player.setVolume(Math.round(parseFloat(els.audioVolume.value) * 100));
+    player.playVideo();
+  } catch (err) {
+    els.audioSubtitle.textContent = "Pista no disponible en modo solo audio";
+    els.audioPlayPauseBtn.textContent = "▶";
+    els.audioEq.classList.add("paused");
+  }
+}
+
+function playNextAudioTrack(fromAutoEnd) {
+  if (!ytAudioQueue.length) return;
+  if (ytShuffle && ytAudioQueue.length > 1) {
+    let nextIdx = ytAudioIndex;
+    while (nextIdx === ytAudioIndex) {
+      nextIdx = Math.floor(Math.random() * ytAudioQueue.length);
+    }
+    ytAudioIndex = nextIdx;
+    startYtAudioTrack(ytAudioQueue[ytAudioIndex]);
+    return;
+  }
+
+  if (ytAudioIndex + 1 < ytAudioQueue.length) {
+    ytAudioIndex += 1;
+    startYtAudioTrack(ytAudioQueue[ytAudioIndex]);
+  } else if (ytRepeat) {
+    ytAudioIndex = 0;
+    startYtAudioTrack(ytAudioQueue[ytAudioIndex]);
+  } else if (!fromAutoEnd && ytAudioQueue.length > 0) {
+    ytAudioIndex = 0;
+    startYtAudioTrack(ytAudioQueue[ytAudioIndex]);
+  } else {
+    els.audioPlayPauseBtn.textContent = "▶";
+    els.audioEq.classList.add("paused");
+  }
+}
+
+function playPrevAudioTrack() {
+  if (!ytAudioQueue.length) return;
+  if (musicEngine === "html5") {
+    if ((els.html5Audio.currentTime || 0) > 4) {
+      els.html5Audio.currentTime = 0;
+      return;
+    }
+  } else if (ytAudioPlayer && ytAudioReady) {
+    try {
+      if ((ytAudioPlayer.getCurrentTime() || 0) > 4) {
+        ytAudioPlayer.seekTo(0, true);
+        return;
+      }
+    } catch (_) {}
+  }
+  ytAudioIndex = ytAudioIndex > 0 ? ytAudioIndex - 1 : ytAudioQueue.length - 1;
+  startYtAudioTrack(ytAudioQueue[ytAudioIndex]);
+}
+
+// ---------------------------------------------------------------------------
+// VÍDEO (TV ESPAÑA / IPTV / VOD)
+// ---------------------------------------------------------------------------
+
+function cleanupVideoEngines() {
+  if (hlsVideoInstance) {
+    hlsVideoInstance.destroy();
+    hlsVideoInstance = null;
+  }
+  if (mpegtsInstance) {
+    try {
+      mpegtsInstance.pause();
+      mpegtsInstance.unload();
+      mpegtsInstance.detachMediaElement();
+      mpegtsInstance.destroy();
+    } catch (_) {}
+    mpegtsInstance = null;
+  }
+  els.html5Video.pause();
+  els.html5Video.removeAttribute("src");
+  els.html5Video.load();
+  els.youtubeContainer.innerHTML = "";
+}
+
+export function stopVideo() {
+  cleanupVideoEngines();
+  currentVideoItem = null;
+  els.videoOverlay.classList.add("hidden");
+  els.videoOverlay.classList.remove("minimized");
+  els.openNowPlayingBtn.style.display = "none";
+  callbacks.onPlaybackChange(null);
+}
+
+function showVideoStatus(text, isError = false) {
+  els.videoStatusOverlay.classList.remove("hidden");
+  els.videoStatusText.textContent = text;
+  els.videoErrorActions.classList.toggle("hidden", !isError);
+  const spinner = els.videoStatusOverlay.querySelector(".spinner");
+  if (spinner) spinner.classList.toggle("hidden", isError);
+}
+
+function hideVideoStatus() {
+  els.videoStatusOverlay.classList.add("hidden");
+}
+
+export function playVideo(item) {
+  if (currentAudioItem) stopAudio();
+  cleanupVideoEngines();
+
+  currentVideoItem = item;
+  currentVideoOptions = item.options && item.options.length
+    ? item.options
+    : [{ url: item.url, format: item.format || "m3u8", label: "Directo" }];
+  currentVideoOptionIdx = 0;
+  useProxyForVideo = true;
+
+  els.videoOverlay.classList.remove("hidden");
+  els.videoOverlay.classList.remove("minimized");
+  els.openNowPlayingBtn.style.display = "inline-flex";
+
+  els.html5Video.classList.remove("hidden");
+  els.youtubeContainer.classList.add("hidden");
+  els.videoAddPlaylistBtn.classList.add("hidden");
+
+  els.videoTitle.textContent = item.name;
+  els.videoSubtitle.textContent = item.subtitle || "";
+  els.videoLiveBadge.classList.toggle("hidden", item.isLive === false);
+  els.videoDirectFallbackBtn.textContent = "Probar sin proxy";
+
+  if (currentVideoOptions.length > 1) {
+    els.videoSourceSelect.classList.remove("hidden");
+    els.videoSourceSelect.innerHTML = currentVideoOptions
+      .map((o, idx) => `<option value="${idx}">${o.label || `Señal ${idx + 1}`}</option>`)
+      .join("");
+  } else {
+    els.videoSourceSelect.classList.add("hidden");
+  }
+
+  updateFavButton(els.videoFavBtn, callbacks.isFavorite(item.favKey));
+  callbacks.addRecent(item);
+  callbacks.onPlaybackChange(item);
+
+  loadCurrentVideoOption();
+}
+
+async function loadCurrentVideoOption() {
+  cleanupVideoEngines();
+  const opt = currentVideoOptions[currentVideoOptionIdx];
+  const loadingItem = currentVideoItem;
+  if (!opt || !opt.url) {
+    showVideoStatus("No hay ninguna señal disponible para este canal.", true);
+    return;
+  }
+
+  showVideoStatus("Conectando con la señal...", false);
+
+  const rawUrl = opt.url;
+  const lower = rawUrl.toLowerCase();
+  const fmt = (opt.format || "").toLowerCase();
+  const playUrl = useProxyForVideo ? proxyUrl(rawUrl) : rawUrl;
+
+  const isHls = fmt === "m3u8" || lower.includes(".m3u8");
+  const isTs = fmt === "ts" || (lower.endsWith(".ts") && !isHls);
+  const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const supportsNativeHls = !!els.html5Video.canPlayType("application/vnd.apple.mpegurl");
+
+  els.html5Video.onplaying = () => hideVideoStatus();
+  els.html5Video.oncanplay = () => hideVideoStatus();
+
+  if (isHls && isAppleTouch && supportsNativeHls) {
+    els.html5Video.src = playUrl;
+    els.html5Video.onerror = () => {
+      showVideoStatus("No se pudo cargar esta señal HLS en iOS (prueba sin proxy u otra señal).", true);
+    };
+    els.html5Video.play().catch(() => {});
+    return;
+  }
+
+  if (isHls) {
+    const Hls = await ensureHlsLib();
+    if (currentVideoItem !== loadingItem) return;
+    if (Hls && Hls.isSupported()) {
+      hlsVideoInstance = new Hls({
+        enableWorker: true,
+        lowLatencyMode: true,
+        maxBufferLength: 30,
+      });
+      hlsVideoInstance.loadSource(playUrl);
+      hlsVideoInstance.attachMedia(els.html5Video);
+      hlsVideoInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+        hideVideoStatus();
+        els.html5Video.play().catch(() => {});
+      });
+      hlsVideoInstance.on(Hls.Events.ERROR, (_, data) => {
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            showVideoStatus("No se pudo cargar esta señal (puede estar geo-bloqueada o caída).", true);
+          } else {
+            showVideoStatus("Error reproduciendo el stream HLS.", true);
+          }
+        }
+      });
+      return;
+    }
+  }
+
+  if (isTs) {
+    const mpegts = await ensureMpegtsLib();
+    if (currentVideoItem !== loadingItem) return;
+    if (mpegts && mpegts.isSupported()) {
+      mpegtsInstance = mpegts.createPlayer({
+        type: "mpegts",
+        isLive: currentVideoItem?.isLive !== false,
+        url: playUrl,
+      });
+      mpegtsInstance.attachMediaElement(els.html5Video);
+      mpegtsInstance.load();
+      mpegtsInstance.play();
+      mpegtsInstance.on(mpegts.Events.ERROR, () => {
+        showVideoStatus("Error al reproducir stream MPEG-TS. Prueba con otra señal o sin proxy.", true);
+      });
+      setTimeout(() => {
+        if (!els.html5Video.paused) hideVideoStatus();
+      }, 2500);
+      return;
+    }
+  }
+
+  els.html5Video.src = playUrl;
+  els.html5Video.onerror = () => {
+    showVideoStatus("No se pudo reproducir este formato o la señal no responde.", true);
+  };
+  els.html5Video.play().catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// YOUTUBE (MODO VÍDEO)
+// ---------------------------------------------------------------------------
+
+export function playYouTube(video) {
+  if (currentAudioItem) stopAudio();
+  cleanupVideoEngines();
+
+  const item = {
+    favKey: `yt:${video.videoId}`,
+    kind: "youtube",
+    videoId: video.videoId,
+    name: video.title,
+    subtitle: `${video.channel || "YouTube"}${video.duration ? ` · ${video.duration}` : ""}`,
+    thumbnail: video.thumbnail,
+    isLive: !!video.isLive,
+  };
+
+  currentVideoItem = item;
+  els.videoOverlay.classList.remove("hidden");
+  els.videoOverlay.classList.remove("minimized");
+  els.openNowPlayingBtn.style.display = "inline-flex";
+
+  els.html5Video.classList.add("hidden");
+  els.youtubeContainer.classList.remove("hidden");
+  els.videoSourceSelect.classList.add("hidden");
+  els.videoAddPlaylistBtn.classList.remove("hidden");
+  hideVideoStatus();
+
+  els.videoTitle.textContent = item.name;
+  els.videoSubtitle.textContent = item.subtitle;
+  els.videoLiveBadge.classList.toggle("hidden", !item.isLive);
+
+  const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1`;
+  els.youtubeContainer.innerHTML = `
+    <iframe
+      src="${embedUrl}"
+      title="${item.name.replace(/"/g, "&quot;")}"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+      allowfullscreen
+    ></iframe>
+  `;
+
+  updateFavButton(els.videoFavBtn, callbacks.isFavorite(item.favKey));
+  callbacks.addRecent(item);
+  callbacks.onPlaybackChange(item);
+}
+
+export function getActiveItem() {
+  return currentVideoItem || currentAudioItem;
+}

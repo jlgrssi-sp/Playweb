@@ -1,0 +1,1321 @@
+#!/usr/bin/env python3
+"""
+PlayWeb - Backend Multimedia Web (Python 3 stdlib, cero dependencias)
+Listo para desplegar en Render, Railway, Fly.io, Docker o servidor propio.
+Sirve la SPA web, proxy CORS/HLS/IPTV seguro, Radios Españolas, TV TDT España,
+IPTV Smarters (Xtream Codes + M3U) y Buscador de YouTube.
+"""
+
+import ipaddress
+import json
+import math
+import os
+import re
+import socket
+import ssl
+import struct
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PUBLIC_DIR = os.path.join(BASE_DIR, "public")
+DATA_DIR = os.path.join(BASE_DIR, "data")
+PUBLIC_DATA_DIR = os.environ.get("DATA_DIR") or DATA_DIR
+PUBLIC_PLAYLISTS_FILE = os.path.join(PUBLIC_DATA_DIR, "public_playlists.json")
+PLAYLISTS_LOCK = threading.Lock()
+
+HOST = os.environ.get("HOST", "0.0.0.0")
+PORT = int(os.environ.get("PORT", "8080"))
+ALLOW_PRIVATE_PROXY = os.environ.get("ALLOW_PRIVATE_PROXY", "0") == "1"
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+
+# Contexto SSL tolerante para streams IPTV / emisoras con certificados propios
+SSL_CTX = ssl._create_unverified_context()
+
+# Caché simple en memoria: { key: (timestamp, data) }
+CACHE = {}
+
+
+def cache_get(key, ttl_seconds):
+    item = CACHE.get(key)
+    if not item:
+        return None
+    ts, val = item
+    if time.time() - ts > ttl_seconds:
+        return None
+    return val
+
+
+def cache_set(key, val):
+    CACHE[key] = (time.time(), val)
+
+
+def is_safe_public_url(url):
+    """Protección SSRF básica: impide acceder a IPs privadas/loopback/metadata desde el proxy público."""
+    if not url or not isinstance(url, str):
+        return False
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if ALLOW_PRIVATE_PROXY:
+        return True
+    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(".local") or host.endswith(".internal"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            return False
+    except ValueError:
+        # Es un nombre de dominio; resolver DNS para validar que no apunte a IP interna
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+            for info in infos:
+                addr = info[4][0]
+                ip = ipaddress.ip_address(addr)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+                    return False
+        except Exception:
+            # Si el DNS falla aquí, urlopen fallará igualmente de forma segura
+            pass
+    return True
+
+
+def http_fetch(url, headers=None, timeout=15):
+    req_headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "*/*",
+        "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+    }
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers)
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
+        data = resp.read()
+        content_type = resp.headers.get("Content-Type", "")
+        final_url = resp.geturl()
+        return data, content_type, final_url
+
+
+def load_json_file(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+# ---------------------------------------------------------------------------
+# Listas de reproducción públicas (compartidas entre todos los usuarios)
+# ---------------------------------------------------------------------------
+
+def load_public_playlists():
+    data = load_json_file(PUBLIC_PLAYLISTS_FILE, [])
+    if isinstance(data, dict) and isinstance(data.get("playlists"), list):
+        return data["playlists"]
+    return data if isinstance(data, list) else []
+
+
+def save_public_playlists(playlists):
+    os.makedirs(PUBLIC_DATA_DIR, exist_ok=True)
+    tmp_path = PUBLIC_PLAYLISTS_FILE + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(playlists, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, PUBLIC_PLAYLISTS_FILE)
+
+
+def sanitize_playlist_item(raw):
+    if not isinstance(raw, dict):
+        return None
+    video_id = str(raw.get("videoId") or "").strip()[:64]
+    item_id = str(raw.get("id") or video_id or uuid.uuid4().hex[:8]).strip()[:64]
+    title = str(raw.get("title") or raw.get("name") or "Sin título").strip()[:200]
+    if not title:
+        title = "Sin título"
+    return {
+        "id": item_id,
+        "videoId": video_id,
+        "title": title,
+        "channel": str(raw.get("channel") or raw.get("subtitle") or "").strip()[:140],
+        "duration": str(raw.get("duration") or "").strip()[:32],
+        "thumbnail": str(raw.get("thumbnail") or raw.get("logo") or "").strip()[:500],
+        "audioOnly": bool(raw.get("audioOnly", True)),
+        "addedAt": int(raw.get("addedAt") or time.time()),
+    }
+
+
+def sanitize_public_playlist(raw, owner_token, existing=None):
+    name = str(raw.get("name") or "").strip()[:120]
+    if not name:
+        raise ValueError("El nombre de la lista es obligatorio.")
+    description = str(raw.get("description") or "").strip()[:300]
+    raw_items = raw.get("items")
+    if isinstance(raw_items, list):
+        items = []
+        for it in raw_items[:500]:
+            cleaned = sanitize_playlist_item(it)
+            if cleaned:
+                items.append(cleaned)
+    elif existing is not None:
+        items = existing.get("items", [])
+    else:
+        items = []
+
+    now = int(time.time())
+    pl_id = str(raw.get("id") or (existing.get("id") if existing else "") or uuid.uuid4().hex[:8]).strip()[:64]
+    pl_id = re.sub(r"[^a-zA-Z0-9_-]", "", pl_id) or uuid.uuid4().hex[:8]
+    created_at = int(existing.get("createdAt") if existing else (raw.get("createdAt") or now))
+    return {
+        "id": pl_id,
+        "name": name,
+        "description": description,
+        "createdAt": created_at,
+        "updatedAt": now,
+        "items": items,
+        "ownerToken": owner_token,
+    }
+
+
+def serialize_public_playlist(pl, client_id=""):
+    return {
+        "id": pl.get("id", ""),
+        "name": pl.get("name", ""),
+        "description": pl.get("description", ""),
+        "createdAt": pl.get("createdAt", 0),
+        "updatedAt": pl.get("updatedAt", pl.get("createdAt", 0)),
+        "items": pl.get("items", []),
+        "isPublic": True,
+        "isOwner": bool(client_id and pl.get("ownerToken") == client_id),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Parseo M3U y detección inteligente de URL completa IPTV Smarters
+# ---------------------------------------------------------------------------
+
+def parse_m3u_content(text):
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    items = []
+    categories = set()
+    current = None
+
+    attr_re = re.compile(r'([\w-]+)="([^"]*)"')
+
+    for line in lines:
+        if line.startswith("#EXTINF"):
+            attrs = dict(attr_re.findall(line))
+            comma_idx = line.rfind(",")
+            title = line[comma_idx + 1:].strip() if comma_idx != -1 else attrs.get("tvg-name", "Canal")
+            group = attrs.get("group-title") or "General"
+            categories.add(group)
+            current = {
+                "id": f"m3u_{len(items)}",
+                "name": title or "Sin nombre",
+                "logo": attrs.get("tvg-logo", ""),
+                "tvgId": attrs.get("tvg-id", ""),
+                "category": group,
+                "url": "",
+            }
+        elif not line.startswith("#"):
+            if current is not None:
+                current["url"] = line
+                items.append(current)
+                current = None
+            elif line.startswith("http://") or line.startswith("https://"):
+                items.append({
+                    "id": f"m3u_{len(items)}",
+                    "name": f"Canal {len(items) + 1}",
+                    "logo": "",
+                    "tvgId": "",
+                    "category": "General",
+                    "url": line,
+                })
+                categories.add("General")
+
+    return {
+        "categories": sorted(categories),
+        "channels": items,
+        "total": len(items),
+    }
+
+
+def detect_iptv_url(full_url):
+    """
+    Detecta si una URL completa contiene credenciales Xtream Codes
+    (ej: http://host:port/get.php?username=u&password=p&type=m3u_plus
+    o http://host:port/player_api.php?username=u&password=p
+    o http://host:port/live/user/pass/...)
+    """
+    full_url = full_url.strip()
+    parsed = urllib.parse.urlparse(full_url)
+    if not parsed.scheme:
+        full_url = "http://" + full_url
+        parsed = urllib.parse.urlparse(full_url)
+
+    qs = urllib.parse.parse_qs(parsed.query)
+    user = (qs.get("username") or qs.get("user") or [None])[0]
+    pwd = (qs.get("password") or qs.get("pass") or [None])[0]
+
+    base_url = f"{parsed.scheme}://{parsed.netloc}"
+
+    if user and pwd:
+        return {
+            "mode": "xtream",
+            "serverUrl": base_url,
+            "username": user,
+            "password": pwd,
+            "fullUrl": full_url,
+        }
+
+    # Detectar formato /live/user/pass o /movie/user/pass
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) >= 3 and parts[0] in ("live", "movie", "series"):
+        return {
+            "mode": "xtream",
+            "serverUrl": base_url,
+            "username": parts[1],
+            "password": parts[2],
+            "fullUrl": full_url,
+        }
+
+    return {
+        "mode": "m3u_url",
+        "serverUrl": base_url,
+        "fullUrl": full_url,
+    }
+
+
+# ---------------------------------------------------------------------------
+# TV Española en directo (TDTChannels + IPTV-org Spain + Fallback local)
+# ---------------------------------------------------------------------------
+
+def map_tv_category(raw_cat):
+    c = (raw_cat or "").strip().lower()
+    if "general" in c or "nacional" in c:
+        return "Generalistas"
+    if "inform" in c or "notic" in c or "news" in c:
+        return "Informativos"
+    if "deport" in c or "sport" in c:
+        return "Deportes"
+    if "infantil" in c or "kids" in c or "niñ" in c:
+        return "Infantiles"
+    if "auton" in c or "local" in c or "region" in c or any(
+        reg in c for reg in ["andaluc", "catalu", "madrid", "galicia", "valenc", "eusk", "vasc", "arag", "canari", "astur", "murci", "extrem", "castill", "balear", "navarr", "rioja"]
+    ):
+        return "Autonómicas"
+    if "músic" in c or "music" in c:
+        return "Música"
+    if "cine" in c or "serie" in c or "entreten" in c or "document" in c or "cultur" in c:
+        return "Entretenimiento"
+    return raw_cat.strip() if raw_cat else "Otros"
+
+
+def fetch_spanish_tv():
+    cached = cache_get("tv_es", 900)
+    if cached:
+        return cached
+
+    channels = []
+    seen_names = set()
+    source_used = []
+
+    # 1. Intentar TDTChannels JSON oficial
+    try:
+        raw, _, _ = http_fetch("https://www.tdtchannels.com/lists/tv.json", timeout=12)
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        for country in data.get("countries", []):
+            cname = (country.get("name") or "").lower()
+            if cname not in ("spain", "españa"):
+                continue
+            for ambit in country.get("ambits", []):
+                ambit_name = ambit.get("name") or "Generalistas"
+                cat = map_tv_category(ambit_name)
+                for ch in ambit.get("channels", []):
+                    opts = []
+                    for opt in ch.get("options", []):
+                        url = (opt.get("url") or "").strip()
+                        fmt = (opt.get("format") or "").lower()
+                        if not url:
+                            continue
+                        if fmt in ("m3u8", "stream", "mp4", "ts") or ".m3u8" in url.lower():
+                            opts.append({
+                                "url": url,
+                                "format": fmt or "m3u8",
+                                "label": opt.get("res") or ("Directo" if not opts else f"Opción {len(opts)+1}"),
+                                "geo": opt.get("geo2") or "",
+                            })
+                    if not opts:
+                        continue
+                    name = (ch.get("name") or "").strip()
+                    key = name.lower()
+                    if not name or key in seen_names:
+                        continue
+                    seen_names.add(key)
+                    channels.append({
+                        "id": f"tdt_{len(channels)}",
+                        "name": name,
+                        "category": cat,
+                        "ambit": ambit_name,
+                        "logo": ch.get("logo") or "",
+                        "epgId": ch.get("epg_id") or "",
+                        "web": ch.get("web") or "",
+                        "options": opts,
+                    })
+        if channels:
+            source_used.append("TDTChannels")
+    except Exception as e:
+        print(f"[TV] Aviso TDTChannels: {e}")
+
+    # 2. Complementar o respaldo con IPTV-org Spain si hay pocos canales
+    if len(channels) < 20:
+        try:
+            raw, _, _ = http_fetch("https://iptv-org.github.io/iptv/countries/es.m3u", timeout=12)
+            parsed = parse_m3u_content(raw.decode("utf-8", errors="replace"))
+            for ch in parsed["channels"]:
+                key = ch["name"].lower()
+                if key in seen_names:
+                    continue
+                seen_names.add(key)
+                channels.append({
+                    "id": f"iptvorg_{len(channels)}",
+                    "name": ch["name"],
+                    "category": map_tv_category(ch["category"]),
+                    "ambit": ch["category"],
+                    "logo": ch["logo"],
+                    "epgId": ch["tvgId"],
+                    "web": "",
+                    "options": [{"url": ch["url"], "format": "m3u8", "label": "Directo"}],
+                })
+            if parsed["channels"]:
+                source_used.append("IPTV-org")
+        except Exception as e:
+            print(f"[TV] Aviso IPTV-org: {e}")
+
+    # 3. Asegurar siempre canales de respaldo locales si faltan
+    fallback = load_json_file(os.path.join(DATA_DIR, "tv_fallback_es.json"), {"channels": []})
+    for ch in fallback.get("channels", []):
+        if ch["name"].lower() not in seen_names:
+            seen_names.add(ch["name"].lower())
+            channels.append(ch)
+    if not source_used:
+        source_used.append("Catálogo integrado")
+
+    # Orden de categorías preferido
+    order = ["Generalistas", "Informativos", "Deportes", "Entretenimiento", "Infantiles", "Autonómicas", "Música"]
+    cats_found = sorted(
+        set(c["category"] for c in channels),
+        key=lambda x: (order.index(x) if x in order else 99, x),
+    )
+
+    result = {
+        "sources": source_used,
+        "categories": cats_found,
+        "channels": channels,
+        "total": len(channels),
+    }
+    cache_set("tv_es", result)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Radio Browser España (cientos de emisoras adicionales en vivo)
+# ---------------------------------------------------------------------------
+
+def fetch_radio_browser(query="", tag="", limit=80):
+    cache_key = f"rb:{query.lower()}:{tag.lower()}:{limit}"
+    cached = cache_get(cache_key, 600)
+    if cached:
+        return cached
+
+    params = {
+        "countrycode": "ES",
+        "hidebroken": "true",
+        "order": "clickcount",
+        "reverse": "true",
+        "limit": str(min(max(int(limit), 10), 150)),
+    }
+    if query:
+        params["name"] = query
+    if tag:
+        params["tag"] = tag
+
+    qs = urllib.parse.urlencode(params)
+    hosts = [
+        "https://de1.api.radio-browser.info",
+        "https://at1.api.radio-browser.info",
+        "https://nl1.api.radio-browser.info",
+    ]
+
+    stations = []
+    for host in hosts:
+        try:
+            url = f"{host}/json/stations/search?{qs}"
+            raw, _, _ = http_fetch(url, headers={"User-Agent": "PlayWeb/1.0"}, timeout=8)
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+            for s in data:
+                stream = (s.get("url_resolved") or s.get("url") or "").strip()
+                if not stream:
+                    continue
+                tags = [t.strip() for t in (s.get("tags") or "").split(",") if t.strip()][:4]
+                stations.append({
+                    "id": f"rb_{s.get('stationuuid', len(stations))}",
+                    "name": (s.get("name") or "").strip(),
+                    "stream": stream,
+                    "logo": (s.get("favicon") or "").strip(),
+                    "tags": tags,
+                    "bitrate": s.get("bitrate") or 0,
+                    "codec": s.get("codec") or "",
+                    "state": s.get("state") or "",
+                    "group": "directorio",
+                })
+            break
+        except Exception as e:
+            print(f"[RadioBrowser] {host} fallo: {e}")
+            continue
+
+    result = {"stations": stations, "total": len(stations)}
+    if stations:
+        cache_set(cache_key, result)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Búsqueda de Vídeos y Canciones en YouTube (sin API key)
+# ---------------------------------------------------------------------------
+
+def extract_text(obj):
+    if not obj:
+        return ""
+    if "simpleText" in obj:
+        return obj["simpleText"]
+    if "runs" in obj:
+        return "".join(r.get("text", "") for r in obj["runs"])
+    return ""
+
+
+def find_video_renderers(node, out):
+    if isinstance(node, dict):
+        if "videoRenderer" in node:
+            out.append(node["videoRenderer"])
+            return
+        for v in node.values():
+            find_video_renderers(v, out)
+    elif isinstance(node, list):
+        for item in node:
+            find_video_renderers(item, out)
+
+
+def search_youtube(query, mode="all"):
+    q = query.strip()
+    if not q:
+        return {"query": q, "mode": mode, "results": []}
+
+    effective_q = q
+    if mode == "music" and not any(w in q.lower() for w in ("audio", "song", "cancion", "canción", "music", "música", "official", "letra")):
+        effective_q = f"{q} audio oficial"
+
+    cache_key = f"yt:{mode}:{effective_q.lower()}"
+    cached = cache_get(cache_key, 300)
+    if cached:
+        return cached
+
+    url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(effective_q)
+    raw, _, _ = http_fetch(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept-Language": "es-ES,es;q=0.9",
+            "Cookie": "CONSENT=YES+cb.20210328-17-p0.es+FX+667",
+        },
+        timeout=12,
+    )
+    html = raw.decode("utf-8", errors="replace")
+
+    match = re.search(r"var ytInitialData\s*=\s*(\{.+?\});\s*</script>", html, re.DOTALL)
+    if not match:
+        match = re.search(r"ytInitialData\"\s*\]\s*=\s*(\{.+?\});", html, re.DOTALL)
+
+    results = []
+    if match:
+        try:
+            yt_data = json.loads(match.group(1))
+            renderers = []
+            find_video_renderers(yt_data, renderers)
+            seen = set()
+            for vr in renderers:
+                vid = vr.get("videoId")
+                if not vid or vid in seen:
+                    continue
+                seen.add(vid)
+                title = extract_text(vr.get("title"))
+                channel = extract_text(vr.get("ownerText")) or extract_text(vr.get("longBylineText"))
+                duration = extract_text(vr.get("lengthText"))
+                views = extract_text(vr.get("shortViewCountText")) or extract_text(vr.get("viewCountText"))
+                published = extract_text(vr.get("publishedTimeText"))
+                thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
+                thumb = thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+                is_live = not duration
+
+                results.append({
+                    "videoId": vid,
+                    "title": title,
+                    "channel": channel,
+                    "duration": duration or "EN DIRECTO",
+                    "views": views,
+                    "published": published,
+                    "thumbnail": thumb,
+                    "isLive": is_live,
+                    "url": f"https://www.youtube.com/watch?v={vid}",
+                })
+                if len(results) >= 24:
+                    break
+        except Exception as e:
+            print(f"[YouTube] Error parseando ytInitialData: {e}")
+
+    payload = {"query": q, "mode": mode, "results": results}
+    if results:
+        cache_set(cache_key, payload)
+    return payload
+
+
+def resolve_youtube_audio_info(video_id):
+    """Extrae URL, User-Agent y rangos init/index de audio M4A/MP4 desde YouTube Innertube."""
+    video_id = (video_id or "").strip()
+    if not re.match(r"^[A-Za-z0-9_-]{6,20}$", video_id):
+        return None
+
+    cache_key = f"yt_audio_v3:{video_id}"
+    cached = cache_get(cache_key, 1200)  # 20 minutos
+    if cached:
+        return cached
+
+    clients = [
+        (
+            {
+                "clientName": "IOS",
+                "clientVersion": "20.10.4",
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
+                "osName": "iPhone",
+                "osVersion": "18.3.2.22D82",
+                "hl": "es",
+                "gl": "ES",
+            },
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "5",
+            "20.10.4",
+        ),
+        (
+            {
+                "clientName": "ANDROID_VR",
+                "clientVersion": "1.61.48",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "osName": "Android",
+                "osVersion": "12L",
+                "hl": "es",
+                "gl": "ES",
+            },
+            "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "28",
+            "1.61.48",
+        ),
+        (
+            {
+                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                "clientVersion": "2.0",
+                "hl": "es",
+                "gl": "ES",
+            },
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            "85",
+            "2.0",
+        ),
+    ]
+
+    fallback_webm = None
+    fallback_prog = None
+
+    for client_ctx, ua, cid, cver in clients:
+        try:
+            body = json.dumps({
+                "videoId": video_id,
+                "context": {
+                    "client": client_ctx,
+                    "thirdParty": {"embedUrl": "https://www.youtube.com/"},
+                },
+                "contentCheckOk": True,
+                "racyCheckOk": True,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": ua,
+                    "X-YouTube-Client-Name": cid,
+                    "X-YouTube-Client-Version": cver,
+                    "Origin": "https://www.youtube.com",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+
+            sd = data.get("streamingData") or {}
+            adaptive = sd.get("adaptiveFormats") or []
+            formats = sd.get("formats") or []
+
+            # 1) Preferir SIEMPRE audio/mp4 (AAC/M4A, itag 140) -> compatible 100% con iOS (vía HLS) y Android/Desktop
+            mp4_audio = [
+                f for f in adaptive
+                if f.get("url") and "audio/mp4" in (f.get("mimeType") or "").lower()
+            ]
+            if mp4_audio:
+                mp4_audio.sort(key=lambda f: f.get("bitrate", 0), reverse=True)
+                best = mp4_audio[0]
+                info = {
+                    "url": best["url"],
+                    "ua": ua,
+                    "initRange": best.get("initRange"),
+                    "indexRange": best.get("indexRange"),
+                }
+                cache_set(cache_key, info)
+                return info
+
+            # 2) Guardar MP4 progresivo como respaldo
+            if not fallback_prog:
+                prog = [
+                    f for f in formats
+                    if f.get("url") and "mp4" in (f.get("mimeType") or "").lower()
+                ]
+                if prog:
+                    fallback_prog = {
+                        "url": prog[0]["url"],
+                        "ua": ua,
+                        "initRange": None,
+                        "indexRange": None,
+                    }
+
+            # 3) Último recurso: otro audio/*
+            if not fallback_webm:
+                any_audio = [
+                    f for f in adaptive
+                    if f.get("url") and (f.get("mimeType") or "").lower().startswith("audio/")
+                ]
+                if any_audio:
+                    any_audio.sort(key=lambda f: f.get("bitrate", 0), reverse=True)
+                    fallback_webm = {
+                        "url": any_audio[0]["url"],
+                        "ua": ua,
+                        "initRange": any_audio[0].get("initRange"),
+                        "indexRange": any_audio[0].get("indexRange"),
+                    }
+        except Exception:
+            continue
+
+    if fallback_prog:
+        cache_set(cache_key, fallback_prog)
+        return fallback_prog
+    if fallback_webm:
+        cache_set(cache_key, fallback_webm)
+        return fallback_webm
+
+    return None
+
+
+def resolve_youtube_audio_url(video_id):
+    info = resolve_youtube_audio_info(video_id)
+    if not info:
+        return None, None
+    return info["url"], info["ua"]
+
+
+def build_youtube_hls_manifest(video_id):
+    """Genera un manifiesto HLS v7 fMP4 (.m3u8) a partir del box sidx para reproducción nativa en iPhone/iPad AVPlayer."""
+    video_id = (video_id or "").strip()
+    cache_key = f"yt_hls:{video_id}"
+    cached = cache_get(cache_key, 1200)
+    if cached:
+        return cached
+
+    info = resolve_youtube_audio_info(video_id)
+    if not info or not info.get("initRange") or not info.get("indexRange"):
+        return None
+
+    try:
+        init_start = int(info["initRange"]["start"])
+        init_end = int(info["initRange"]["end"])
+        idx_start = int(info["indexRange"]["start"])
+        idx_end = int(info["indexRange"]["end"])
+
+        req = urllib.request.Request(
+            info["url"],
+            headers={
+                "User-Agent": info["ua"],
+                "Range": f"bytes={idx_start}-{idx_end}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            sidx = resp.read()
+
+        if len(sidx) < 32:
+            return None
+        _, box_type = struct.unpack(">I4s", sidx[:8])
+        if box_type != b"sidx":
+            return None
+
+        version = sidx[8]
+        pos = 12
+        _, timescale = struct.unpack(">II", sidx[pos:pos + 8])
+        pos += 8
+        if version == 0:
+            _, first_off = struct.unpack(">II", sidx[pos:pos + 8])
+            pos += 8
+        else:
+            _, first_off = struct.unpack(">QQ", sidx[pos:pos + 16])
+            pos += 16
+        pos += 2  # reserved
+        ref_count = struct.unpack(">H", sidx[pos:pos + 2])[0]
+        pos += 2
+
+        if not timescale or ref_count <= 0:
+            return None
+
+        offset = idx_end + 1 + first_off
+        segs = []
+        max_dur = 1.0
+        for _ in range(ref_count):
+            if pos + 12 > len(sidx):
+                break
+            w0, dur_ticks, _ = struct.unpack(">III", sidx[pos:pos + 12])
+            pos += 12
+            size = w0 & 0x7FFFFFFF
+            dur = dur_ticks / float(timescale)
+            if dur > max_dur:
+                max_dur = dur
+            segs.append((size, offset, dur))
+            offset += size
+
+        if not segs:
+            return None
+
+        media_uri = f"/api/yt-audio?v={urllib.parse.quote(video_id, safe='')}"
+        init_len = init_end - init_start + 1
+        lines = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:7",
+            f"#EXT-X-TARGETDURATION:{max(1, int(math.ceil(max_dur)))}",
+            "#EXT-X-MEDIA-SEQUENCE:0",
+            "#EXT-X-PLAYLIST-TYPE:VOD",
+            f'#EXT-X-MAP:URI="{media_uri}",BYTERANGE="{init_len}@{init_start}"',
+        ]
+        for size, seg_off, dur in segs:
+            lines.append(f"#EXTINF:{dur:.3f},")
+            lines.append(f"#EXT-X-BYTERANGE:{size}@{seg_off}")
+            lines.append(media_uri)
+        lines.append("#EXT-X-ENDLIST")
+
+        manifest = "\n".join(lines) + "\n"
+        cache_set(cache_key, manifest)
+        return manifest
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Reescritura de playlists HLS (.m3u8) para pasar por el proxy
+# ---------------------------------------------------------------------------
+
+def rewrite_m3u8(text, base_url):
+    def proxify(u):
+        abs_url = urllib.parse.urljoin(base_url, u.strip())
+        return "/api/proxy?url=" + urllib.parse.quote(abs_url, safe="")
+
+    uri_re = re.compile(r'URI="([^"]+)"')
+    out_lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            out_lines.append(line)
+            continue
+        if stripped.startswith("#"):
+            if 'URI="' in stripped:
+                line = uri_re.sub(lambda m: f'URI="{proxify(m.group(1))}"', line)
+            out_lines.append(line)
+        else:
+            out_lines.append(proxify(stripped))
+    return "\n".join(out_lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Manejador HTTP Principal
+# ---------------------------------------------------------------------------
+
+class PlayWebHandler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 20
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=PUBLIC_DIR, **kwargs)
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout):
+            # Desconexión normal del navegador al cambiar de canal o cerrar conexión
+            pass
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if not self.path.startswith("/api/"):
+            if self.path.startswith("/icons/"):
+                self.send_header("Cache-Control", "public, max-age=86400")
+            else:
+                self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def log_message(self, format, *args):
+        msg = format % args
+        if "/api/proxy" not in msg and "/api/health" not in msg:
+            print(f"[HTTP] {self.address_string()} - {msg}")
+
+    def send_cors_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, Authorization, X-Client-Id")
+
+    def send_json(self, status, data):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0:
+            return {}
+        if length > 15 * 1024 * 1024:
+            raise ValueError("Cuerpo de petición demasiado grande")
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8", errors="replace"))
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_HEAD(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        if path == "/api/health":
+            self.send_response(200)
+            self.send_cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/api/yt-hls.m3u8":
+            vid = (qs.get("v") or [""])[0]
+            manifest = build_youtube_hls_manifest(vid)
+            if not manifest:
+                self.send_response(404)
+                self.send_cors_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            raw = manifest.encode("utf-8")
+            self.send_response(200)
+            self.send_cors_headers()
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        if path == "/api/yt-audio":
+            vid = (qs.get("v") or [""])[0]
+            audio_url, audio_ua = resolve_youtube_audio_url(vid)
+            if not audio_url:
+                self.send_response(404)
+                self.send_cors_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            return self.handle_proxy(audio_url, custom_ua=audio_ua, head_only=True)
+        if path == "/api/proxy":
+            target = (qs.get("url") or [""])[0]
+            return self.handle_proxy(target, head_only=True)
+        return super().do_HEAD()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path == "/api/health":
+            return self.send_json(200, {"status": "ok", "app": "PlayWeb"})
+
+        if path == "/api/playlists/public":
+            client_id = (self.headers.get("X-Client-Id") or (qs.get("clientId") or [""])[0]).strip()
+            with PLAYLISTS_LOCK:
+                items = load_public_playlists()
+            return self.send_json(200, {
+                "playlists": [serialize_public_playlist(p, client_id) for p in items]
+            })
+
+        if path == "/api/radios":
+            data = load_json_file(os.path.join(DATA_DIR, "radios_es.json"), {"groups": [], "stations": []})
+            return self.send_json(200, data)
+
+        if path == "/api/radios/directory":
+            q = (qs.get("q") or [""])[0]
+            tag = (qs.get("tag") or [""])[0]
+            limit = (qs.get("limit") or ["80"])[0]
+            try:
+                data = fetch_radio_browser(query=q, tag=tag, limit=limit)
+                return self.send_json(200, data)
+            except Exception as e:
+                return self.send_json(500, {"error": str(e), "stations": []})
+
+        if path == "/api/tv":
+            try:
+                data = fetch_spanish_tv()
+                return self.send_json(200, data)
+            except Exception as e:
+                return self.send_json(500, {"error": str(e), "channels": []})
+
+        if path == "/api/search":
+            q = (qs.get("q") or [""])[0]
+            mode = (qs.get("mode") or ["all"])[0]
+            try:
+                data = search_youtube(q, mode=mode)
+                return self.send_json(200, data)
+            except Exception as e:
+                return self.send_json(500, {"error": str(e), "results": []})
+
+        if path == "/api/proxy":
+            target = (qs.get("url") or [""])[0]
+            return self.handle_proxy(target)
+
+        if path == "/api/yt-hls.m3u8":
+            vid = (qs.get("v") or [""])[0]
+            manifest = build_youtube_hls_manifest(vid)
+            if not manifest:
+                return self.send_json(404, {"error": "HLS audio no disponible"})
+            raw = manifest.encode("utf-8")
+            self.send_response(200)
+            self.send_cors_headers()
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/yt-audio":
+            vid = (qs.get("v") or [""])[0]
+            audio_url, audio_ua = resolve_youtube_audio_url(vid)
+            if not audio_url:
+                return self.send_json(404, {"error": "Audio directo no disponible"})
+            return self.handle_proxy(audio_url, custom_ua=audio_ua)
+
+        # Archivos estáticos SPA
+        if path == "/" or not os.path.exists(os.path.join(PUBLIC_DIR, path.lstrip("/"))):
+            if not path.startswith("/api/"):
+                self.path = "/index.html"
+        return super().do_GET()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/iptv/xtream":
+            try:
+                body = self.read_json_body()
+                server = (body.get("serverUrl") or "").strip().rstrip("/")
+                user = (body.get("username") or "").strip()
+                pwd = (body.get("password") or "").strip()
+                action = (body.get("action") or "").strip()
+                extra = body.get("params") or {}
+
+                if not server or not user or not pwd:
+                    return self.send_json(400, {"error": "Faltan URL, usuario o contraseña."})
+                if not server.startswith(("http://", "https://")):
+                    server = "http://" + server
+                if not is_safe_public_url(server):
+                    return self.send_json(403, {"error": "URL de servidor IPTV no permitida."})
+
+                params = {"username": user, "password": pwd}
+                if action and action != "auth":
+                    params["action"] = action
+                for k, v in extra.items():
+                    if v is not None and v != "":
+                        params[k] = str(v)
+
+                url = f"{server}/player_api.php?{urllib.parse.urlencode(params)}"
+                raw, _, _ = http_fetch(url, timeout=20)
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                return self.send_json(200, {"ok": True, "data": data})
+            except urllib.error.HTTPError as e:
+                return self.send_json(502, {"error": f"El servidor IPTV devolvió HTTP {e.code}"})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo conectar al servidor IPTV: {e}"})
+
+        if path == "/api/iptv/m3u":
+            try:
+                body = self.read_json_body()
+                text = body.get("m3uText") or ""
+                url = (body.get("url") or "").strip()
+                if not text and url:
+                    if not url.startswith(("http://", "https://")):
+                        url = "http://" + url
+                    if not is_safe_public_url(url):
+                        return self.send_json(403, {"error": "URL de lista M3U no permitida."})
+                    raw, _, _ = http_fetch(url, timeout=25)
+                    text = raw.decode("utf-8", errors="replace")
+                if not text:
+                    return self.send_json(400, {"error": "No se proporcionó ninguna lista M3U."})
+                parsed = parse_m3u_content(text)
+                return self.send_json(200, parsed)
+            except Exception as e:
+                return self.send_json(502, {"error": f"Error cargando lista M3U: {e}"})
+
+        if path == "/api/playlists/public":
+            try:
+                body = self.read_json_body()
+                owner_token = str(body.get("ownerToken") or self.headers.get("X-Client-Id") or "").strip()[:128]
+                if not owner_token:
+                    return self.send_json(400, {"error": "Falta identificador de cliente."})
+                raw_pl = body.get("playlist") if isinstance(body.get("playlist"), dict) else body
+                with PLAYLISTS_LOCK:
+                    playlists = load_public_playlists()
+                    req_id = str(raw_pl.get("id") or "").strip()
+                    existing_idx = next((i for i, p in enumerate(playlists) if p.get("id") == req_id), None)
+                    if existing_idx is not None:
+                        existing = playlists[existing_idx]
+                        if existing.get("ownerToken") == owner_token:
+                            updated = sanitize_public_playlist(raw_pl, owner_token, existing=existing)
+                            playlists[existing_idx] = updated
+                            save_public_playlists(playlists)
+                            return self.send_json(200, {"ok": True, "playlist": serialize_public_playlist(updated, owner_token)})
+                        # Colisión de ID con otro autor: asignar un ID nuevo
+                        raw_pl = dict(raw_pl)
+                        raw_pl["id"] = uuid.uuid4().hex[:8]
+                    created = sanitize_public_playlist(raw_pl, owner_token)
+                    while any(p.get("id") == created["id"] for p in playlists):
+                        created["id"] = uuid.uuid4().hex[:8]
+                    playlists.insert(0, created)
+                    save_public_playlists(playlists)
+                return self.send_json(201, {"ok": True, "playlist": serialize_public_playlist(created, owner_token)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": f"No se pudo publicar la lista: {e}"})
+
+        return self.send_json(404, {"error": "Ruta no encontrada"})
+
+    def do_PUT(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path.startswith("/api/playlists/public/"):
+            pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")
+            if not pl_id:
+                return self.send_json(400, {"error": "ID de lista inválido."})
+            try:
+                body = self.read_json_body()
+                owner_token = str(body.get("ownerToken") or self.headers.get("X-Client-Id") or "").strip()[:128]
+                if not owner_token:
+                    return self.send_json(400, {"error": "Falta identificador de cliente."})
+                raw_pl = body.get("playlist") if isinstance(body.get("playlist"), dict) else body
+                raw_pl = dict(raw_pl)
+                raw_pl["id"] = pl_id
+                with PLAYLISTS_LOCK:
+                    playlists = load_public_playlists()
+                    idx = next((i for i, p in enumerate(playlists) if p.get("id") == pl_id), None)
+                    if idx is None:
+                        return self.send_json(404, {"error": "Lista pública no encontrada."})
+                    existing = playlists[idx]
+                    if existing.get("ownerToken") != owner_token:
+                        return self.send_json(403, {"error": "Solo el creador puede editar esta lista pública."})
+                    updated = sanitize_public_playlist(raw_pl, owner_token, existing=existing)
+                    playlists[idx] = updated
+                    save_public_playlists(playlists)
+                return self.send_json(200, {"ok": True, "playlist": serialize_public_playlist(updated, owner_token)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": f"No se pudo actualizar la lista pública: {e}"})
+
+        return self.send_json(404, {"error": "Ruta no encontrada"})
+
+    def do_DELETE(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/playlists/public/"):
+            pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")
+            if not pl_id:
+                return self.send_json(400, {"error": "ID de lista inválido."})
+            owner_token = str(self.headers.get("X-Client-Id") or (qs.get("ownerToken") or [""])[0]).strip()[:128]
+            if not owner_token:
+                return self.send_json(400, {"error": "Falta identificador de cliente."})
+            try:
+                with PLAYLISTS_LOCK:
+                    playlists = load_public_playlists()
+                    idx = next((i for i, p in enumerate(playlists) if p.get("id") == pl_id), None)
+                    if idx is None:
+                        return self.send_json(404, {"error": "Lista pública no encontrada."})
+                    if playlists[idx].get("ownerToken") != owner_token:
+                        return self.send_json(403, {"error": "Solo el creador puede cambiar o eliminar esta lista pública."})
+                    playlists.pop(idx)
+                    save_public_playlists(playlists)
+                return self.send_json(200, {"ok": True, "deletedId": pl_id})
+            except Exception as e:
+                return self.send_json(500, {"error": f"No se pudo eliminar la lista pública: {e}"})
+
+        return self.send_json(404, {"error": "Ruta no encontrada"})
+
+    def handle_proxy(self, target_url, custom_ua=None, head_only=False):
+        if not target_url or not target_url.startswith(("http://", "https://")):
+            return self.send_json(400, {"error": "URL inválida"})
+        if not is_safe_public_url(target_url):
+            return self.send_json(403, {"error": "Destino bloqueado por seguridad"})
+
+        headers = {
+            "User-Agent": custom_ua or USER_AGENT,
+            "Accept": "*/*",
+        }
+        if "Range" in self.headers:
+            headers["Range"] = self.headers["Range"]
+
+        try:
+            req = urllib.request.Request(target_url, headers=headers, method="HEAD" if head_only else "GET")
+            resp = urllib.request.urlopen(req, timeout=18, context=SSL_CTX)
+        except urllib.error.HTTPError as e:
+            return self.send_json(e.code, {"error": f"Upstream HTTP {e.code}"})
+        except Exception as e:
+            return self.send_json(502, {"error": f"Proxy error: {e}"})
+
+        try:
+            status = getattr(resp, "status", 200)
+            content_type = resp.headers.get("Content-Type", "application/octet-stream")
+            final_url = resp.geturl()
+            is_m3u8 = (
+                not head_only and (
+                    ".m3u8" in final_url.lower()
+                    or "mpegurl" in content_type.lower()
+                    or "m3u" in content_type.lower()
+                )
+            )
+
+            if is_m3u8:
+                raw = resp.read()
+                text = raw.decode("utf-8", errors="replace")
+                if "#EXTM3U" in text:
+                    rewritten = rewrite_m3u8(text, final_url).encode("utf-8")
+                    self.send_response(200)
+                    self.send_cors_headers()
+                    self.send_header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+                    self.send_header("Content-Length", str(len(rewritten)))
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    self.wfile.write(rewritten)
+                    return
+                else:
+                    self.send_response(status)
+                    self.send_cors_headers()
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
+            # Streaming directo en chunks (radio MP3/AAC, audio M4A, segmentos .ts, vídeo VOD)
+            self.send_response(status)
+            self.send_cors_headers()
+            self.send_header("Content-Type", content_type)
+            for h in ("Content-Length", "Content-Range"):
+                val = resp.headers.get(h)
+                if val:
+                    self.send_header(h, val)
+            # iOS Safari AVPlayer requiere Accept-Ranges: bytes para reproducir audio/mp4
+            accept_ranges = resp.headers.get("Accept-Ranges")
+            if accept_ranges:
+                self.send_header("Accept-Ranges", accept_ranges)
+            elif resp.headers.get("Content-Length") or resp.headers.get("Content-Range"):
+                self.send_header("Accept-Ranges", "bytes")
+            if not resp.headers.get("Content-Length"):
+                self.send_header("Connection", "close")
+            self.end_headers()
+
+            if head_only:
+                return
+
+            while True:
+                chunk = resp.read(32768)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+
+def _prewarm_tv():
+    try:
+        fetch_spanish_tv()
+    except Exception:
+        pass
+
+
+class PlayWebHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
+
+
+def main():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    server = PlayWebHTTPServer((HOST, PORT), PlayWebHandler)
+    # Pre-calentar la lista TDT en segundo plano para respuesta inmediata
+    threading.Thread(target=_prewarm_tv, daemon=True).start()
+    print("=" * 60, flush=True)
+    print("  PlayWeb - Centro Multimedia Web iniciado", flush=True)
+    print(f"  Escuchando en http://{HOST}:{PORT}", flush=True)
+    print("=" * 60, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nDeteniendo PlayWeb...", flush=True)
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,112 @@
+{
+  "channels": [
+    {
+      "id": "la1",
+      "name": "La 1 (RTVE)",
+      "category": "Generalistas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/19/Logo_TVE-1.svg/240px-Logo_TVE-1.svg.png",
+      "options": [
+        { "url": "https://ztnr.rtve.es/ztnr/1688877.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+      ]
+    },
+    {
+      "id": "la2",
+      "name": "La 2 (RTVE)",
+      "category": "Generalistas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/75/Logo_TVE-2.svg/240px-Logo_TVE-2.svg.png",
+      "options": [
+        { "url": "https://ztnr.rtve.es/ztnr/1688885.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+      ]
+    },
+    {
+      "id": "24h",
+      "name": "Canal 24 Horas",
+      "category": "Informativos",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/22/Logo_TVE-24h.svg/240px-Logo_TVE-24h.svg.png",
+      "options": [
+        { "url": "https://ztnr.rtve.es/ztnr/1694255.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+      ]
+    },
+    {
+      "id": "tdp",
+      "name": "Teledeporte",
+      "category": "Deportes",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Logo_TVE-TDP.svg/240px-Logo_TVE-TDP.svg.png",
+      "options": [
+        { "url": "https://ztnr.rtve.es/ztnr/1712295.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+      ]
+    },
+    {
+      "id": "clan",
+      "name": "Clan TV",
+      "category": "Infantiles",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Clan_TVE_logo.svg/240px-Clan_TVE_logo.svg.png",
+      "options": [
+        { "url": "https://ztnr.rtve.es/ztnr/5466990.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+      ]
+    },
+    {
+      "id": "canalsur",
+      "name": "Canal Sur Andalucía",
+      "category": "Autonómicas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Canal_Sur_Televisi%C3%B3n_logo.svg/240px-Canal_Sur_Televisi%C3%B3n_logo.svg.png",
+      "options": [
+        { "url": "https://cdnlive.shooowit.net/rtvalive/smil:channel1.smil/playlist.m3u8", "format": "m3u8", "label": "Directo" }
+      ]
+    },
+    {
+      "id": "tv3",
+      "name": "TV3 (3Cat)",
+      "category": "Autonómicas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/TV3_logo_2005.svg/240px-TV3_logo_2005.svg.png",
+      "options": [
+        { "url": "https://directes-tv-int.3catdirectes.cat/live-origin/channel-tv3-hls/master.m3u8", "format": "m3u8", "label": "3Cat Directo" }
+      ]
+    },
+    {
+      "id": "324",
+      "name": "3/24 Noticias",
+      "category": "Informativos",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0a/324_cat_logo.svg/240px-324_cat_logo.svg.png",
+      "options": [
+        { "url": "https://directes-tv-int.3catdirectes.cat/live-origin/channel-324-hls/master.m3u8", "format": "m3u8", "label": "3Cat Directo" }
+      ]
+    },
+    {
+      "id": "telemadrid",
+      "name": "Telemadrid",
+      "category": "Autonómicas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Telemadrid_logo_2017.svg/240px-Telemadrid_logo_2017.svg.png",
+      "options": [
+        { "url": "https://telemadridhls2-live-hls.secure2.footprint.net/egress/chandler/telemadrid/telemadrid_1/index.m3u8", "format": "m3u8", "label": "Directo" }
+      ]
+    },
+    {
+      "id": "tvg",
+      "name": "TVG (Televisión de Galicia)",
+      "category": "Autonómicas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/87/TVG_logo.svg/240px-TVG_logo.svg.png",
+      "options": [
+        { "url": "https://crtvg-europa-hls.flumotion.com/playlist.m3u8", "format": "m3u8", "label": "Directo" }
+      ]
+    },
+    {
+      "id": "aragontv",
+      "name": "Aragón TV",
+      "category": "Autonómicas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/05/Arag%C3%B3n_TV_logo.svg/240px-Arag%C3%B3n_TV_logo.svg.png",
+      "options": [
+        { "url": "https://cartv.streaming.aranova.es/hls/live/aragontv_canal1.m3u8", "format": "m3u8", "label": "Directo" }
+      ]
+    },
+    {
+      "id": "apunt",
+      "name": "À Punt",
+      "category": "Autonómicas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/%C3%80_Punt_logo.svg/240px-%C3%80_Punt_logo.svg.png",
+      "options": [
+        { "url": "https://bcovlive-a.akamaihd.net/469e448f034b4d46afa4bcac53297d60/eu-central-1/6057955885001/playlist.m3u8", "format": "m3u8", "label": "Directo" }
+      ]
+    }
+  ]
+}

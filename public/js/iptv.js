@@ -1,0 +1,653 @@
+import { playVideo } from "./player.js?v=1";
+
+const IPTV_PROFILES_KEY = "playweb_iptv_profiles_v1";
+
+function loadStoredProfiles() {
+  try {
+    const raw = localStorage.getItem(IPTV_PROFILES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredProfiles(list) {
+  try {
+    localStorage.setItem(IPTV_PROFILES_KEY, JSON.stringify(list));
+  } catch (_) {}
+}
+
+function detectIptvUrl(fullUrl) {
+  let raw = (fullUrl || "").trim();
+  if (!/^https?:\/\//i.test(raw)) raw = "http://" + raw;
+  try {
+    const u = new URL(raw);
+    const baseUrl = `${u.protocol}//${u.host}`;
+    const user = u.searchParams.get("username") || u.searchParams.get("user");
+    const pwd = u.searchParams.get("password") || u.searchParams.get("pass");
+    if (user && pwd) {
+      return { mode: "xtream", serverUrl: baseUrl, username: user, password: pwd, fullUrl: raw };
+    }
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (parts.length >= 3 && ["live", "movie", "series"].includes(parts[0])) {
+      return { mode: "xtream", serverUrl: baseUrl, username: parts[1], password: parts[2], fullUrl: raw };
+    }
+    return { mode: "m3u_url", serverUrl: baseUrl, fullUrl: raw };
+  } catch {
+    return { mode: "m3u_url", serverUrl: "", fullUrl: raw };
+  }
+}
+
+let ctx = null;
+let profiles = [];
+let activeProfile = null;
+let formMode = "xtream"; // xtream | full_url | m3u_text
+let currentSection = "live"; // live | vod | series
+let currentCatId = "all";
+let searchQuery = "";
+let renderLimit = 120;
+
+// Datos cargados del perfil activo
+let state = {
+  accountInfo: null,
+  live: { categories: [], items: [], loaded: false },
+  vod: { categories: [], items: [], loaded: false },
+  series: { categories: [], items: [], loaded: false },
+};
+
+const els = {
+  setupPanel: document.getElementById("iptvSetupPanel"),
+  profilesList: document.getElementById("iptvProfilesList"),
+  formPanel: document.getElementById("iptvFormPanel"),
+  newProfileBtn: document.getElementById("newIptvProfileBtn"),
+  modeTabs: document.getElementById("iptvModeTabs"),
+  form: document.getElementById("iptvForm"),
+  nameInput: document.getElementById("iptvName"),
+  serverUrlInput: document.getElementById("iptvServerUrl"),
+  usernameInput: document.getElementById("iptvUsername"),
+  passwordInput: document.getElementById("iptvPassword"),
+  fullUrlInput: document.getElementById("iptvFullUrl"),
+  m3uFileInput: document.getElementById("iptvM3uFile"),
+  m3uTextInput: document.getElementById("iptvM3uText"),
+  connectBtn: document.getElementById("iptvConnectBtn"),
+  cancelFormBtn: document.getElementById("iptvCancelFormBtn"),
+
+  workspace: document.getElementById("iptvWorkspace"),
+  activeName: document.getElementById("iptvActiveName"),
+  accountMeta: document.getElementById("iptvAccountMeta"),
+  switchProfileBtn: document.getElementById("iptvSwitchProfileBtn"),
+  sectionTabs: document.getElementById("iptvSectionTabs"),
+  searchInput: document.getElementById("iptvSearchInput"),
+  catsList: document.getElementById("iptvCategoriesList"),
+  itemsGrid: document.getElementById("iptvItemsGrid"),
+  seriesDetail: document.getElementById("iptvSeriesDetail"),
+};
+
+export async function initIptv(appCtx) {
+  ctx = appCtx;
+
+  els.modeTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn) return;
+    setFormMode(btn.dataset.mode);
+  });
+
+  els.m3uFileInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const text = await file.text();
+    els.m3uTextInput.value = text;
+    if (!els.nameInput.value.trim()) {
+      els.nameInput.value = file.name.replace(/\.(m3u8?|txt)$/i, "");
+    }
+    ctx.toast(`Archivo cargado (${text.split("\n").length} líneas)`);
+  });
+
+  els.newProfileBtn.addEventListener("click", () => {
+    els.workspace.classList.add("hidden");
+    els.setupPanel.classList.remove("hidden");
+    els.formPanel.classList.remove("hidden");
+    if (activeProfile) els.cancelFormBtn.classList.remove("hidden");
+    els.form.reset();
+    setFormMode("xtream");
+  });
+
+  els.cancelFormBtn.addEventListener("click", () => {
+    if (activeProfile) {
+      els.setupPanel.classList.add("hidden");
+      els.workspace.classList.remove("hidden");
+    }
+  });
+
+  els.switchProfileBtn.addEventListener("click", () => {
+    els.workspace.classList.add("hidden");
+    els.setupPanel.classList.remove("hidden");
+    els.cancelFormBtn.classList.remove("hidden");
+  });
+
+  els.form.addEventListener("submit", handleSaveAndConnect);
+
+  els.sectionTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn) return;
+    currentSection = btn.dataset.section;
+    currentCatId = "all";
+    renderLimit = 120;
+    els.seriesDetail.classList.add("hidden");
+    els.itemsGrid.classList.remove("hidden");
+    els.sectionTabs.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    loadCurrentSection();
+  });
+
+  let debounce = null;
+  els.searchInput.addEventListener("input", () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => {
+      searchQuery = els.searchInput.value.trim().toLowerCase();
+      renderLimit = 120;
+      renderIptvItems();
+    }, 180);
+  });
+
+  await loadProfiles();
+}
+
+function setFormMode(mode) {
+  formMode = mode;
+  els.modeTabs.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+  document.querySelectorAll(".iptv-mode-fields").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.modePanel !== mode);
+  });
+}
+
+async function loadProfiles() {
+  profiles = loadStoredProfiles();
+  renderProfiles();
+}
+
+export async function refreshIptvProfiles() {
+  if (!ctx) return;
+  profiles = loadStoredProfiles();
+  renderProfiles();
+}
+
+function renderProfiles() {
+  if (!profiles.length) {
+    els.profilesList.innerHTML = "";
+    return;
+  }
+
+  els.profilesList.innerHTML = profiles
+    .map((p) => {
+      const modeLabel =
+        p.mode === "xtream"
+          ? `Xtream · ${p.username}@${p.serverUrl.replace(/^https?:\/\//, "")}`
+          : p.mode === "m3u_url"
+            ? `M3U URL · ${p.fullUrl}`
+            : "Lista M3U local";
+      return `
+        <div class="profile-card" data-id="${ctx.escapeHtml(p.id)}">
+          <div class="profile-card-info" data-action="open">
+            <div class="profile-card-name">📡 ${ctx.escapeHtml(p.name)}</div>
+            <div class="profile-card-meta">${ctx.escapeHtml(modeLabel)}</div>
+          </div>
+          <button class="btn btn-primary" data-action="open" style="padding:7px 12px;font-size:0.8rem;">Abrir</button>
+          <button class="icon-btn" data-action="delete" title="Eliminar perfil">🗑</button>
+        </div>
+      `;
+    })
+    .join("");
+
+  els.profilesList.onclick = async (e) => {
+    const card = e.target.closest(".profile-card");
+    if (!card) return;
+    const p = profiles.find((item) => item.id === card.dataset.id);
+    if (!p) return;
+
+    const actionEl = e.target.closest("[data-action]");
+    if (!actionEl) return;
+
+    if (actionEl.dataset.action === "delete") {
+      if (!confirm(`¿Eliminar el perfil "${p.name}"?`)) return;
+      profiles = profiles.filter((item) => item.id !== p.id);
+      saveStoredProfiles(profiles);
+      if (activeProfile && activeProfile.id === p.id) activeProfile = null;
+      renderProfiles();
+      ctx.toast("Perfil IPTV eliminado");
+      return;
+    }
+
+    if (actionEl.dataset.action === "open") {
+      await connectProfile(p);
+    }
+  };
+}
+
+async function handleSaveAndConnect(e) {
+  e.preventDefault();
+  const payload = {
+    name: els.nameInput.value.trim() || "Mi IPTV",
+    mode: formMode,
+    serverUrl: els.serverUrlInput.value.trim(),
+    username: els.usernameInput.value.trim(),
+    password: els.passwordInput.value.trim(),
+    fullUrl: els.fullUrlInput.value.trim(),
+    m3uText: els.m3uTextInput.value.trim(),
+  };
+
+  if (formMode === "xtream" && (!payload.serverUrl || !payload.username || !payload.password)) {
+    ctx.toast("Introduce URL del servidor, usuario y contraseña.");
+    return;
+  }
+  if (formMode === "full_url" && !payload.fullUrl) {
+    ctx.toast("Pega la URL completa de tu lista IPTV.");
+    return;
+  }
+  if (formMode === "m3u_text" && !payload.m3uText) {
+    ctx.toast("Sube un archivo M3U o pega su contenido.");
+    return;
+  }
+
+  els.connectBtn.disabled = true;
+  els.connectBtn.textContent = "Conectando...";
+
+  try {
+    const profile = {
+      id: (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10)),
+      name: payload.name || "Mi Lista IPTV",
+      mode: payload.mode || "xtream",
+      serverUrl: (payload.serverUrl || "").trim().replace(/\/+$/, ""),
+      username: (payload.username || "").trim(),
+      password: (payload.password || "").trim(),
+      fullUrl: (payload.fullUrl || "").trim(),
+      m3uText: payload.m3uText || "",
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+
+    if (profile.mode === "full_url" && profile.fullUrl) {
+      const detected = detectIptvUrl(profile.fullUrl);
+      profile.mode = detected.mode;
+      profile.serverUrl = (detected.serverUrl || "").replace(/\/+$/, "");
+      if (detected.mode === "xtream") {
+        profile.username = detected.username;
+        profile.password = detected.password;
+      }
+      profile.fullUrl = detected.fullUrl;
+    }
+
+    if (profile.serverUrl && !/^https?:\/\//i.test(profile.serverUrl)) {
+      profile.serverUrl = "http://" + profile.serverUrl;
+    }
+
+    profiles = [profile, ...profiles.filter((p) => p.id !== profile.id)];
+    saveStoredProfiles(profiles);
+    renderProfiles();
+    await connectProfile(profile);
+  } catch (err) {
+    ctx.toast(`Error: ${err.message}`);
+  } finally {
+    els.connectBtn.disabled = false;
+    els.connectBtn.textContent = "Conectar y guardar";
+  }
+}
+
+async function xtreamCall(profile, action, params = {}) {
+  const res = await fetch("/api/iptv/xtream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      serverUrl: profile.serverUrl,
+      username: profile.username,
+      password: profile.password,
+      action,
+      params,
+    }),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || "Error de conexión con servidor Xtream");
+  }
+  return json.data;
+}
+
+async function connectProfile(profile) {
+  activeProfile = profile;
+  state = {
+    accountInfo: null,
+    live: { categories: [], items: [], loaded: false },
+    vod: { categories: [], items: [], loaded: false },
+    series: { categories: [], items: [], loaded: false },
+  };
+  currentSection = "live";
+  currentCatId = "all";
+  searchQuery = "";
+  renderLimit = 120;
+  els.searchInput.value = "";
+  els.seriesDetail.classList.add("hidden");
+  els.itemsGrid.classList.remove("hidden");
+
+  els.setupPanel.classList.add("hidden");
+  els.workspace.classList.remove("hidden");
+  els.activeName.textContent = `📡 ${profile.name}`;
+  els.accountMeta.textContent = "Conectando...";
+
+  // Mostrar u ocultar pestañas VOD/Series según modo
+  const isXtream = profile.mode === "xtream";
+  els.sectionTabs.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.section === "live");
+    if (b.dataset.section !== "live") {
+      b.classList.toggle("hidden", !isXtream);
+    }
+  });
+
+  if (isXtream) {
+    try {
+      const auth = await xtreamCall(profile, "auth");
+      const ui = auth.user_info || {};
+      if (ui.auth === 0) {
+        throw new Error("Usuario o contraseña incorrectos en el servidor IPTV.");
+      }
+      state.accountInfo = ui;
+      const exp = ui.exp_date ? new Date(parseInt(ui.exp_date, 10) * 1000).toLocaleDateString("es-ES") : "Sin fecha";
+      els.accountMeta.textContent = `Estado: ${ui.status || "Activo"} · Caduca: ${exp} · Conexiones: ${ui.active_cons || 0}/${ui.max_connections || 1}`;
+      await loadCurrentSection();
+    } catch (err) {
+      els.accountMeta.textContent = `Error: ${err.message}`;
+      els.itemsGrid.innerHTML = `<div class="empty-state"><h3>Error conectando a Xtream Codes</h3><p>${ctx.escapeHtml(err.message)}</p></div>`;
+    }
+  } else {
+    // M3U URL o M3U Text
+    els.itemsGrid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando y analizando lista M3U...</p></div>`;
+    try {
+      const res = await fetch("/api/iptv/m3u", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: profile.mode === "m3u_url" ? profile.fullUrl : "",
+          m3uText: profile.mode === "m3u_text" ? profile.m3uText : "",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Error cargando M3U");
+
+      state.live.categories = (data.categories || []).map((c) => ({ category_id: c, category_name: c }));
+      state.live.items = (data.channels || []).map((ch) => ({
+        id: ch.id,
+        name: ch.name,
+        logo: ch.logo,
+        category_id: ch.category,
+        url: ch.url,
+      }));
+      state.live.loaded = true;
+      els.accountMeta.textContent = `Lista M3U · ${data.total} canales en ${(data.categories || []).length} categorías`;
+      renderCategories();
+      renderIptvItems();
+    } catch (err) {
+      els.accountMeta.textContent = `Error: ${err.message}`;
+      els.itemsGrid.innerHTML = `<div class="empty-state"><h3>No se pudo cargar la lista M3U</h3><p>${ctx.escapeHtml(err.message)}</p></div>`;
+    }
+  }
+}
+
+async function loadCurrentSection() {
+  if (!activeProfile) return;
+  const bucket = state[currentSection];
+  if (bucket.loaded) {
+    renderCategories();
+    renderIptvItems();
+    return;
+  }
+
+  els.catsList.innerHTML = `<div style="padding:12px;color:var(--text-muted);font-size:0.85rem;">Cargando...</div>`;
+  els.itemsGrid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando catálogo...</p></div>`;
+
+  try {
+    if (currentSection === "live") {
+      const [cats, streams] = await Promise.all([
+        xtreamCall(activeProfile, "get_live_categories"),
+        xtreamCall(activeProfile, "get_live_streams"),
+      ]);
+      bucket.categories = Array.isArray(cats) ? cats : [];
+      bucket.items = Array.isArray(streams) ? streams : [];
+    } else if (currentSection === "vod") {
+      const [cats, streams] = await Promise.all([
+        xtreamCall(activeProfile, "get_vod_categories"),
+        xtreamCall(activeProfile, "get_vod_streams"),
+      ]);
+      bucket.categories = Array.isArray(cats) ? cats : [];
+      bucket.items = Array.isArray(streams) ? streams : [];
+    } else if (currentSection === "series") {
+      const [cats, streams] = await Promise.all([
+        xtreamCall(activeProfile, "get_series_categories"),
+        xtreamCall(activeProfile, "get_series"),
+      ]);
+      bucket.categories = Array.isArray(cats) ? cats : [];
+      bucket.items = Array.isArray(streams) ? streams : [];
+    }
+    bucket.loaded = true;
+    renderCategories();
+    renderIptvItems();
+  } catch (err) {
+    els.itemsGrid.innerHTML = `<div class="empty-state"><h3>Error cargando sección</h3><p>${ctx.escapeHtml(err.message)}</p></div>`;
+  }
+}
+
+function renderCategories() {
+  const bucket = state[currentSection];
+  const cats = bucket.categories || [];
+  els.catsList.innerHTML =
+    `<button class="iptv-cat-btn ${currentCatId === "all" ? "active" : ""}" data-cat="all">Todas (${bucket.items.length})</button>` +
+    cats
+      .map(
+        (c) =>
+          `<button class="iptv-cat-btn ${String(currentCatId) === String(c.category_id) ? "active" : ""}" data-cat="${ctx.escapeHtml(String(c.category_id))}">${ctx.escapeHtml(c.category_name)}</button>`
+      )
+      .join("");
+
+  els.catsList.onclick = (e) => {
+    const btn = e.target.closest(".iptv-cat-btn");
+    if (!btn) return;
+    currentCatId = btn.dataset.cat;
+    renderLimit = 120;
+    els.seriesDetail.classList.add("hidden");
+    els.itemsGrid.classList.remove("hidden");
+    renderCategories();
+    renderIptvItems();
+  };
+}
+
+function renderIptvItems() {
+  const bucket = state[currentSection];
+  const filtered = (bucket.items || []).filter((item) => {
+    if (currentCatId !== "all" && String(item.category_id) !== String(currentCatId)) return false;
+    if (searchQuery) {
+      const name = (item.name || item.title || "").toLowerCase();
+      if (!name.includes(searchQuery)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    els.itemsGrid.innerHTML = `<div class="empty-state"><h3>Sin resultados</h3><p>Prueba otra categoría o término de búsqueda.</p></div>`;
+    return;
+  }
+
+  const slice = filtered.slice(0, renderLimit);
+  const isPoster = currentSection === "vod" || currentSection === "series";
+
+  els.itemsGrid.innerHTML =
+    slice
+      .map((item, idx) => {
+        const title = item.name || item.title || "Sin título";
+        const img = item.stream_icon || item.cover || item.logo || "";
+        const rating = item.rating ? `⭐ ${item.rating}` : "";
+
+        if (isPoster) {
+          return `
+            <div class="media-card" data-idx="${idx}">
+              <div class="poster-thumb">
+                ${img ? `<img src="${ctx.escapeHtml(img)}" loading="lazy" alt="" onerror="this.remove()" />` : "🎬"}
+              </div>
+              <div class="card-title">${ctx.escapeHtml(title)}</div>
+              ${rating ? `<div class="card-sub">${ctx.escapeHtml(rating)}</div>` : ""}
+            </div>
+          `;
+        }
+
+        return `
+          <div class="media-card" data-idx="${idx}">
+            <div class="tv-card-logo">
+              ${img ? `<img src="${ctx.escapeHtml(img)}" loading="lazy" alt="" onerror="this.outerHTML='<div class=tv-placeholder>TV</div>'" />` : `<div class="tv-placeholder">${ctx.escapeHtml(title.slice(0, 3).toUpperCase())}</div>`}
+            </div>
+            <div class="card-title">${ctx.escapeHtml(title)}</div>
+          </div>
+        `;
+      })
+      .join("") +
+    (filtered.length > renderLimit
+      ? `<div class="empty-state" style="padding:18px;"><button class="btn btn-secondary" id="iptvLoadMoreBtn">Mostrar más (${filtered.length - renderLimit} restantes)</button></div>`
+      : "");
+
+  const moreBtn = document.getElementById("iptvLoadMoreBtn");
+  if (moreBtn) {
+    moreBtn.onclick = () => {
+      renderLimit += 120;
+      renderIptvItems();
+    };
+  }
+
+  els.itemsGrid.onclick = (e) => {
+    const card = e.target.closest(".media-card");
+    if (!card) return;
+    const item = slice[parseInt(card.dataset.idx, 10)];
+    if (!item) return;
+
+    if (currentSection === "live") {
+      playIptvLive(item);
+    } else if (currentSection === "vod") {
+      playIptvVod(item);
+    } else if (currentSection === "series") {
+      openSeriesDetail(item);
+    }
+  };
+}
+
+function playIptvLive(item) {
+  let options = [];
+  if (activeProfile.mode === "xtream") {
+    const base = activeProfile.serverUrl.replace(/\/$/, "");
+    const u = encodeURIComponent(activeProfile.username);
+    const p = encodeURIComponent(activeProfile.password);
+    const sid = item.stream_id;
+    options = [
+      { url: `${base}/live/${u}/${p}/${sid}.m3u8`, format: "m3u8", label: "HLS (.m3u8)" },
+      { url: `${base}/live/${u}/${p}/${sid}.ts`, format: "ts", label: "MPEG-TS (.ts)" },
+    ];
+  } else {
+    const isTs = (item.url || "").toLowerCase().endsWith(".ts");
+    options = [{ url: item.url, format: isTs ? "ts" : "m3u8", label: "Directo" }];
+  }
+
+  playVideo({
+    favKey: `iptv:${activeProfile.id}:${item.stream_id || item.id}`,
+    kind: "iptv",
+    name: item.name,
+    subtitle: `${activeProfile.name} · IPTV Directo`,
+    logo: item.stream_icon || item.logo || "",
+    options,
+    isLive: true,
+  });
+}
+
+function playIptvVod(item) {
+  const base = activeProfile.serverUrl.replace(/\/$/, "");
+  const u = encodeURIComponent(activeProfile.username);
+  const p = encodeURIComponent(activeProfile.password);
+  const ext = item.container_extension || "mp4";
+  const url = `${base}/movie/${u}/${p}/${item.stream_id}.${ext}`;
+
+  playVideo({
+    favKey: `iptv_vod:${activeProfile.id}:${item.stream_id}`,
+    kind: "iptv",
+    name: item.name,
+    subtitle: `${activeProfile.name} · Película VOD`,
+    logo: item.stream_icon || "",
+    options: [{ url, format: ext, label: `VOD (${ext.toUpperCase()})` }],
+    isLive: false,
+  });
+}
+
+async function openSeriesDetail(series) {
+  els.itemsGrid.classList.add("hidden");
+  els.seriesDetail.classList.remove("hidden");
+  els.seriesDetail.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando episodios de ${ctx.escapeHtml(series.name)}...</p></div>`;
+
+  try {
+    const info = await xtreamCall(activeProfile, "get_series_info", { series_id: series.series_id });
+    const episodesBySeason = info.episodes || {};
+    const seasons = Object.keys(episodesBySeason);
+    const meta = info.info || {};
+
+    els.seriesDetail.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">
+        <div>
+          <h2>${ctx.escapeHtml(series.name)}</h2>
+          <p class="subtitle">${ctx.escapeHtml(meta.plot || "")}</p>
+        </div>
+        <button class="btn btn-secondary" id="backToSeriesBtn">← Volver</button>
+      </div>
+      ${
+        seasons.length
+          ? seasons
+              .map(
+                (s) => `
+            <h3 style="margin:16px 0 10px;">Temporada ${ctx.escapeHtml(s)}</h3>
+            ${(episodesBySeason[s] || [])
+              .map(
+                (ep) => `
+              <div class="episode-row" data-ep-id="${ctx.escapeHtml(String(ep.id))}" data-ext="${ctx.escapeHtml(ep.container_extension || "mp4")}" data-title="${ctx.escapeHtml(ep.title || `Episodio ${ep.episode_num}`)}">
+                <div>
+                  <strong>E${ctx.escapeHtml(String(ep.episode_num || ""))} · ${ctx.escapeHtml(ep.title || "Episodio")}</strong>
+                </div>
+                <span class="btn btn-primary" style="padding:5px 12px;font-size:0.8rem;">▶ Ver</span>
+              </div>
+            `
+              )
+              .join("")}
+          `
+              )
+              .join("")
+          : `<div class="empty-state"><p>No hay episodios disponibles.</p></div>`
+      }
+    `;
+
+    document.getElementById("backToSeriesBtn").onclick = () => {
+      els.seriesDetail.classList.add("hidden");
+      els.itemsGrid.classList.remove("hidden");
+    };
+
+    els.seriesDetail.onclick = (e) => {
+      const row = e.target.closest(".episode-row");
+      if (!row) return;
+      const base = activeProfile.serverUrl.replace(/\/$/, "");
+      const u = encodeURIComponent(activeProfile.username);
+      const p = encodeURIComponent(activeProfile.password);
+      const url = `${base}/series/${u}/${p}/${row.dataset.epId}.${row.dataset.ext}`;
+      playVideo({
+        favKey: `iptv_ep:${activeProfile.id}:${row.dataset.epId}`,
+        kind: "iptv",
+        name: `${series.name} — ${row.dataset.title}`,
+        subtitle: `${activeProfile.name} · Serie`,
+        options: [{ url, format: row.dataset.ext, label: row.dataset.ext.toUpperCase() }],
+        isLive: false,
+      });
+    };
+  } catch (err) {
+    els.seriesDetail.innerHTML = `<div class="empty-state"><h3>Error cargando serie</h3><p>${ctx.escapeHtml(err.message)}</p><button class="btn btn-secondary" id="backToSeriesBtn" style="margin-top:12px;">← Volver</button></div>`;
+    document.getElementById("backToSeriesBtn").onclick = () => {
+      els.seriesDetail.classList.add("hidden");
+      els.itemsGrid.classList.remove("hidden");
+    };
+  }
+}

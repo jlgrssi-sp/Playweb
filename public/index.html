@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PlayWeb" />
+  <meta name="theme-color" content="#090b10" />
+  <meta name="referrer" content="origin" />
+  <title>PlayWeb — Centro Multimedia</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="./styles.css?v=2" />
+  <link rel="stylesheet" href="./mobile.css?v=1" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"></polygon>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">PlayWeb</div>
+          <div class="brand-sub">Centro Multimedia</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="home">
+          <span class="nav-icon">🏠</span>
+          <span>Inicio</span>
+        </button>
+        <button class="nav-item" data-view="radios">
+          <span class="nav-icon">📻</span>
+          <span>Radios España</span>
+        </button>
+        <button class="nav-item" data-view="tv">
+          <span class="nav-icon">📺</span>
+          <span>TV en Directo</span>
+        </button>
+        <button class="nav-item" data-view="iptv">
+          <span class="nav-icon">📡</span>
+          <span>IPTV Smarters</span>
+        </button>
+        <button class="nav-item" data-view="search">
+          <span class="nav-icon">🎵</span>
+          <span>Vídeos y Música</span>
+        </button>
+        <button class="nav-item" data-view="playlists">
+          <span class="nav-icon">🎶</span>
+          <span>Mis Listas</span>
+          <span class="nav-badge" id="playlistCountBadge">0</span>
+        </button>
+        <button class="nav-item" data-view="favorites">
+          <span class="nav-icon">⭐</span>
+          <span>Favoritos</span>
+          <span class="nav-badge" id="favCountBadge">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill" style="margin-bottom:10px;">
+          <span class="status-dot"></span>
+          <span id="serverStatusText">PlayWeb en línea</span>
+        </div>
+        <button class="btn btn-connect-mobile" id="connectMobileBtnSidebar" title="Abrir PlayWeb en tu móvil o tablet mediante QR">
+          📱 Abrir en Móvil (QR)
+        </button>
+        <button class="btn btn-secondary btn-shutdown-full" id="backupBtnSidebar" title="Exportar o importar tus listas, favoritos y perfiles IPTV">
+          💾 Copia de seguridad
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main area -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="Menú">☰</button>
+        <div class="mobile-topbar-brand">
+          <div class="brand-logo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"></polygon>
+            </svg>
+          </div>
+          <div>
+            <div class="mobile-brand-title">PlayWeb</div>
+            <div class="mobile-brand-sub">En línea</div>
+          </div>
+        </div>
+        <form class="global-search" id="globalSearchForm">
+          <span class="search-icon">🔍</span>
+          <input
+            type="text"
+            id="globalSearchInput"
+            placeholder="Busca una canción, un vídeo, una emisora o un canal..."
+            autocomplete="off"
+          />
+          <button type="submit" class="btn-search-go">Buscar</button>
+        </form>
+        <div class="mobile-quick-actions">
+          <button class="mobile-icon-pill" id="mobileSearchTrigger" aria-label="Buscar" title="Buscar">🔍</button>
+          <button class="mobile-icon-pill" data-mobile-goto="playlists" aria-label="Mis Listas" title="Mis Listas">
+            <span>🎶</span>
+            <span class="mobile-pill-badge hidden" id="mobilePlaylistBadge">0</span>
+          </button>
+          <button class="mobile-icon-pill" data-mobile-goto="favorites" aria-label="Favoritos" title="Favoritos">
+            <span>⭐</span>
+            <span class="mobile-pill-badge hidden" id="mobileFavBadge">0</span>
+          </button>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn-pill" id="openNowPlayingBtn" style="display:none;">
+            <span class="live-dot"></span> Reproduciendo
+          </button>
+          <button class="icon-btn" id="connectMobileBtnTop" title="Abrir en Móvil / Tablet (QR)">📱</button>
+          <button class="icon-btn" id="backupBtnTop" title="Copia de seguridad (Exportar / Importar)">💾</button>
+        </div>
+      </header>
+
+      <!-- Banner instalación PWA en iOS Safari / Android Chrome -->
+      <div class="ios-install-banner hidden" id="iosInstallBanner">
+        <div class="ios-install-text" id="mobileInstallText">
+          <strong>Instala PlayWeb como App en tu móvil o tablet</strong>
+          Pulsa <b>Compartir (□↑)</b> en Safari y elige <b>«Añadir a pantalla de inicio»</b>.
+        </div>
+        <button class="btn btn-primary hidden" id="androidInstallPromptBtn" style="padding:8px 12px;font-size:0.82rem;white-space:nowrap;">Instalar</button>
+        <button class="ios-install-close" id="dismissIosInstallBtn" aria-label="Cerrar aviso">✕</button>
+      </div>
+
+      <main class="content" id="mainContent">
+        <!-- VISTA INICIO -->
+        <section class="view active" id="view-home">
+          <div class="hero">
+            <div class="hero-content">
+              <span class="hero-badge">TODO EN UN SOLO LUGAR</span>
+              <h1>Tu centro multimedia español</h1>
+              <p>Escucha las principales radios de España agrupadas por música y programas, mira la TDT en directo, conecta tus listas IPTV Smarters y reproduce cualquier canción o vídeo al instante.</p>
+              <div class="hero-actions">
+                <button class="btn btn-primary" data-goto="radios">📻 Explorar Radios</button>
+                <button class="btn btn-secondary" data-goto="tv">📺 Ver TV en Directo</button>
+                <button class="btn btn-secondary" data-goto="iptv">📡 Abrir IPTV Smarters</button>
+                <button class="btn btn-secondary" data-goto="search">🎵 Buscar Música / Vídeo</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-block" id="homeRecentsBlock" style="display:none;">
+            <div class="section-head">
+              <h2>Reproducido recientemente</h2>
+              <button class="btn-link" id="clearRecentsBtn">Limpiar</button>
+            </div>
+            <div class="cards-grid compact-grid" id="homeRecentsGrid"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="section-head">
+              <h2>Accesos rápidos</h2>
+            </div>
+            <div class="quick-grid">
+              <div class="quick-card q-radio" data-goto="radios">
+                <div class="quick-icon">📻</div>
+                <h3>Radios Españolas</h3>
+                <p>SER, COPE, Onda Cero, LOS40, RockFM, Radio 3, Radiolé y cientos más por estilo musical y programas.</p>
+              </div>
+              <div class="quick-card q-tv" data-goto="tv">
+                <div class="quick-icon">📺</div>
+                <h3>TV España en Directo</h3>
+                <p>Canales de la TDT nacional, informativos, deportes, infantiles y autonómicas con proxy integrado.</p>
+              </div>
+              <div class="quick-card q-iptv" data-goto="iptv">
+                <div class="quick-icon">📡</div>
+                <h3>IPTV Smarters Player</h3>
+                <p>Introduce URL + usuario + clave, una URL completa o una lista M3U. Directo, Películas y Series.</p>
+              </div>
+              <div class="quick-card q-search" data-goto="search">
+                <div class="quick-icon">🎵</div>
+                <h3>Vídeos y Canciones</h3>
+                <p>Busca cualquier artista, canción o vídeo y reprodúcelo con cola y modo música al instante.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="mobile-library-strip">
+            <button class="mobile-lib-card" data-goto="playlists">
+              <div class="mobile-lib-icon">🎶</div>
+              <div>
+                <div class="mobile-lib-title">Mis Listas</div>
+                <div class="mobile-lib-sub">Música continua</div>
+              </div>
+            </button>
+            <button class="mobile-lib-card" data-goto="favorites">
+              <div class="mobile-lib-icon">⭐</div>
+              <div>
+                <div class="mobile-lib-title">Favoritos</div>
+                <div class="mobile-lib-sub">Canales y radios</div>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <!-- VISTA RADIOS ESPAÑOLAS -->
+        <section class="view" id="view-radios">
+          <div class="view-header">
+            <div>
+              <h1>Radios de España</h1>
+              <p class="subtitle">Emisoras agrupadas por estilos de música y programas en directo</p>
+            </div>
+            <div class="segmented" id="radioTypeFilter">
+              <button class="seg-btn active" data-type="all">Todas</button>
+              <button class="seg-btn" data-type="musica">Estilos de Música</button>
+              <button class="seg-btn" data-type="programas">Programas y Noticias</button>
+              <button class="seg-btn" data-type="directorio">Directorio España (+300)</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <input type="text" class="input-search" id="radioSearchInput" placeholder="Filtrar emisora o programa (ej. SER, RockFM, 80s, fútbol, flamenco)..." />
+          </div>
+
+          <div class="chips-bar" id="radioGroupChips"></div>
+          <div class="cards-grid" id="radioGrid"></div>
+        </section>
+
+        <!-- VISTA TV ESPAÑOLA EN DIRECTO -->
+        <section class="view" id="view-tv">
+          <div class="view-header">
+            <div>
+              <h1>TV Española en Directo</h1>
+              <p class="subtitle" id="tvSourceSubtitle">Cargando canales TDT en abierto...</p>
+            </div>
+            <button class="btn btn-secondary" id="refreshTvBtn">↻ Actualizar lista</button>
+          </div>
+
+          <div class="toolbar">
+            <input type="text" class="input-search" id="tvSearchInput" placeholder="Buscar canal (ej. La 1, 24h, Teledeporte, Canal Sur, TV3)..." />
+          </div>
+
+          <div class="chips-bar" id="tvCategoryChips"></div>
+          <div class="cards-grid tv-grid" id="tvGrid"></div>
+        </section>
+
+        <!-- VISTA IPTV SMARTERS PLAYER -->
+        <section class="view" id="view-iptv">
+          <div class="view-header">
+            <div>
+              <h1>IPTV Smarters Player</h1>
+              <p class="subtitle">Conecta con Xtream Codes (URL + usuario + clave), URL completa o archivo M3U</p>
+            </div>
+            <button class="btn btn-primary" id="newIptvProfileBtn">+ Nueva conexión IPTV</button>
+          </div>
+
+          <!-- Formulario de conexión / perfiles -->
+          <div class="iptv-setup" id="iptvSetupPanel">
+            <div class="iptv-profiles-bar" id="iptvProfilesList"></div>
+
+            <div class="card-panel" id="iptvFormPanel">
+              <div class="segmented" id="iptvModeTabs">
+                <button class="seg-btn active" data-mode="xtream">URL + Usuario + Clave</button>
+                <button class="seg-btn" data-mode="full_url">URL Completa (Todo junto)</button>
+                <button class="seg-btn" data-mode="m3u_text">Pegar / Subir M3U</button>
+              </div>
+
+              <form id="iptvForm" class="iptv-form">
+                <div class="form-row">
+                  <label>Nombre del perfil</label>
+                  <input type="text" id="iptvName" placeholder="Ej. Mi IPTV Salón" required />
+                </div>
+
+                <!-- Modo Xtream -->
+                <div class="iptv-mode-fields" data-mode-panel="xtream">
+                  <div class="form-row">
+                    <label>URL del servidor</label>
+                    <input type="text" id="iptvServerUrl" placeholder="http://servidor.ejemplo.com:8080" />
+                  </div>
+                  <div class="form-grid-2">
+                    <div class="form-row">
+                      <label>Usuario</label>
+                      <input type="text" id="iptvUsername" placeholder="tu_usuario" autocomplete="off" />
+                    </div>
+                    <div class="form-row">
+                      <label>Contraseña</label>
+                      <input type="password" id="iptvPassword" placeholder="tu_contraseña" autocomplete="off" />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Modo URL Completa -->
+                <div class="iptv-mode-fields hidden" data-mode-panel="full_url">
+                  <div class="form-row">
+                    <label>URL completa (Xtream get.php / M3U / M3U8)</label>
+                    <input
+                      type="text"
+                      id="iptvFullUrl"
+                      placeholder="http://servidor:8080/get.php?username=USER&password=PASS&type=m3u_plus&output=m3u8"
+                    />
+                    <small class="form-hint">Si la URL incluye <code>username</code> y <code>password</code>, PlayWeb activará automáticamente el modo IPTV Smarters completo (Directo, Películas y Series). Tus credenciales se guardan únicamente en tu navegador.</small>
+                  </div>
+                </div>
+
+                <!-- Modo M3U -->
+                <div class="iptv-mode-fields hidden" data-mode-panel="m3u_text">
+                  <div class="form-row">
+                    <label>Cargar archivo .m3u / .m3u8</label>
+                    <input type="file" id="iptvM3uFile" accept=".m3u,.m3u8,.txt" />
+                  </div>
+                  <div class="form-row">
+                    <label>O pega el contenido de la lista M3U</label>
+                    <textarea id="iptvM3uText" rows="5" placeholder="#EXTM3U&#10;#EXTINF:-1 group-title=&quot;España&quot;,Mi Canal&#10;http://..."></textarea>
+                  </div>
+                </div>
+
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary" id="iptvConnectBtn">Conectar y guardar</button>
+                  <button type="button" class="btn btn-secondary hidden" id="iptvCancelFormBtn">Cancelar</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- Espacio de trabajo IPTV activo -->
+          <div class="iptv-workspace hidden" id="iptvWorkspace">
+            <div class="iptv-account-bar">
+              <div>
+                <h2 id="iptvActiveName">IPTV</h2>
+                <div class="iptv-account-meta" id="iptvAccountMeta"></div>
+              </div>
+              <div class="iptv-account-actions">
+                <button class="btn btn-secondary" id="iptvSwitchProfileBtn">Cambiar cuenta</button>
+              </div>
+            </div>
+
+            <div class="segmented" id="iptvSectionTabs">
+              <button class="seg-btn active" data-section="live">📺 TV en Directo</button>
+              <button class="seg-btn" data-section="vod">🎬 Películas (VOD)</button>
+              <button class="seg-btn" data-section="series">🎞️ Series</button>
+            </div>
+
+            <div class="toolbar">
+              <input type="text" class="input-search" id="iptvSearchInput" placeholder="Buscar canal, película o serie..." />
+            </div>
+
+            <div class="iptv-layout">
+              <aside class="iptv-cats" id="iptvCategoriesList"></aside>
+              <div class="iptv-items-area">
+                <div class="cards-grid iptv-grid" id="iptvItemsGrid"></div>
+                <div class="series-detail hidden" id="iptvSeriesDetail"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VISTA BUSCAR VÍDEOS Y CANCIONES -->
+        <section class="view" id="view-search">
+          <div class="view-header">
+            <div>
+              <h1>Buscar Vídeos y Canciones</h1>
+              <p class="subtitle">Encuentra y reproduce cualquier canción, videoclip, concierto o vídeo al instante</p>
+            </div>
+            <div class="segmented" id="searchModeTabs">
+              <button class="seg-btn active" data-mode="music">🎵 Canciones (Solo Audio)</button>
+              <button class="seg-btn" data-mode="video">🎬 Vídeos</button>
+              <button class="seg-btn" data-mode="all">Todo</button>
+            </div>
+          </div>
+
+          <form class="search-hero-bar" id="mediaSearchForm">
+            <input
+              type="text"
+              id="mediaSearchInput"
+              class="input-search input-search-lg"
+              placeholder="Ej. Rosalía, Alejandro Sanz, Queen Bohemian Rhapsody, Lo-Fi estudiar, resumen fútbol..."
+            />
+            <button type="submit" class="btn btn-primary">Buscar</button>
+          </form>
+
+          <div class="chips-bar" id="searchQuickChips">
+            <button class="chip" data-q="Top éxitos España 2026">🔥 Éxitos España</button>
+            <button class="chip" data-q="Flamenco chill guitarra">🎸 Flamenco</button>
+            <button class="chip" data-q="Pop español años 80 y 90">💿 80s y 90s</button>
+            <button class="chip" data-q="Rock clásico éxitos">⚡ Rock Clásico</button>
+            <button class="chip" data-q="Música relajante lofi">☕ Lo-Fi Chill</button>
+            <button class="chip" data-q="Documental naturaleza 4K">🌍 Documentales 4K</button>
+          </div>
+
+          <div class="search-layout">
+            <div class="search-results-col">
+              <div class="cards-grid video-grid" id="searchResultsGrid"></div>
+            </div>
+            <aside class="queue-panel hidden" id="queuePanel">
+              <div class="section-head">
+                <h3>Cola de reproducción</h3>
+                <button class="btn-link" id="clearQueueBtn">Vaciar</button>
+              </div>
+              <div class="queue-list" id="queueList"></div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- VISTA LISTAS DE REPRODUCCIÓN -->
+        <section class="view" id="view-playlists">
+          <div class="view-header">
+            <div>
+              <h1>Listas de Reproducción</h1>
+              <p class="subtitle">Crea listas privadas para ti o publícalas para que cualquier usuario pueda escucharlas</p>
+            </div>
+            <button class="btn btn-primary" id="newPlaylistBtn">+ Nueva Lista</button>
+          </div>
+
+          <div class="card-panel hidden" id="newPlaylistFormPanel">
+            <form id="newPlaylistForm" class="iptv-form" style="margin-top:0;">
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>Nombre de la lista</label>
+                  <input type="text" id="newPlaylistName" placeholder="Ej. Favoritas para el coche, Rock 80s, Relax..." required />
+                </div>
+                <div class="form-row">
+                  <label>Descripción (opcional)</label>
+                  <input type="text" id="newPlaylistDesc" placeholder="Ej. Temazos para escuchar sin vídeo" />
+                </div>
+              </div>
+              <div class="form-row">
+                <label>Visibilidad</label>
+                <div class="visibility-choice-row">
+                  <button type="button" class="btn-visibility" id="newPlaylistPublicToggle" aria-pressed="false">
+                    <span class="vis-icon">🔒</span>
+                    <span class="vis-label">Privada (solo en este dispositivo)</span>
+                  </button>
+                  <input type="checkbox" id="newPlaylistPublic" class="hidden" />
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Crear lista</button>
+                <button type="button" class="btn btn-secondary" id="cancelNewPlaylistBtn">Cancelar</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="segmented playlists-filter-bar" id="playlistsFilterTabs">
+            <button class="seg-btn active" data-filter="all">Todas</button>
+            <button class="seg-btn" data-filter="public">🌐 Públicas</button>
+            <button class="seg-btn" data-filter="private">🔒 Privadas</button>
+          </div>
+
+          <div class="cards-grid" id="playlistsGrid"></div>
+          <div class="playlist-detail hidden" id="playlistDetail"></div>
+        </section>
+
+        <!-- VISTA FAVORITOS -->
+        <section class="view" id="view-favorites">
+          <div class="view-header">
+            <div>
+              <h1>Mis Favoritos</h1>
+              <p class="subtitle">Tus emisoras, canales de TV, canales IPTV y vídeos guardados</p>
+            </div>
+          </div>
+          <div class="cards-grid" id="favoritesGrid"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- REPRODUCTOR DE VÍDEO (Overlay / Mini-player) -->
+  <div class="video-player-overlay hidden" id="videoOverlay">
+    <div class="video-stage">
+      <div class="video-header">
+        <div class="video-title-wrap">
+          <span class="live-badge hidden" id="videoLiveBadge">EN DIRECTO</span>
+          <div>
+            <div class="video-title" id="videoTitle">Reproduciendo...</div>
+            <div class="video-subtitle" id="videoSubtitle"></div>
+          </div>
+        </div>
+        <div class="video-controls-top">
+          <select id="videoSourceSelect" class="source-select hidden" title="Cambiar señal"></select>
+          <button class="icon-btn hidden" id="videoAddPlaylistBtn" title="Añadir a una lista de reproducción">🎶+</button>
+          <button class="icon-btn" id="videoFavBtn" title="Favorito">☆</button>
+          <button class="icon-btn" id="videoMinimizeBtn" title="Minimizar / Expandir">🗕</button>
+          <button class="icon-btn" id="videoCloseBtn" title="Cerrar">✕</button>
+        </div>
+      </div>
+
+      <div class="video-viewport" id="videoViewport">
+        <video id="html5Video" controls playsinline autoplay></video>
+        <div id="youtubeContainer" class="youtube-container hidden"></div>
+        <div class="video-status-overlay hidden" id="videoStatusOverlay">
+          <div class="spinner"></div>
+          <p id="videoStatusText">Conectando con la señal...</p>
+          <div class="video-error-actions hidden" id="videoErrorActions">
+            <button class="btn btn-primary" id="videoRetryBtn">Reintentar</button>
+            <button class="btn btn-secondary" id="videoDirectFallbackBtn">Probar sin proxy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BARRA PERSISTENTE DE AUDIO / RADIO / MÚSICA -->
+  <div class="audio-bar hidden" id="audioBar">
+    <div class="audio-sheet-header">
+      <button class="icon-btn" id="audioCollapseBtn" aria-label="Minimizar reproductor">⌄</button>
+      <span class="audio-sheet-pill">Reproduciendo en PlayWeb</span>
+      <span style="width:42px;"></span>
+    </div>
+    <audio id="html5Audio"></audio>
+    <div id="ytAudioHost" class="yt-audio-hidden" aria-hidden="true"></div>
+
+    <div class="audio-info">
+      <div class="audio-cover" id="audioCover">📻</div>
+      <div class="audio-meta">
+        <div class="audio-title" id="audioTitle">Emisora</div>
+        <div class="audio-subtitle" id="audioSubtitle">En directo</div>
+      </div>
+      <div class="eq-bars" id="audioEq">
+        <span></span><span></span><span></span><span></span>
+      </div>
+    </div>
+
+    <div class="audio-center">
+      <div class="audio-controls">
+        <button class="icon-btn hidden" id="audioShuffleBtn" title="Aleatorio">🔀</button>
+        <button class="icon-btn hidden" id="audioPrevBtn" title="Anterior">⏮</button>
+        <button class="icon-btn play-btn" id="audioPlayPauseBtn" title="Pausar / Reanudar">⏸</button>
+        <button class="icon-btn hidden" id="audioNextBtn" title="Siguiente">⏭</button>
+        <button class="icon-btn hidden" id="audioRepeatBtn" title="Repetir lista">🔁</button>
+        <button class="icon-btn" id="audioRetryBtn" title="Cambiar señal / Reconectar">↻</button>
+        <button class="icon-btn hidden" id="audioAddPlaylistBtn" title="Añadir a una lista de reproducción">🎶+</button>
+        <button class="icon-btn" id="audioFavBtn" title="Favorito">☆</button>
+      </div>
+      <div class="audio-progress-wrap hidden" id="audioProgressWrap">
+        <span class="audio-time" id="audioCurrentTime">0:00</span>
+        <input type="range" id="audioSeek" min="0" max="100" step="0.5" value="0" />
+        <span class="audio-time" id="audioDuration">0:00</span>
+      </div>
+    </div>
+
+    <div class="audio-right">
+      <span class="vol-icon">🔊</span>
+      <input type="range" id="audioVolume" min="0" max="1" step="0.02" value="0.9" />
+      <button class="icon-btn" id="audioCloseBtn" title="Detener">✕</button>
+    </div>
+  </div>
+
+  <!-- MODAL AÑADIR A LISTA DE REPRODUCCIÓN -->
+  <div class="modal-backdrop hidden" id="addToPlaylistModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Añadir a una lista</h3>
+        <button class="icon-btn" id="closePlaylistModalBtn">✕</button>
+      </div>
+      <p class="subtitle" id="modalTrackPreview" style="margin-bottom:14px;"></p>
+      <div class="modal-playlist-list" id="modalPlaylistList"></div>
+      <form id="modalQuickCreateForm" class="modal-quick-create">
+        <input type="text" id="modalQuickPlaylistName" placeholder="O crea una lista nueva..." required />
+        <button type="submit" class="btn btn-primary" style="padding:9px 14px;">+ Crear y añadir</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL COPIA DE SEGURIDAD (EXPORTAR / IMPORTAR) -->
+  <div class="modal-backdrop hidden" id="backupModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>💾 Copia de seguridad</h3>
+        <button class="icon-btn" id="closeBackupModalBtn">✕</button>
+      </div>
+      <p class="subtitle" style="margin-bottom:16px;">
+        Tus favoritos, listas de música y perfiles IPTV se guardan de forma privada en este navegador. Exporta un archivo JSON para llevarlos a otro dispositivo o restaurarlos cuando quieras.
+      </p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+        <button class="btn btn-primary" id="exportBackupBtn" style="flex:1;">⬇ Exportar copia (.json)</button>
+        <label class="btn btn-secondary" for="importBackupInput" style="flex:1;text-align:center;cursor:pointer;">
+          ⬆ Importar copia (.json)
+        </label>
+        <input type="file" id="importBackupInput" accept="application/json,.json" class="hidden" />
+      </div>
+      <p class="subtitle" style="font-size:0.78rem;opacity:0.8;">
+        Nota: Al importar, se combinarán o actualizarán tus listas, favoritos y perfiles IPTV en este dispositivo.
+      </p>
+    </div>
+  </div>
+
+  <!-- BARRA DE NAVEGACIÓN INFERIOR MÓVIL / TABLET -->
+  <nav class="mobile-tabbar" id="mobileTabbar" aria-label="Navegación principal">
+    <button class="mobile-tab-btn active" data-view="home">
+      <span class="tab-ico">🏠</span>
+      <span>Inicio</span>
+    </button>
+    <button class="mobile-tab-btn" data-view="radios">
+      <span class="tab-ico">📻</span>
+      <span>Radios</span>
+    </button>
+    <button class="mobile-tab-btn" data-view="tv">
+      <span class="tab-ico">📺</span>
+      <span>TV</span>
+    </button>
+    <button class="mobile-tab-btn" data-view="iptv">
+      <span class="tab-ico">📡</span>
+      <span>IPTV</span>
+    </button>
+    <button class="mobile-tab-btn" data-view="search">
+      <span class="tab-ico">🎵</span>
+      <span>Música</span>
+    </button>
+  </nav>
+
+  <!-- MODAL ABRIR EN MÓVIL / TABLET (QR) -->
+  <div class="modal-backdrop hidden" id="connectMobileModal">
+    <div class="modal-card connect-modal-card">
+      <div class="modal-header">
+        <h3>📱 Abrir en Móvil o Tablet</h3>
+        <button class="icon-btn" id="closeConnectModalBtn">✕</button>
+      </div>
+      <p class="subtitle">Escanea este código QR con la cámara de tu iPhone, iPad o Android para abrir PlayWeb directamente en tu dispositivo:</p>
+      <div class="qr-box" id="mobileQrContainer"></div>
+      <div class="connect-url-row">
+        <span class="connect-url-text" id="mobileConnectUrl">Cargando dirección...</span>
+        <button class="btn btn-primary" id="copyMobileUrlBtn" style="padding:8px 12px;font-size:0.82rem;">Copiar</button>
+      </div>
+      <div class="ios-steps">
+        <strong>Cómo instalarla como App (iOS y Android):</strong>
+        <ol>
+          <li><strong>iPhone / iPad (Safari):</strong> Pulsa <strong>Compartir (□↑)</strong> → <strong>«Añadir a pantalla de inicio»</strong>.</li>
+          <li><strong>Android (Chrome):</strong> Pulsa el menú <strong>(⋮)</strong> arriba a la derecha → <strong>«Añadir a pantalla de inicio»</strong> o <strong>«Instalar aplicación»</strong>.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script type="module" src="./js/app.js?v=2"></script>
+</body>
+</html>

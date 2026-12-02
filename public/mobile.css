@@ -1,0 +1,954 @@
+/* ==========================================================================
+   PlayWeb — Rediseño Móvil (iPhone) y Tablet (iPad) + Modal QR
+   ========================================================================== */
+
+:root {
+  --tabbar-h: 64px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Elementos exclusivos de móvil/tablet ocultos en escritorio */
+.mobile-tabbar,
+.mobile-topbar-brand,
+.mobile-quick-actions,
+.ios-install-banner,
+.audio-sheet-header,
+.mobile-library-strip {
+  display: none;
+}
+
+/* Botón Conectar Móvil en sidebar */
+.btn-connect-mobile {
+  width: 100%;
+  margin-bottom: 10px;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(236, 72, 153, 0.18));
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  color: #fff;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+}
+
+.btn-connect-mobile:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.35), rgba(236, 72, 153, 0.28));
+  border-color: var(--accent);
+}
+
+/* Modal QR de conexión iPhone / Tablet */
+.connect-modal-card {
+  max-width: 460px;
+  text-align: center;
+}
+
+.qr-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: #ffffff;
+  border-radius: 18px;
+  margin: 14px auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  min-width: 238px;
+  min-height: 238px;
+}
+
+.connect-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 8px 10px 8px 14px;
+  margin: 10px 0 16px;
+}
+
+.connect-url-text {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92rem;
+  color: #c7d2fe;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ios-steps {
+  text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.ios-steps strong {
+  color: var(--text);
+}
+
+.ios-steps ol {
+  margin: 6px 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ==========================================================================
+   MODO TABLET Y MÓVIL (<= 1024px)
+   ========================================================================== */
+@media (max-width: 1024px) {
+  html, body {
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Evitar zoom automático de iOS en inputs */
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+
+  /* Ocultar sidebar de escritorio: navegación pasa a Tab Bar inferior */
+  .sidebar,
+  .mobile-menu-btn,
+  #connectMobileBtnTop {
+    display: none !important;
+  }
+
+  .main-wrap {
+    margin-left: 0 !important;
+    width: 100%;
+    padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 20px);
+  }
+
+  body.has-active-audio .main-wrap {
+    padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 96px);
+  }
+
+  /* Cabecera móvil/tablet compacta estilo iOS */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 45;
+    padding: calc(10px + var(--safe-top)) 14px 10px;
+    background: rgba(9, 11, 16, 0.86);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .global-search {
+    display: none !important;
+  }
+
+  .mobile-topbar-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .mobile-topbar-brand .brand-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  .mobile-topbar-brand .brand-logo svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .mobile-brand-title {
+    font-size: 1.08rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+
+  .mobile-brand-sub {
+    font-size: 0.7rem;
+    color: var(--live);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 1px;
+  }
+
+  .mobile-brand-sub::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--live);
+    display: inline-block;
+  }
+
+  .mobile-quick-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mobile-icon-pill {
+    position: relative;
+    height: 40px;
+    min-width: 40px;
+    padding: 0 11px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 1.05rem;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .mobile-icon-pill:active {
+    transform: scale(0.95);
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .mobile-icon-pill.active {
+    background: rgba(99, 102, 241, 0.25);
+    border-color: var(--accent);
+  }
+
+  .mobile-pill-badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: var(--accent);
+    color: #fff;
+    padding: 1px 6px;
+    border-radius: 999px;
+    line-height: 1.3;
+  }
+
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Banner de instalación iOS (Safari) */
+  .ios-install-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 12px 14px 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(236, 72, 153, 0.16));
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    font-size: 0.84rem;
+    line-height: 1.35;
+  }
+
+  .ios-install-banner.hidden {
+    display: none !important;
+  }
+
+  .ios-install-text strong {
+    display: block;
+    font-size: 0.9rem;
+    margin-bottom: 2px;
+  }
+
+  .ios-install-close {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    font-size: 0.9rem;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  /* Contenido principal */
+  .content {
+    padding: 16px 14px 24px !important;
+  }
+
+  /* Vista Inicio rediseñada para móvil/tablet */
+  .hero {
+    padding: 18px 16px !important;
+    border-radius: 18px !important;
+    margin-bottom: 18px !important;
+  }
+
+  .hero-badge {
+    font-size: 0.68rem !important;
+    margin-bottom: 6px !important;
+  }
+
+  .hero h1 {
+    font-size: 1.35rem !important;
+    margin-bottom: 6px !important;
+  }
+
+  .hero p {
+    font-size: 0.86rem !important;
+    margin-bottom: 0 !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .hero-actions {
+    display: none !important;
+  }
+
+  /* Accesos rápidos: 4 tarjetas táctiles grandes */
+  .quick-grid {
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 12px !important;
+  }
+
+  .quick-card {
+    padding: 16px 14px !important;
+    border-radius: 16px !important;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 112px;
+  }
+
+  .quick-card:active {
+    transform: scale(0.97);
+  }
+
+  .quick-icon {
+    font-size: 1.85rem !important;
+    margin-bottom: 2px !important;
+  }
+
+  .quick-card h3 {
+    font-size: 0.98rem !important;
+    line-height: 1.2;
+  }
+
+  .quick-card p {
+    font-size: 0.78rem !important;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Tira rápida de Biblioteca en Inicio */
+  .mobile-library-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+
+  .mobile-lib-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    text-align: left;
+    cursor: pointer;
+    transition: transform 0.12s ease, background 0.15s ease;
+  }
+
+  .mobile-lib-card:active {
+    transform: scale(0.97);
+    background: var(--bg-card-hover);
+  }
+
+  .mobile-lib-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: rgba(99, 102, 241, 0.18);
+    display: grid;
+    place-items: center;
+    font-size: 1.25rem;
+    flex-shrink: 0;
+  }
+
+  .mobile-lib-title {
+    font-weight: 700;
+    font-size: 0.92rem;
+  }
+
+  .mobile-lib-sub {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-top: 1px;
+  }
+
+  /* Carrusel horizontal para "Reproducido recientemente" */
+  #homeRecentsGrid.compact-grid {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    gap: 10px !important;
+    padding-bottom: 6px;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  #homeRecentsGrid.compact-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  #homeRecentsGrid.compact-grid .media-card {
+    flex: 0 0 210px;
+    scroll-snap-align: start;
+  }
+
+  /* Cabeceras de vistas */
+  .view-header {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 12px !important;
+    margin-bottom: 14px !important;
+  }
+
+  .view-header h1 {
+    font-size: 1.38rem !important;
+  }
+
+  .view-header .subtitle {
+    font-size: 0.84rem !important;
+  }
+
+  /* Controles segmentados y chips: scroll horizontal limpio con un dedo */
+  .segmented {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+    padding: 4px !important;
+    gap: 4px !important;
+  }
+
+  .segmented::-webkit-scrollbar,
+  .chips-bar::-webkit-scrollbar,
+  .iptv-cats::-webkit-scrollbar {
+    display: none;
+  }
+
+  .seg-btn {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    min-height: 40px;
+    padding: 8px 14px !important;
+    font-size: 0.86rem !important;
+  }
+
+  .chips-bar {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 8px !important;
+    padding-bottom: 6px;
+    margin-bottom: 14px !important;
+  }
+
+  .chip {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    min-height: 38px;
+    padding: 8px 14px !important;
+    font-size: 0.86rem !important;
+  }
+
+  /* Buscadores más cómodos */
+  .toolbar {
+    margin-bottom: 12px !important;
+  }
+
+  .input-search {
+    min-height: 46px;
+    border-radius: 14px !important;
+    padding: 10px 14px !important;
+  }
+
+  .search-hero-bar {
+    gap: 8px !important;
+    margin-bottom: 12px !important;
+  }
+
+  .search-hero-bar .btn {
+    min-height: 46px;
+    padding: 0 18px !important;
+    border-radius: 14px !important;
+  }
+
+  /* IPTV en Tablet / Móvil */
+  .iptv-layout {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+
+  .iptv-cats {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    max-height: none !important;
+    padding: 8px !important;
+    gap: 8px !important;
+    border-radius: 14px !important;
+  }
+
+  .iptv-cat-btn {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    min-height: 38px;
+    padding: 8px 14px !important;
+  }
+
+  .iptv-account-bar {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 10px;
+  }
+
+  /* Grids adaptados para Tablet (3 cols radios/TV, 2 cols vídeos) */
+  .cards-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+  }
+
+  .video-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .media-card {
+    padding: 13px !important;
+    border-radius: 15px !important;
+  }
+
+  .media-card:active {
+    transform: scale(0.98);
+  }
+
+  /* Botones táctiles cómodos */
+  .btn,
+  .icon-btn {
+    min-height: 42px;
+  }
+
+  .icon-btn {
+    min-width: 42px;
+  }
+
+  /* ------------------------------------------------------------------------
+     BARRA DE NAVEGACIÓN INFERIOR ESTILO iOS (TAB BAR)
+     ------------------------------------------------------------------------ */
+  .mobile-tabbar {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 65;
+    height: calc(var(--tabbar-h) + var(--safe-bottom));
+    padding: 6px 6px calc(6px + var(--safe-bottom));
+    background: rgba(13, 16, 25, 0.92);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .mobile-tab-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: color 0.15s ease, transform 0.12s ease;
+  }
+
+  .mobile-tab-btn:active {
+    transform: scale(0.92);
+  }
+
+  .mobile-tab-btn .tab-ico {
+    font-size: 1.32rem;
+    line-height: 1;
+  }
+
+  .mobile-tab-btn.active {
+    color: #fff;
+  }
+
+  .mobile-tab-btn.active .tab-ico {
+    filter: drop-shadow(0 0 8px rgba(99, 102, 241, 0.8));
+  }
+
+  /* ------------------------------------------------------------------------
+     MINI-REPRODUCTOR DE AUDIO FLOTANTE + SHEET EXPANDIBLE A PANTALLA COMPLETA
+     ------------------------------------------------------------------------ */
+  .audio-bar {
+    position: fixed !important;
+    top: auto !important;
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px) !important;
+    z-index: 62 !important;
+    border-radius: 16px !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    background: rgba(20, 25, 39, 0.96) !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+    padding: 8px 10px !important;
+    min-height: 62px !important;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+  }
+
+  .audio-bar.hidden {
+    display: none !important;
+  }
+
+  /* Estado compacto (Mini-player flotante) */
+  .audio-bar:not(.expanded) .audio-info {
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+    gap: 10px;
+  }
+
+  .audio-bar:not(.expanded) .audio-cover {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+  }
+
+  .audio-bar:not(.expanded) .audio-title {
+    font-size: 0.88rem;
+  }
+
+  .audio-bar:not(.expanded) .audio-subtitle {
+    font-size: 0.74rem;
+  }
+
+  .audio-bar:not(.expanded) .eq-bars {
+    display: none;
+  }
+
+  .audio-bar:not(.expanded) .audio-center {
+    flex: 0 0 auto;
+    min-width: 0;
+    flex-direction: row;
+  }
+
+  .audio-bar:not(.expanded) .audio-progress-wrap,
+  .audio-bar:not(.expanded) #audioShuffleBtn,
+  .audio-bar:not(.expanded) #audioPrevBtn,
+  .audio-bar:not(.expanded) #audioRepeatBtn,
+  .audio-bar:not(.expanded) #audioRetryBtn,
+  .audio-bar:not(.expanded) #audioAddPlaylistBtn,
+  .audio-bar:not(.expanded) #audioFavBtn,
+  .audio-bar:not(.expanded) .vol-icon,
+  .audio-bar:not(.expanded) #audioVolume {
+    display: none !important;
+  }
+
+  .audio-bar:not(.expanded) .audio-right {
+    gap: 4px;
+  }
+
+  .audio-bar:not(.expanded) .play-btn {
+    width: 42px;
+    height: 42px;
+    font-size: 1.05rem;
+  }
+
+  /* Estado expandido (Full-Screen Now Playing Sheet estilo Apple Music) */
+  .audio-bar.expanded {
+    left: 0 !important;
+    right: 0 !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    z-index: 90 !important;
+    border-radius: 0 !important;
+    border: none !important;
+    background: linear-gradient(180deg, #171d31 0%, #090b10 65%) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: calc(14px + var(--safe-top)) 22px calc(24px + var(--safe-bottom)) !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    align-items: stretch !important;
+    gap: 16px !important;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .audio-bar.expanded .audio-sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 48px;
+    cursor: pointer;
+  }
+
+  .audio-bar.expanded #audioCollapseBtn {
+    width: 44px;
+    height: 44px;
+    font-size: 1.4rem;
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .audio-sheet-pill {
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .audio-bar.expanded .audio-info {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 16px;
+    margin: auto 0;
+  }
+
+  .audio-bar.expanded .audio-cover {
+    width: min(230px, 56vw);
+    height: min(230px, 56vw);
+    border-radius: 22px;
+    font-size: 4rem;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  }
+
+  .audio-bar.expanded .audio-meta {
+    width: 100%;
+    max-width: 340px;
+  }
+
+  .audio-bar.expanded .audio-title {
+    font-size: 1.25rem;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .audio-bar.expanded .audio-subtitle {
+    font-size: 0.92rem;
+    margin-top: 4px;
+  }
+
+  .audio-bar.expanded .audio-center {
+    width: 100%;
+    max-width: 420px;
+    margin: 0 auto;
+    gap: 18px;
+  }
+
+  .audio-bar.expanded .audio-progress-wrap {
+    max-width: 100%;
+  }
+
+  .audio-bar.expanded .audio-controls {
+    width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .audio-bar.expanded .play-btn {
+    width: 64px;
+    height: 64px;
+    font-size: 1.5rem;
+  }
+
+  .audio-bar.expanded .audio-right {
+    width: 100%;
+    max-width: 360px;
+    margin: 0 auto;
+    justify-content: space-between;
+    padding-top: 6px;
+  }
+
+  .audio-bar.expanded .vol-icon,
+  .audio-bar.expanded #audioVolume {
+    display: inline-block !important;
+  }
+
+  .audio-bar.expanded #audioVolume {
+    flex: 1;
+    margin: 0 10px;
+  }
+
+  /* ------------------------------------------------------------------------
+     REPRODUCTOR DE VÍDEO (TV / IPTV / YOUTUBE) EN MÓVIL Y TABLET
+     ------------------------------------------------------------------------ */
+  .video-player-overlay {
+    padding: calc(10px + var(--safe-top)) 0 calc(10px + var(--safe-bottom)) !important;
+    background: rgba(4, 6, 10, 0.96) !important;
+  }
+
+  .video-stage {
+    width: 100% !important;
+    max-width: 100% !important;
+    border-radius: 0 !important;
+    border-left: none !important;
+    border-right: none !important;
+  }
+
+  .video-header {
+    padding: 10px 12px !important;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .video-title {
+    font-size: 0.96rem !important;
+  }
+
+  .video-player-overlay.minimized {
+    bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 10px) !important;
+    right: 10px !important;
+    left: 10px !important;
+    width: auto !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  .video-player-overlay.minimized .video-stage {
+    border-radius: 16px !important;
+    border: 1px solid var(--border-strong) !important;
+  }
+
+  /* Modales como Bottom Sheet cómodo */
+  .modal-backdrop {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .modal-card {
+    max-width: 100% !important;
+    border-radius: 22px 22px 0 0 !important;
+    padding: 20px 18px calc(22px + var(--safe-bottom)) !important;
+  }
+
+  /* Toasts encima de la Tab Bar (sin bloquear toques en el resto de la pantalla) */
+  .toast-container {
+    top: auto !important;
+    bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 80px) !important;
+    left: 14px !important;
+    right: 14px !important;
+    align-items: center;
+    pointer-events: none !important;
+  }
+
+  .toast-container .toast {
+    pointer-events: auto;
+  }
+}
+
+/* ==========================================================================
+   AJUSTES ESPECÍFICOS PARA iPHONE / MÓVIL (<= 680px)
+   ========================================================================== */
+@media (max-width: 680px) {
+  .quick-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .quick-card {
+    min-height: 102px;
+    padding: 14px 12px !important;
+  }
+
+  /* Radios y TV: 2 columnas visuales limpias */
+  #radioGrid,
+  #tvGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  #radioGrid .card-top,
+  #tvGrid .card-top {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  #radioGrid .station-avatar,
+  #tvGrid .station-avatar {
+    width: 44px;
+    height: 44px;
+  }
+
+  #radioGrid .card-title,
+  #tvGrid .card-title {
+    font-size: 0.88rem;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Vídeos, Listas, Favoritos e IPTV: 1 columna legible */
+  .video-grid,
+  #playlistsGrid,
+  #favoritesGrid,
+  #iptvItemsGrid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .song-row {
+    padding: 10px !important;
+    gap: 10px !important;
+  }
+
+  .song-num {
+    display: none;
+  }
+
+  .form-grid-2 {
+    grid-template-columns: 1fr !important;
+  }
+}

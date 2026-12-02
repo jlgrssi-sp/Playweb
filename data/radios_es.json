@@ -1,0 +1,453 @@
+{
+  "groups": [
+    {
+      "id": "generalistas",
+      "name": "Programas y Generalistas",
+      "type": "programas",
+      "icon": "mic",
+      "description": "Actualidad, magacines, tertulias e informativos en directo"
+    },
+    {
+      "id": "deportes",
+      "name": "Deportes",
+      "type": "programas",
+      "icon": "trophy",
+      "description": "Fútbol, retransmisiones y análisis deportivo 24h"
+    },
+    {
+      "id": "noticias",
+      "name": "Noticias y Economía",
+      "type": "programas",
+      "icon": "newspaper",
+      "description": "Información continua, economía y cultura"
+    },
+    {
+      "id": "pop",
+      "name": "Pop y Éxitos",
+      "type": "musica",
+      "icon": "sparkles",
+      "description": "Los grandes éxitos actuales del pop nacional e internacional"
+    },
+    {
+      "id": "rock",
+      "name": "Rock e Indie",
+      "type": "musica",
+      "icon": "guitar",
+      "description": "Clásicos del rock, indie español y música alternativa"
+    },
+    {
+      "id": "nostalgia",
+      "name": "Nostalgia 80s y 90s",
+      "type": "musica",
+      "icon": "disc",
+      "description": "Grandes clásicos de los 70, 80, 90 y 2000"
+    },
+    {
+      "id": "urbana",
+      "name": "Latina y Urbana",
+      "type": "musica",
+      "icon": "flame",
+      "description": "Reggaeton, ritmos latinos, urban y éxitos bailables"
+    },
+    {
+      "id": "electronica",
+      "name": "Electrónica y Dance",
+      "type": "musica",
+      "icon": "zap",
+      "description": "House, techno, EDM, remember y sesiones DJ"
+    },
+    {
+      "id": "flamenco",
+      "name": "Flamenco y Española",
+      "type": "musica",
+      "icon": "music",
+      "description": "Flamenco, copla, rumba y música en español"
+    },
+    {
+      "id": "clasica",
+      "name": "Clásica y Jazz",
+      "type": "musica",
+      "icon": "radio",
+      "description": "Música clásica, ópera, bandas sonoras y jazz"
+    },
+    {
+      "id": "autonomicas",
+      "name": "Autonómicas",
+      "type": "programas",
+      "icon": "map",
+      "description": "Emisoras públicas y regionales de toda España"
+    }
+  ],
+  "stations": [
+    {
+      "id": "ser",
+      "name": "Cadena SER",
+      "group": "generalistas",
+      "tags": ["Programas", "Noticias", "Hoy por Hoy", "El Larguero"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/CADENASER.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/CADENASER.mp3",
+      "color": "#eab308",
+      "desc": "Líder de la radio hablada en España: Hoy por Hoy, La Ventana, Hora 25 y Carrusel Deportivo."
+    },
+    {
+      "id": "cope",
+      "name": "COPE",
+      "group": "generalistas",
+      "tags": ["Programas", "Noticias", "Herrera en COPE", "Tiempo de Juego"],
+      "stream": "https://flucast03-o-cloud.flumotion.com/cope/net1.mp3",
+      "fallback": "https://net1-cope-rrcast.flumotion.com/cope/net1.mp3",
+      "color": "#0284c7",
+      "desc": "Herrera en COPE, La Tarde, La Linterna, El Partidazo y Tiempo de Juego."
+    },
+    {
+      "id": "ondacero",
+      "name": "Onda Cero",
+      "group": "generalistas",
+      "tags": ["Programas", "Noticias", "Más de Uno", "La Brújula"],
+      "stream": "https://atres-live.ondacero.es/live/ondacero/bitrate_1.m3u8",
+      "fallback": "https://icecast-streaming.nice264.com/ondacero",
+      "color": "#16a34a",
+      "desc": "Más de Uno con Carlos Alsina, Julia en la Onda, La Brújula y Radioestadio."
+    },
+    {
+      "id": "rne1",
+      "name": "RNE Radio Nacional",
+      "group": "generalistas",
+      "tags": ["Programas", "Pública", "Informativos", "Magacín"],
+      "stream": "https://dispatcher.rndfnk.com/crtve/rne1/main/mp3/high",
+      "fallback": "https://rtvelivestream.akamaized.net/rtvesec/rne/rne_r1_main.m3u8",
+      "color": "#ef4444",
+      "desc": "Radio Nacional de España: información, cultura y entretenimiento sin publicidad."
+    },
+    {
+      "id": "esradio",
+      "name": "esRadio",
+      "group": "generalistas",
+      "tags": ["Programas", "Tertulia", "Es la Mañana"],
+      "stream": "https://libertaddigital-radio-live1.flumotion.com/libertaddigital/ld-live1-med.aac",
+      "fallback": "https://libertaddigital-radio-live1.flumotion.com/libertaddigital/ld-live1-high.mp3",
+      "color": "#2563eb",
+      "desc": "Es la Mañana de Federico, Es la Tarde de Dieter y En Casa de Herrero."
+    },
+    {
+      "id": "radiomarca",
+      "name": "Radio MARCA",
+      "group": "deportes",
+      "tags": ["Deportes", "Fútbol", "La Tribu", "Marcador"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIOMARCA_NACIONAL.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/RADIOMARCA_NACIONAL.mp3",
+      "color": "#dc2626",
+      "desc": "La radio del deporte 24 horas: A Diario, La Tribu, Marcador y retransmisiones."
+    },
+    {
+      "id": "cope_deportes",
+      "name": "COPE Más (Deportes)",
+      "group": "deportes",
+      "tags": ["Deportes", "Fútbol", "Tiempo de Juego"],
+      "stream": "https://flucast03-o-cloud.flumotion.com/cope/net2.mp3",
+      "fallback": "https://net2-cope-rrcast.flumotion.com/cope/net2.mp3",
+      "color": "#0369a1",
+      "desc": "Retransmisiones deportivas y programación alternativa de la Cadena COPE."
+    },
+    {
+      "id": "rne5",
+      "name": "Radio 5 Todo Noticias",
+      "group": "noticias",
+      "tags": ["Noticias", "24 Horas", "Actualidad", "RNE"],
+      "stream": "https://dispatcher.rndfnk.com/crtve/rne5/main/mp3/high",
+      "fallback": "https://rtvelivestream.akamaized.net/rtvesec/rne/rne_r5_main.m3u8",
+      "color": "#f97316",
+      "desc": "Información continua cada 15 minutos, boletines y reportajes de actualidad."
+    },
+    {
+      "id": "capitalradio",
+      "name": "Capital Radio",
+      "group": "noticias",
+      "tags": ["Economía", "Bolsa", "Empresas", "Noticias"],
+      "stream": "https://stream.capitalradio.es/capitalradio.mp3",
+      "fallback": "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITALRADIO.mp3",
+      "color": "#1d4ed8",
+      "desc": "La radio líder en economía, mercados financieros, tecnología y empresas."
+    },
+    {
+      "id": "radiointereconomia",
+      "name": "Radio Intereconomía",
+      "group": "noticias",
+      "tags": ["Economía", "Mercados", "Tertulia"],
+      "stream": "https://streaming.intereconomia.com/intereconomia",
+      "fallback": "https://streaming.intereconomia.com/intereconomia.mp3",
+      "color": "#0f766e",
+      "desc": "Actualidad económica, bolsa, análisis financiero y debate político."
+    },
+    {
+      "id": "los40",
+      "name": "LOS40",
+      "group": "pop",
+      "tags": ["Pop", "Éxitos", "Top 40", "Anda Ya"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/LOS40.mp3",
+      "color": "#ef4444",
+      "desc": "Todos los éxitos del pop actual, Anda Ya y Del 40 al 1."
+    },
+    {
+      "id": "cadena100",
+      "name": "Cadena 100",
+      "group": "pop",
+      "tags": ["Pop", "Éxitos", "Buenos Días Javi y Mar"],
+      "stream": "https://flucast03-o-cloud.flumotion.com/cope/cadena100.mp3",
+      "fallback": "https://cadena100-cope-rrcast.flumotion.com/cope/cadena100.mp3",
+      "color": "#10b981",
+      "desc": "La mejor variedad musical: pop nacional e internacional de hoy y siempre."
+    },
+    {
+      "id": "europafm",
+      "name": "Europa FM",
+      "group": "pop",
+      "tags": ["Pop", "Éxitos", "Cuerpos Especiales"],
+      "stream": "https://atres-live.europafm.com/live/europafm/bitrate_1.m3u8",
+      "fallback": "https://icecast-streaming.nice264.com/europafm",
+      "color": "#f43f5e",
+      "desc": "Tus éxitos de hoy y tus favoritas de siempre, con Cuerpos Especiales."
+    },
+    {
+      "id": "hitfm",
+      "name": "Hit FM",
+      "group": "pop",
+      "tags": ["Pop", "Internacional", "Hits"],
+      "stream": "https://hitfm.kissfmradio.cires21.com/hitfm.mp3",
+      "fallback": "https://hitfm.kissfmradio.cires21.com/hitfm/mp3/icecast.audio",
+      "color": "#ec4899",
+      "desc": "Solo números 1 internacionales y éxitos sin parar."
+    },
+    {
+      "id": "megastar",
+      "name": "MegaStar FM",
+      "group": "pop",
+      "tags": ["Pop", "Dance Pop", "Temazos"],
+      "stream": "https://flucast03-o-cloud.flumotion.com/cope/megastar.mp3",
+      "fallback": "https://megastar-cope-rrcast.flumotion.com/cope/megastar.mp3",
+      "color": "#a855f7",
+      "desc": "Solo temazos: pop, dance y éxitos juveniles 24 horas."
+    },
+    {
+      "id": "rockfm",
+      "name": "RockFM",
+      "group": "rock",
+      "tags": ["Rock", "Clásicos Rock", "El Pirata"],
+      "stream": "https://flucast03-o-cloud.flumotion.com/cope/rockfm.mp3",
+      "fallback": "https://rockfm-cope-rrcast.flumotion.com/cope/rockfm.mp3",
+      "color": "#dc2626",
+      "desc": "El Pirata y su Banda y la mejor selección de rock de todos los tiempos."
+    },
+    {
+      "id": "radio3",
+      "name": "RNE Radio 3",
+      "group": "rock",
+      "tags": ["Indie", "Alternativa", "Cultura", "Rock"],
+      "stream": "https://dispatcher.rndfnk.com/crtve/rne3/main/mp3/high",
+      "fallback": "https://rtvelivestream.akamaized.net/rtvesec/rne/rne_r3_main.m3u8",
+      "color": "#f59e0b",
+      "desc": "Música independiente, rock alternativo, electrónica, festivales y cultura."
+    },
+    {
+      "id": "los40classic",
+      "name": "LOS40 Classic",
+      "group": "nostalgia",
+      "tags": ["80s", "90s", "Clásicos", "Pop Rock"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_CLASSIC.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/LOS40_CLASSIC.mp3",
+      "color": "#eab308",
+      "desc": "Los números 1 de los 80, 90 y 2000 con Morning Box."
+    },
+    {
+      "id": "kissfm",
+      "name": "KISS FM",
+      "group": "nostalgia",
+      "tags": ["80s", "90s", "Lo mejor de los 80 y 90"],
+      "stream": "https://kissfm.kissfmradio.cires21.com/kissfm.mp3",
+      "fallback": "https://kissfm.kissfmradio.cires21.com/kissfm/mp3/icecast.audio",
+      "color": "#e11d48",
+      "desc": "Lo mejor de los 80 y los 90, con Las Mañanas KISS."
+    },
+    {
+      "id": "melodiafm",
+      "name": "Melodía FM",
+      "group": "nostalgia",
+      "tags": ["80s", "90s", "Pop Clásico", "Parece Mentira"],
+      "stream": "https://atres-live.melodia-fm.com/live/melodiafm/bitrate_1.m3u8",
+      "fallback": "https://icecast-streaming.nice264.com/melodiafm",
+      "color": "#8b5cf6",
+      "desc": "Grandes clásicos del pop y rock internacional y español."
+    },
+    {
+      "id": "los40urban",
+      "name": "LOS40 Urban",
+      "group": "urbana",
+      "tags": ["Reggaeton", "Urbana", "Latina", "Trap"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_URBAN.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/LOS40_URBAN.mp3",
+      "color": "#f97316",
+      "desc": "El ritmo de la calle: reggaeton, dembow, trap y música urbana."
+    },
+    {
+      "id": "cadenadial",
+      "name": "Cadena Dial",
+      "group": "flamenco",
+      "tags": ["Pop Español", "Baladas", "En Español"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/CADENADIAL.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/CADENADIAL.mp3",
+      "color": "#22c55e",
+      "desc": "Lo mejor de nuestra música en español, con Atrévete."
+    },
+    {
+      "id": "radiolé",
+      "name": "Radiolé",
+      "group": "flamenco",
+      "tags": ["Flamenco", "Rumba", "Copla", "Sevillanas"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIOLE.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/RADIOLE.mp3",
+      "color": "#ea580c",
+      "desc": "La alegría de nuestra música: flamenco pop, rumba, copla y sevillanas."
+    },
+    {
+      "id": "canalfiesta",
+      "name": "Canal Fiesta Radio",
+      "group": "flamenco",
+      "tags": ["Andalucía", "Pop Español", "Flamenco Pop"],
+      "stream": "https://rtva-live-radio.flumotion.com/rtva/cfr.mp3",
+      "fallback": "https://cdnlive.shooowit.net/rtvalive/smil:channel1.smil/playlist.m3u8",
+      "color": "#16a34a",
+      "desc": "La radio musical de Andalucía con los artistas más escuchados."
+    },
+    {
+      "id": "flamencoradio",
+      "name": "Flamenco Radio (Canal Sur)",
+      "group": "flamenco",
+      "tags": ["Flamenco Puro", "Cante", "Guitarra"],
+      "stream": "https://rtva-live-radio.flumotion.com/rtva/flamenco.mp3",
+      "fallback": "https://rtva-live-radio.flumotion.com/rtva/flamenco.mp3",
+      "color": "#b91c1c",
+      "desc": "24 horas de flamenco puro, cante jondo y guitarra flamenca."
+    },
+    {
+      "id": "los40dance",
+      "name": "LOS40 Dance",
+      "group": "electronica",
+      "tags": ["Dance", "Electrónica", "House", "EDM"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOS40_DANCE.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/LOS40_DANCE.mp3",
+      "color": "#06b6d4",
+      "desc": "Electrónica, EDM, house y sesiones de los mejores DJs."
+    },
+    {
+      "id": "locafm",
+      "name": "Loca FM",
+      "group": "electronica",
+      "tags": ["Electrónica", "Techno", "Remember", "House"],
+      "stream": "https://s3.we4stream.com:2020/stream/locafm",
+      "fallback": "https://s3.we4stream.com:2020/stream/locafm/stream",
+      "color": "#ec4899",
+      "desc": "Referente histórico de la música electrónica y sesiones club en España."
+    },
+    {
+      "id": "flaixfm",
+      "name": "Flaix FM",
+      "group": "electronica",
+      "tags": ["Dance", "Electrónica", "Catalunya"],
+      "stream": "https://nodo05-cloud01.streaming-pro.com:8005/flaixfm.mp3",
+      "fallback": "https://flaixfm.streaming-pro.com:8001/flaixfm.mp3",
+      "color": "#f59e0b",
+      "desc": "El ritmo de la música dance y electrónica desde Cataluña."
+    },
+    {
+      "id": "ibizaglobal",
+      "name": "Ibiza Global Radio",
+      "group": "electronica",
+      "tags": ["Deep House", "Ibiza", "Chill", "Electrónica"],
+      "stream": "https://listenssl.ibizaglobalradio.com:8024/ibizaglobalradio.mp3",
+      "fallback": "https://ibizaglobalradio.streaming-pro.com:8024/stream",
+      "color": "#14b8a6",
+      "desc": "Sonido electrónico, deep house y espíritu de Ibiza en directo."
+    },
+    {
+      "id": "radioclasica",
+      "name": "RNE Radio Clásica",
+      "group": "clasica",
+      "tags": ["Clásica", "Ópera", "Sinfónica", "Jazz"],
+      "stream": "https://dispatcher.rndfnk.com/crtve/rne2/main/mp3/high",
+      "fallback": "https://rtvelivestream.akamaized.net/rtvesec/rne/rne_r2_main.m3u8",
+      "color": "#6366f1",
+      "desc": "Música clásica, conciertos en directo, ópera, jazz y músicas del mundo."
+    },
+    {
+      "id": "catalunyamusica",
+      "name": "Catalunya Música",
+      "group": "clasica",
+      "tags": ["Clásica", "Conciertos", "Cultura"],
+      "stream": "https://directes-radio-int.3catdirectes.cat/live-content/catalunya-musica-hls/master.m3u8",
+      "fallback": "https://shoutcast.ccma.cat/ccma/catalunyamusicaHD.mp3",
+      "color": "#8b5cf6",
+      "desc": "Emisora dedicada a la música clásica, sinfónica y contemporánea."
+    },
+    {
+      "id": "rac1",
+      "name": "RAC1",
+      "group": "autonomicas",
+      "tags": ["Cataluña", "Programas", "El Món a RAC1"],
+      "stream": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1.mp3",
+      "fallback": "https://25553.live.streamtheworld.com/RAC_1.mp3",
+      "color": "#0284c7",
+      "desc": "La radio líder en Cataluña: actualidad, entretenimiento y deportes."
+    },
+    {
+      "id": "catradio",
+      "name": "Catalunya Ràdio",
+      "group": "autonomicas",
+      "tags": ["Cataluña", "Pública", "Programas"],
+      "stream": "https://directes-radio-int.3catdirectes.cat/live-content/catalunya-radio-hls/master.m3u8",
+      "fallback": "https://shoutcast.ccma.cat/ccma/catalunyaradioHD.mp3",
+      "color": "#f97316",
+      "desc": "La radio pública de Cataluña en directo."
+    },
+    {
+      "id": "canalsur",
+      "name": "Canal Sur Radio",
+      "group": "autonomicas",
+      "tags": ["Andalucía", "Programas", "Noticias"],
+      "stream": "https://rtva-live-radio.flumotion.com/rtva/csr.mp3",
+      "fallback": "https://rtva-live-radio.flumotion.com/rtva/csr.mp3",
+      "color": "#16a34a",
+      "desc": "Información, cultura y deporte desde Andalucía."
+    },
+    {
+      "id": "ondamadrid",
+      "name": "Onda Madrid",
+      "group": "autonomicas",
+      "tags": ["Madrid", "Programas", "Noticias"],
+      "stream": "https://ondamadrid-live.hls.adaptive.level3.net/ondamadrid/live/master.m3u8",
+      "fallback": "https://playerservices.streamtheworld.com/api/livestream-redirect/ONDAMADRID.mp3",
+      "color": "#2563eb",
+      "desc": "La radio autonómica de la Comunidad de Madrid."
+    },
+    {
+      "id": "radiogalega",
+      "name": "Radio Galega",
+      "group": "autonomicas",
+      "tags": ["Galicia", "Programas", "Noticias"],
+      "stream": "https://crtvg-rg-hls.flumotion.com/playlist.m3u8",
+      "fallback": "https://radiogalega-crtvg.flumotion.com/crtvg/radiogalega.mp3",
+      "color": "#0ea5e9",
+      "desc": "A radio pública de Galicia en directo."
+    },
+    {
+      "id": "radioeuskadi",
+      "name": "Radio Euskadi",
+      "group": "autonomicas",
+      "tags": ["País Vasco", "Programas", "Noticias"],
+      "stream": "https://mp3-eitb.stream.flumotion.com/eitb/radioeuskadi.mp3",
+      "fallback": "https://mp3-eitb.stream.flumotion.com/eitb/radioeuskadi.mp3",
+      "color": "#15803d",
+      "desc": "La radio pública vasca en castellano."
+    }
+  ]
+}
