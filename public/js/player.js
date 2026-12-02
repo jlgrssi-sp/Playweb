@@ -48,6 +48,7 @@ let ytAudioReady = false;
 let ytProgressTimer = null;
 let ytAudioQueue = [];
 let ytAudioIndex = -1;
+let activePlaylistId = null;
 let ytShuffle = false;
 let ytRepeat = false;
 let isSeeking = false;
@@ -505,6 +506,7 @@ export function stopAudio() {
   }
 
   clearMediaSession();
+  activePlaylistId = null;
   callbacks.onPlaybackChange(null);
 }
 
@@ -514,6 +516,7 @@ export function stopAudio() {
 
 export function playRadio(station) {
   if (currentVideoItem) stopVideo();
+  activePlaylistId = null;
   stopYtProgressPolling();
   if (ytAudioPlayer && ytAudioReady) {
     try {
@@ -607,7 +610,7 @@ async function startRadioStream(item, useFallback) {
 // CANCIONES Y PLAYLISTS (SOLO AUDIO, SIN VÍDEO)
 // ---------------------------------------------------------------------------
 
-export async function playAudioTrack(track, playlistTracks = null, startIndex = 0) {
+export async function playAudioTrack(track, playlistTracks = null, startIndex = 0, playlistId = null) {
   if (currentVideoItem) stopVideo();
   if (hlsAudioInstance) {
     hlsAudioInstance.destroy();
@@ -617,6 +620,7 @@ export async function playAudioTrack(track, playlistTracks = null, startIndex = 
   els.html5Audio.removeAttribute("src");
 
   consecutiveMusicErrors = 0;
+  activePlaylistId = playlistId || null;
   if (Array.isArray(playlistTracks) && playlistTracks.length > 0) {
     ytAudioQueue = playlistTracks.slice();
     ytAudioIndex = Math.max(0, Math.min(startIndex, ytAudioQueue.length - 1));
@@ -627,6 +631,31 @@ export async function playAudioTrack(track, playlistTracks = null, startIndex = 
 
   const active = ytAudioQueue[ytAudioIndex] || track;
   await startYtAudioTrack(active);
+}
+
+export function syncActivePlaylistQueue(playlistId, updatedTracks) {
+  if (
+    currentAudioMode !== "music" ||
+    !activePlaylistId ||
+    activePlaylistId !== playlistId ||
+    !Array.isArray(updatedTracks)
+  ) {
+    return;
+  }
+  const currentVid = currentAudioItem?.videoId || "";
+  ytAudioQueue = updatedTracks.slice();
+  if (!ytAudioQueue.length) {
+    ytAudioIndex = -1;
+    return;
+  }
+  const newIdx = currentVid
+    ? ytAudioQueue.findIndex((t) => (t.videoId || "") === currentVid)
+    : -1;
+  if (newIdx >= 0) {
+    ytAudioIndex = newIdx;
+  } else if (ytAudioIndex >= ytAudioQueue.length) {
+    ytAudioIndex = ytAudioQueue.length - 1;
+  }
 }
 
 async function startYtAudioTrack(track) {

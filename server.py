@@ -999,7 +999,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
 
     def log_message(self, format, *args):
         msg = format % args
-        if "/api/proxy" not in msg and "/api/health" not in msg:
+        if "/api/proxy" not in msg and "/api/health" not in msg and "GET /api/playlists/public" not in msg:
             print(f"[HTTP] {self.address_string()} - {msg}")
 
     def send_cors_headers(self):

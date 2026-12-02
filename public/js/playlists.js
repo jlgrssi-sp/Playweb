@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube } from "./player.js?v=2";
+import { playAudioTrack, playYouTube, syncActivePlaylistQueue } from "./player.js?v=3";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const CLIENT_ID_KEY = "playweb_client_id_v1";
@@ -282,29 +282,125 @@ export async function initPlaylists(appCtx) {
   });
 
   await fetchPlaylists();
+  startAutoSync();
 }
 
-export async function fetchPlaylists({ silent = false } = {}) {
-  const prevSnapshot = JSON.stringify(playlists);
-  privatePlaylists = loadStoredPlaylists();
+let isSyncingPlaylists = false;
+let autoSyncStarted = false;
+
+function startAutoSync() {
+  if (autoSyncStarted) return;
+  autoSyncStarted = true;
+
+  const runSilentSync = () => {
+    if (document.visibilityState !== "visible") return;
+    fetchPlaylists({ silent: true, fromSync: true });
+  };
+
+  setInterval(runSilentSync, 4000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") runSilentSync();
+  });
+  window.addEventListener("focus", runSilentSync);
+}
+
+function isUserTypingInDetail() {
+  const active = document.activeElement;
+  if (!active || !els.detail || els.detail.classList.contains("hidden")) return false;
+  if (!els.detail.contains(active)) return false;
+  const tag = (active.tagName || "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+function buildSongListHtml(pl) {
+  const items = pl.items || [];
+  const activeKey = ctx.getActiveFavKey();
+  const vis = getVisibility(pl);
+  const canEdit = Boolean(pl.isOwner);
+  const canAdd = Boolean(pl.isOwner || vis === "shared");
+  if (!items.length) {
+    return `<div class="empty-state"><h3>Esta lista aún no tiene canciones</h3><p>${canAdd ? `Usa el buscador de arriba para añadir canciones directamente a <strong>${ctx.escapeHtml(pl.name)}</strong>.` : "El autor todavía no ha añadido canciones a esta lista."}</p></div>`;
+  }
+  return items
+    .map((t, idx) => {
+      const isPlaying = activeKey === `music:${t.videoId}`;
+      return `
+        <div class="song-row ${isPlaying ? "playing" : ""}" data-idx="${idx}" ${canEdit ? 'draggable="true"' : ""}>
+          <div class="song-main">
+            <span class="song-num">${isPlaying ? "▶" : idx + 1}</span>
+            <div class="song-cover">
+              ${t.thumbnail ? `<img src="${ctx.escapeHtml(t.thumbnail)}" alt="" loading="lazy"/>` : "🎵"}
+            </div>
+            <div class="song-meta">
+              <div class="song-title">${ctx.escapeHtml(t.title)}</div>
+              <div class="song-artist">${ctx.escapeHtml(t.channel || "Música")}${t.duration ? ` · ${ctx.escapeHtml(t.duration)}` : ""}</div>
+            </div>
+          </div>
+          <div class="song-actions">
+            <button class="btn-mini primary" data-action="audio">▶ Audio</button>
+            <button class="btn-mini" data-action="video" title="Abrir vídeo">🎬</button>
+            ${
+              canEdit
+                ? `
+                  <button class="btn-mini" data-action="up" title="Subir posición" ${idx === 0 ? "disabled" : ""}>↑</button>
+                  <button class="btn-mini" data-action="down" title="Bajar posición" ${idx === items.length - 1 ? "disabled" : ""}>↓</button>
+                  <button class="btn-mini" data-action="remove" title="Quitar de la lista">✕</button>
+                `
+                : ""
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+export async function fetchPlaylists({ silent = false, fromSync = false } = {}) {
+  if (fromSync && isSyncingPlaylists) return false;
+  isSyncingPlaylists = true;
   try {
-    publicPlaylists = await apiFetchPublicPlaylists();
-  } catch (err) {
-    if (!silent) {
-      console.warn("[Playlists] No se pudieron cargar listas públicas:", err);
+    const prevSnapshot = JSON.stringify(playlists);
+    privatePlaylists = loadStoredPlaylists();
+    try {
+      publicPlaylists = await apiFetchPublicPlaylists();
+    } catch (err) {
+      if (!silent) {
+        console.warn("[Playlists] No se pudieron cargar listas públicas:", err);
+      }
     }
-  }
-  rebuildCombinedPlaylists();
-  const changed = JSON.stringify(playlists) !== prevSnapshot;
-  if (silent && !changed) return false;
+    rebuildCombinedPlaylists();
 
-  updateBadge();
-  renderPlaylists();
+    // Sincronizar la cola de reproducción activa sin interrumpir la canción que suena
+    for (const pl of playlists) {
+      syncActivePlaylistQueue(pl.id, pl.items || []);
+    }
 
-  if (els.modal && !els.modal.classList.contains("hidden")) {
-    renderModalList();
+    const changed = JSON.stringify(playlists) !== prevSnapshot;
+    if (silent && !changed) return false;
+
+    updateBadge();
+
+    // Si el usuario está escribiendo en el buscador o renombrando dentro del detalle,
+    // actualizar solo la lista de canciones sin perder el foco ni borrar lo que escribe
+    if (selectedPlaylistId && isUserTypingInDetail()) {
+      const currentPl = playlists.find((p) => p.id === selectedPlaylistId);
+      const songListEl = document.getElementById("plSongList");
+      const playAllBtn = document.getElementById("plPlayAllBtn");
+      if (currentPl && songListEl) {
+        songListEl.innerHTML = buildSongListHtml(currentPl);
+        if (playAllBtn) playAllBtn.disabled = !(currentPl.items && currentPl.items.length);
+      }
+    } else {
+      renderPlaylists();
+    }
+
+    if (els.modal && !els.modal.classList.contains("hidden")) {
+      renderModalList();
+    }
+    return changed;
+  } finally {
+    isSyncingPlaylists = false;
   }
-  return changed;
 }
 
 function updateBadge() {
@@ -467,6 +563,7 @@ async function persistOwnedPlaylist(target) {
   if (getVisibility(target) === "private") {
     saveStoredPlaylists(privatePlaylists);
     rebuildCombinedPlaylists();
+    syncActivePlaylistQueue(target.id, target.items || []);
     return true;
   }
   try {
@@ -474,6 +571,7 @@ async function persistOwnedPlaylist(target) {
     const idx = publicPlaylists.findIndex((p) => p.id === target.id);
     if (idx >= 0) publicPlaylists[idx] = saved;
     rebuildCombinedPlaylists();
+    syncActivePlaylistQueue(saved.id, saved.items || []);
     return true;
   } catch (err) {
     ctx.toast(`Error actualizando lista: ${err.message}`);
@@ -512,6 +610,7 @@ async function addTrackToPlaylist(playlistId, track) {
       const idx = publicPlaylists.findIndex((p) => p.id === target.id);
       if (idx >= 0) publicPlaylists[idx] = saved;
       rebuildCombinedPlaylists();
+      syncActivePlaylistQueue(saved.id, saved.items || []);
       updateBadge();
       renderPlaylists();
       ctx.toast(`Añadida a "${saved.name}"`);
@@ -527,6 +626,7 @@ async function addTrackToPlaylist(playlistId, track) {
   }
   saveStoredPlaylists(privatePlaylists);
   rebuildCombinedPlaylists();
+  syncActivePlaylistQueue(target.id, target.items || []);
   updateBadge();
   renderPlaylists();
   ctx.toast(`Añadida a "${target.name}"`);
@@ -769,7 +869,7 @@ export function renderPlaylists() {
         ctx.toast("Esta lista está vacía. Añade canciones desde el buscador.");
         return;
       }
-      playAudioTrack(pl.items[0], pl.items, 0);
+      playAudioTrack(pl.items[0], pl.items, 0, pl.id);
       return;
     }
 
@@ -1007,7 +1107,9 @@ function renderPlaylistDetail(pl) {
   const playAllBtn = document.getElementById("plPlayAllBtn");
   if (playAllBtn) {
     playAllBtn.onclick = () => {
-      if (items.length) playAudioTrack(items[0], items, 0);
+      const latestPl = playlists.find((p) => p.id === pl.id) || pl;
+      const latestItems = latestPl.items || [];
+      if (latestItems.length) playAudioTrack(latestItems[0], latestItems, 0, latestPl.id);
     };
   }
 
@@ -1055,8 +1157,10 @@ function renderPlaylistDetail(pl) {
   songList.onclick = (e) => {
     const row = e.target.closest(".song-row");
     if (!row) return;
+    const latestPl = playlists.find((p) => p.id === pl.id) || pl;
+    const latestItems = latestPl.items || [];
     const idx = parseInt(row.dataset.idx, 10);
-    const track = items[idx];
+    const track = latestItems[idx];
     if (!track) return;
 
     const actionEl = e.target.closest("[data-action]");
@@ -1064,19 +1168,19 @@ function renderPlaylistDetail(pl) {
 
     if (action === "up" && canEdit) {
       e.stopPropagation();
-      reorderPlaylistItem(pl.id, idx, idx - 1);
+      reorderPlaylistItem(latestPl.id, idx, idx - 1);
       return;
     }
 
     if (action === "down" && canEdit) {
       e.stopPropagation();
-      reorderPlaylistItem(pl.id, idx, idx + 1);
+      reorderPlaylistItem(latestPl.id, idx, idx + 1);
       return;
     }
 
     if (action === "remove" && canEdit) {
       e.stopPropagation();
-      removeTrackFromPlaylist(pl.id, track.id || track.videoId);
+      removeTrackFromPlaylist(latestPl.id, track.id || track.videoId);
       return;
     }
 
@@ -1086,7 +1190,7 @@ function renderPlaylistDetail(pl) {
       return;
     }
 
-    playAudioTrack(track, items, idx);
+    playAudioTrack(track, latestItems, idx, latestPl.id);
   };
 
   // Arrastrar y soltar (escritorio) para reordenar pistas
