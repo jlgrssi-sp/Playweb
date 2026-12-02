@@ -428,7 +428,9 @@ export function initPlayer(cbs) {
 
   els.videoSourceSelect.addEventListener("change", () => {
     currentVideoOptionIdx = parseInt(els.videoSourceSelect.value, 10) || 0;
-    useProxyForVideo = true;
+    const opt = currentVideoOptions[currentVideoOptionIdx];
+    useProxyForVideo = !(currentVideoItem?.kind === "tv" && opt?.url?.startsWith("https://"));
+    els.videoDirectFallbackBtn.textContent = useProxyForVideo ? "Probar sin proxy" : "Probar con proxy";
     loadCurrentVideoOption();
   });
 
@@ -804,16 +806,76 @@ export function stopVideo() {
   callbacks.onPlaybackChange(null);
 }
 
-function showVideoStatus(text, isError = false) {
+let triedProxyForCurrentOption = false;
+
+function ensureWebOfficialButton() {
+  let btn = document.getElementById("videoOfficialWebBtn");
+  if (!btn && els.videoErrorActions) {
+    btn = document.createElement("a");
+    btn.id = "videoOfficialWebBtn";
+    btn.className = "btn btn-primary hidden";
+    btn.target = "_blank";
+    btn.rel = "noopener noreferrer";
+    btn.textContent = "🌐 Ver directo oficial";
+    els.videoErrorActions.prepend(btn);
+  }
+  return btn;
+}
+
+function showVideoStatus(text, isError = false, { webUrl = "", webOnly = false } = {}) {
   els.videoStatusOverlay.classList.remove("hidden");
   els.videoStatusText.textContent = text;
-  els.videoErrorActions.classList.toggle("hidden", !isError);
+  els.videoErrorActions.classList.toggle("hidden", !isError && !webOnly);
   const spinner = els.videoStatusOverlay.querySelector(".spinner");
-  if (spinner) spinner.classList.toggle("hidden", isError);
+  if (spinner) spinner.classList.toggle("hidden", isError || webOnly);
+
+  const officialBtn = ensureWebOfficialButton();
+  const effectiveWeb = webUrl || currentVideoItem?.web || "";
+  if (officialBtn) {
+    if (effectiveWeb && (isError || webOnly)) {
+      officialBtn.href = effectiveWeb;
+      officialBtn.textContent = webOnly ? "▶ Abrir directo oficial" : "🌐 Ver en web oficial";
+      officialBtn.classList.remove("hidden");
+    } else {
+      officialBtn.classList.add("hidden");
+    }
+  }
+  if (els.videoRetryBtn) els.videoRetryBtn.classList.toggle("hidden", webOnly);
+  if (els.videoDirectFallbackBtn) els.videoDirectFallbackBtn.classList.toggle("hidden", webOnly);
 }
 
 function hideVideoStatus() {
   els.videoStatusOverlay.classList.add("hidden");
+}
+
+function tryNextVideoFallback(loadingItem, errorMessage) {
+  if (currentVideoItem !== loadingItem) return;
+  const opt = currentVideoOptions[currentVideoOptionIdx];
+  const isHttps = Boolean(opt?.url?.startsWith("https://"));
+
+  // 1. Si falló el modo directo (sin proxy), probar automáticamente a través del proxy (y viceversa)
+  if (!triedProxyForCurrentOption && isHttps) {
+    triedProxyForCurrentOption = true;
+    useProxyForVideo = !useProxyForVideo;
+    els.videoDirectFallbackBtn.textContent = useProxyForVideo ? "Probar sin proxy" : "Probar con proxy";
+    showVideoStatus(useProxyForVideo ? "Probando señal con proxy..." : "Probando señal directa...", false);
+    loadCurrentVideoOption(true);
+    return;
+  }
+
+  // 2. Si hay más opciones de señal en este canal, pasar automáticamente a la siguiente
+  if (currentVideoOptionIdx + 1 < currentVideoOptions.length) {
+    currentVideoOptionIdx += 1;
+    if (els.videoSourceSelect) els.videoSourceSelect.value = String(currentVideoOptionIdx);
+    const nextOpt = currentVideoOptions[currentVideoOptionIdx];
+    useProxyForVideo = !(currentVideoItem?.kind === "tv" && nextOpt?.url?.startsWith("https://"));
+    els.videoDirectFallbackBtn.textContent = useProxyForVideo ? "Probar sin proxy" : "Probar con proxy";
+    triedProxyForCurrentOption = false;
+    loadCurrentVideoOption(false);
+    return;
+  }
+
+  showVideoStatus(errorMessage, true);
 }
 
 export function playVideo(item) {
@@ -825,7 +887,11 @@ export function playVideo(item) {
     ? item.options
     : [{ url: item.url, format: item.format || "m3u8", label: "Directo" }];
   currentVideoOptionIdx = 0;
-  useProxyForVideo = true;
+  const firstOpt = currentVideoOptions[0];
+  // Para canales de TV HTTPS probamos primero conexión directa (IP del usuario en España)
+  // para evitar geo-bloqueos en servidores cloud; si falla, cambia solo a proxy.
+  useProxyForVideo = !(item.kind === "tv" && firstOpt?.url?.startsWith("https://"));
+  triedProxyForCurrentOption = false;
 
   els.videoOverlay.classList.remove("hidden");
   els.videoOverlay.classList.remove("minimized");
@@ -838,7 +904,7 @@ export function playVideo(item) {
   els.videoTitle.textContent = item.name;
   els.videoSubtitle.textContent = item.subtitle || "";
   els.videoLiveBadge.classList.toggle("hidden", item.isLive === false);
-  els.videoDirectFallbackBtn.textContent = "Probar sin proxy";
+  els.videoDirectFallbackBtn.textContent = useProxyForVideo ? "Probar sin proxy" : "Probar con proxy";
 
   if (currentVideoOptions.length > 1) {
     els.videoSourceSelect.classList.remove("hidden");
@@ -853,11 +919,12 @@ export function playVideo(item) {
   callbacks.addRecent(item);
   callbacks.onPlaybackChange(item);
 
-  loadCurrentVideoOption();
+  loadCurrentVideoOption(false);
 }
 
-async function loadCurrentVideoOption() {
+async function loadCurrentVideoOption(keepRetryFlag = false) {
   cleanupVideoEngines();
+  if (!keepRetryFlag) triedProxyForCurrentOption = false;
   const opt = currentVideoOptions[currentVideoOptionIdx];
   const loadingItem = currentVideoItem;
   if (!opt || !opt.url) {
@@ -865,11 +932,22 @@ async function loadCurrentVideoOption() {
     return;
   }
 
-  showVideoStatus("Conectando con la señal...", false);
-
   const rawUrl = opt.url;
   const lower = rawUrl.toLowerCase();
   const fmt = (opt.format || "").toLowerCase();
+
+  // Canales con emisión oficial protegida en web (Atresplayer, Mitele, RTVE Play)
+  if (fmt === "web") {
+    showVideoStatus(
+      `${loadingItem?.name || "Esta cadena"} emite su señal en directo protegida en su plataforma oficial.`,
+      false,
+      { webUrl: rawUrl, webOnly: true }
+    );
+    return;
+  }
+
+  showVideoStatus("Conectando con la señal...", false);
+
   const playUrl = useProxyForVideo ? proxyUrl(rawUrl) : rawUrl;
 
   const isHls = fmt === "m3u8" || lower.includes(".m3u8");
@@ -884,7 +962,7 @@ async function loadCurrentVideoOption() {
   if (isHls && isAppleTouch && supportsNativeHls) {
     els.html5Video.src = playUrl;
     els.html5Video.onerror = () => {
-      showVideoStatus("No se pudo cargar esta señal HLS en iOS (prueba sin proxy u otra señal).", true);
+      tryNextVideoFallback(loadingItem, "No se pudo cargar esta señal HLS en iOS.");
     };
     els.html5Video.play().catch(() => {});
     return;
@@ -907,11 +985,11 @@ async function loadCurrentVideoOption() {
       });
       hlsVideoInstance.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-            showVideoStatus("No se pudo cargar esta señal (puede estar geo-bloqueada o caída).", true);
-          } else {
-            showVideoStatus("Error reproduciendo el stream HLS.", true);
-          }
+          const msg =
+            data.type === Hls.ErrorTypes.NETWORK_ERROR
+              ? "No se pudo cargar esta señal (puede estar geo-bloqueada o caída)."
+              : "Error reproduciendo el stream HLS.";
+          tryNextVideoFallback(loadingItem, msg);
         }
       });
       return;
@@ -931,7 +1009,7 @@ async function loadCurrentVideoOption() {
       mpegtsInstance.load();
       mpegtsInstance.play();
       mpegtsInstance.on(mpegts.Events.ERROR, () => {
-        showVideoStatus("Error al reproducir stream MPEG-TS. Prueba con otra señal o sin proxy.", true);
+        tryNextVideoFallback(loadingItem, "Error al reproducir stream MPEG-TS.");
       });
       setTimeout(() => {
         if (!els.html5Video.paused) hideVideoStatus();
@@ -942,7 +1020,7 @@ async function loadCurrentVideoOption() {
 
   els.html5Video.src = playUrl;
   els.html5Video.onerror = () => {
-    showVideoStatus("No se pudo reproducir este formato o la señal no responde.", true);
+    tryNextVideoFallback(loadingItem, "No se pudo reproducir este formato o la señal no responde.");
   };
   els.html5Video.play().catch(() => {});
 }

@@ -160,6 +160,8 @@ def sanitize_public_playlist(raw, owner_token, existing=None):
     if not name:
         raise ValueError("El nombre de la lista es obligatorio.")
     description = str(raw.get("description") or "").strip()[:300]
+    vis_raw = str(raw.get("visibility") or (existing.get("visibility") if existing else "public") or "public").strip().lower()
+    visibility = "shared" if vis_raw == "shared" else "public"
     raw_items = raw.get("items")
     if isinstance(raw_items, list):
         items = []
@@ -180,6 +182,7 @@ def sanitize_public_playlist(raw, owner_token, existing=None):
         "id": pl_id,
         "name": name,
         "description": description,
+        "visibility": visibility,
         "createdAt": created_at,
         "updatedAt": now,
         "items": items,
@@ -188,15 +191,20 @@ def sanitize_public_playlist(raw, owner_token, existing=None):
 
 
 def serialize_public_playlist(pl, client_id=""):
+    visibility = "shared" if pl.get("visibility") == "shared" else "public"
+    is_owner = bool(client_id and pl.get("ownerToken") == client_id)
     return {
         "id": pl.get("id", ""),
         "name": pl.get("name", ""),
         "description": pl.get("description", ""),
+        "visibility": visibility,
         "createdAt": pl.get("createdAt", 0),
         "updatedAt": pl.get("updatedAt", pl.get("createdAt", 0)),
         "items": pl.get("items", []),
         "isPublic": True,
-        "isOwner": bool(client_id and pl.get("ownerToken") == client_id),
+        "isShared": visibility == "shared",
+        "isOwner": is_owner,
+        "canAddItems": bool(is_owner or visibility == "shared"),
     }
 
 
@@ -321,14 +329,92 @@ def map_tv_category(raw_cat):
     return raw_cat.strip() if raw_cat else "Otros"
 
 
+def _norm_tv_name(name):
+    s = (name or "").strip().lower()
+    s = re.sub(r"\s*\(.*?\)\s*", " ", s)
+    s = re.sub(r"\b(hd|sd|fhd|uhd|4k|es|esp)\b", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def tv_channel_priority(name):
+    n = _norm_tv_name(name)
+    exact_order = [
+        ("la 1", 1),
+        ("tve 1", 1),
+        ("la 2", 2),
+        ("tve 2", 2),
+        ("24h", 3),
+        ("canal 24h", 3),
+        ("canal 24 horas", 3),
+        ("24 horas", 3),
+        ("antena 3", 4),
+        ("antena3", 4),
+        ("cuatro", 5),
+        ("telecinco", 6),
+        ("lasexta", 7),
+        ("la sexta", 7),
+        ("teledeporte", 8),
+        ("tdp", 8),
+        ("clan", 9),
+        ("clan tv", 9),
+        ("neox", 10),
+        ("nova", 11),
+        ("mega", 12),
+        ("atreseries", 13),
+        ("fdf", 14),
+        ("factoria de ficcion", 14),
+        ("divinity", 15),
+        ("energy", 16),
+        ("be mad", 17),
+        ("boing", 18),
+        ("dmax", 19),
+        ("trece", 20),
+        ("paramount network", 21),
+        ("dkiss", 22),
+        ("ten", 23),
+    ]
+    for key, rank in exact_order:
+        if n == key:
+            return rank
+    return 100
+
+
 def fetch_spanish_tv():
     cached = cache_get("tv_es", 900)
     if cached:
         return cached
 
     channels = []
-    seen_names = set()
+    seen_by_norm = {}
     source_used = []
+
+    def add_or_merge_channel(ch_obj, aliases=None):
+        norm = _norm_tv_name(ch_obj.get("name"))
+        keys = [norm] + [_norm_tv_name(a) for a in (aliases or []) if a]
+        existing = None
+        for k in keys:
+            if k and k in seen_by_norm:
+                existing = seen_by_norm[k]
+                break
+        if existing is not None:
+            existing_urls = {o.get("url") for o in existing.get("options", [])}
+            for opt in ch_obj.get("options", []):
+                if opt.get("url") and opt["url"] not in existing_urls:
+                    existing["options"].append(opt)
+                    existing_urls.add(opt["url"])
+            if not existing.get("logo") and ch_obj.get("logo"):
+                existing["logo"] = ch_obj["logo"]
+            if not existing.get("web") and ch_obj.get("web"):
+                existing["web"] = ch_obj["web"]
+            for k in keys:
+                if k:
+                    seen_by_norm[k] = existing
+            return
+        channels.append(ch_obj)
+        for k in keys:
+            if k:
+                seen_by_norm[k] = ch_obj
 
     # 1. Intentar TDTChannels JSON oficial
     try:
@@ -343,6 +429,7 @@ def fetch_spanish_tv():
                 cat = map_tv_category(ambit_name)
                 for ch in ambit.get("channels", []):
                     opts = []
+                    web_url = (ch.get("web") or "").strip()
                     for opt in ch.get("options", []):
                         url = (opt.get("url") or "").strip()
                         fmt = (opt.get("format") or "").lower()
@@ -355,21 +442,26 @@ def fetch_spanish_tv():
                                 "label": opt.get("res") or ("Directo" if not opts else f"Opción {len(opts)+1}"),
                                 "geo": opt.get("geo2") or "",
                             })
+                    if not opts and web_url:
+                        opts.append({
+                            "url": web_url,
+                            "format": "web",
+                            "label": "Directo Oficial (Web)",
+                            "geo": "ES",
+                        })
                     if not opts:
                         continue
                     name = (ch.get("name") or "").strip()
-                    key = name.lower()
-                    if not name or key in seen_names:
+                    if not name:
                         continue
-                    seen_names.add(key)
-                    channels.append({
+                    add_or_merge_channel({
                         "id": f"tdt_{len(channels)}",
                         "name": name,
                         "category": cat,
                         "ambit": ambit_name,
                         "logo": ch.get("logo") or "",
                         "epgId": ch.get("epg_id") or "",
-                        "web": ch.get("web") or "",
+                        "web": web_url,
                         "options": opts,
                     })
         if channels:
@@ -383,11 +475,7 @@ def fetch_spanish_tv():
             raw, _, _ = http_fetch("https://iptv-org.github.io/iptv/countries/es.m3u", timeout=12)
             parsed = parse_m3u_content(raw.decode("utf-8", errors="replace"))
             for ch in parsed["channels"]:
-                key = ch["name"].lower()
-                if key in seen_names:
-                    continue
-                seen_names.add(key)
-                channels.append({
+                add_or_merge_channel({
                     "id": f"iptvorg_{len(channels)}",
                     "name": ch["name"],
                     "category": map_tv_category(ch["category"]),
@@ -402,14 +490,37 @@ def fetch_spanish_tv():
         except Exception as e:
             print(f"[TV] Aviso IPTV-org: {e}")
 
-    # 3. Asegurar siempre canales de respaldo locales si faltan
+    # 3. Asegurar y enriquecer canales principales desde el respaldo local
     fallback = load_json_file(os.path.join(DATA_DIR, "tv_fallback_es.json"), {"channels": []})
     for ch in fallback.get("channels", []):
-        if ch["name"].lower() not in seen_names:
-            seen_names.add(ch["name"].lower())
-            channels.append(ch)
+        ch_copy = {
+            "id": ch.get("id") or f"fb_{len(channels)}",
+            "name": ch.get("name", ""),
+            "category": ch.get("category", "Generalistas"),
+            "ambit": ch.get("category", "Generalistas"),
+            "logo": ch.get("logo", ""),
+            "epgId": ch.get("epgId", ""),
+            "web": ch.get("web", ""),
+            "options": list(ch.get("options", [])),
+        }
+        add_or_merge_channel(ch_copy, aliases=ch.get("aliases"))
     if not source_used:
         source_used.append("Catálogo integrado")
+
+    # Poner primero las señales HLS/m3u8 delante de las opciones web en cada canal
+    for ch in channels:
+        ch["options"] = sorted(
+            ch.get("options", []),
+            key=lambda o: 1 if (o.get("format") or "").lower() == "web" else 0,
+        )
+
+    # Priorizar cadenas principales españolas (La 1, La 2, 24h, Antena 3, Cuatro, Telecinco, laSexta...)
+    channels = [
+        ch for _, ch in sorted(
+            enumerate(channels),
+            key=lambda pair: (tv_channel_priority(pair[1].get("name")), pair[0]),
+        )
+    ]
 
     # Orden de categorías preferido
     order = ["Generalistas", "Informativos", "Deportes", "Entretenimiento", "Infantiles", "Autonómicas", "Música"]
@@ -1127,6 +1238,44 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(500, {"error": f"No se pudo publicar la lista: {e}"})
+
+        if path.startswith("/api/playlists/public/") and path.endswith("/items"):
+            mid = path[len("/api/playlists/public/"):-len("/items")].strip("/")
+            pl_id = urllib.parse.unquote(mid)
+            if not pl_id:
+                return self.send_json(400, {"error": "ID de lista inválido."})
+            try:
+                body = self.read_json_body()
+                client_id = str(body.get("ownerToken") or self.headers.get("X-Client-Id") or "").strip()[:128]
+                raw_item = body.get("item") if isinstance(body.get("item"), dict) else body
+                cleaned = sanitize_playlist_item(raw_item)
+                if not cleaned or not cleaned.get("title"):
+                    return self.send_json(400, {"error": "Datos de canción inválidos."})
+                with PLAYLISTS_LOCK:
+                    playlists = load_public_playlists()
+                    idx = next((i for i, p in enumerate(playlists) if p.get("id") == pl_id), None)
+                    if idx is None:
+                        return self.send_json(404, {"error": "Lista no encontrada."})
+                    pl = playlists[idx]
+                    is_owner = bool(client_id and pl.get("ownerToken") == client_id)
+                    if pl.get("visibility") != "shared" and not is_owner:
+                        return self.send_json(403, {"error": "Solo las listas compartidas permiten añadir canciones a otros usuarios."})
+                    items = pl.get("items")
+                    if not isinstance(items, list):
+                        items = []
+                    if len(items) >= 500:
+                        return self.send_json(400, {"error": "La lista ha alcanzado el límite de 500 canciones."})
+                    if not (cleaned["videoId"] and any(i.get("videoId") == cleaned["videoId"] for i in items)):
+                        items.append(cleaned)
+                    pl["items"] = items
+                    pl["updatedAt"] = int(time.time())
+                    playlists[idx] = pl
+                    save_public_playlists(playlists)
+                return self.send_json(200, {"ok": True, "playlist": serialize_public_playlist(pl, client_id)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": f"No se pudo añadir la canción: {e}"})
 
         return self.send_json(404, {"error": "Ruta no encontrada"})
 

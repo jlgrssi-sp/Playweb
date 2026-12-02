@@ -1,4 +1,4 @@
-import { playRadio } from "./player.js?v=1";
+import { playRadio } from "./player.js?v=2";
 
 let radioData = { groups: [], stations: [] };
 let directoryStations = [];
@@ -157,15 +157,15 @@ export function renderRadios() {
       const isPlaying = activeKey === favKey;
       const initials = (s.name || "FM").slice(0, 2).toUpperCase();
       const avatarHtml = s.logo
-        ? `<img src="${ctx.escapeHtml(s.logo)}" alt="" loading="lazy" onerror="this.remove()" />`
-        : initials;
+        ? `<img src="${ctx.escapeHtml(s.logo)}" alt="${ctx.escapeHtml(s.name)}" loading="lazy" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='grid'" /><span class="avatar-fallback" style="display:none;">${ctx.escapeHtml(initials)}</span>`
+        : `<span class="avatar-fallback">${ctx.escapeHtml(initials)}</span>`;
 
       return `
         <div class="media-card ${isPlaying ? "playing" : ""}" data-id="${ctx.escapeHtml(s.id)}">
           <button class="card-fav ${isFav ? "active" : ""}" data-fav="${ctx.escapeHtml(favKey)}" title="Favorito">${isFav ? "★" : "☆"}</button>
           <div class="card-top">
-            <div class="station-avatar" style="background:${s.color || "#3b82f6"}">${avatarHtml}</div>
-            <div>
+            <div class="station-avatar radio-station-avatar" style="background:${s.color || "#3b82f6"}">${avatarHtml}</div>
+            <div style="min-width:0;flex:1;">
               <div class="card-title">${ctx.escapeHtml(s.name)}</div>
               <div class="card-sub">${ctx.escapeHtml(groupName)}${s.bitrate ? ` · ${s.bitrate} kbps` : ""}</div>
             </div>

@@ -1,7 +1,13 @@
-import { playAudioTrack, playYouTube } from "./player.js?v=1";
+import { playAudioTrack, playYouTube } from "./player.js?v=2";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const CLIENT_ID_KEY = "playweb_client_id_v1";
+
+const VIS_HINTS = {
+  private: "Solo visible en este dispositivo.",
+  public: "Visible para todos los usuarios; solo tú puedes editarla.",
+  shared: "Visible para todos y cualquiera puede añadir canciones.",
+};
 
 function getClientId() {
   try {
@@ -19,6 +25,22 @@ function getClientId() {
   }
 }
 
+function getVisibility(pl) {
+  if (pl.visibility === "shared" || pl.isShared) return "shared";
+  if (pl.visibility === "public" || pl.isPublic) return "public";
+  return "private";
+}
+
+function renderVisBadge(vis) {
+  if (vis === "shared") {
+    return `<span class="pl-vis-badge shared">🤝 Compartida</span>`;
+  }
+  if (vis === "public") {
+    return `<span class="pl-vis-badge public">🌐 Pública</span>`;
+  }
+  return `<span class="pl-vis-badge private">🔒 Privada</span>`;
+}
+
 function loadStoredPlaylists() {
   try {
     const raw = localStorage.getItem(PLAYLISTS_KEY);
@@ -26,8 +48,11 @@ function loadStoredPlaylists() {
     if (!Array.isArray(parsed)) return [];
     return parsed.map((pl) => ({
       ...pl,
+      visibility: "private",
       isPublic: false,
+      isShared: false,
       isOwner: true,
+      canAddItems: true,
     }));
   } catch {
     return [];
@@ -36,7 +61,7 @@ function loadStoredPlaylists() {
 
 function saveStoredPlaylists(list) {
   try {
-    const clean = list.map(({ isPublic, isOwner, ...rest }) => rest);
+    const clean = list.map(({ isPublic, isShared, isOwner, canAddItems, visibility, ...rest }) => rest);
     localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(clean));
   } catch (_) {}
 }
@@ -50,7 +75,8 @@ let ctx = null;
 let privatePlaylists = [];
 let publicPlaylists = [];
 let playlists = [];
-let activeFilter = "all"; // "all" | "public" | "private"
+let activeFilter = "all"; // "all" | "private" | "public" | "shared"
+let newFormVisibility = "private";
 let selectedPlaylistId = null;
 let pendingTrackForModal = null;
 let inlineSearchQuery = "";
@@ -63,8 +89,8 @@ const els = {
   form: document.getElementById("newPlaylistForm"),
   nameInput: document.getElementById("newPlaylistName"),
   descInput: document.getElementById("newPlaylistDesc"),
-  publicCheckbox: document.getElementById("newPlaylistPublic"),
-  publicToggleBtn: document.getElementById("newPlaylistPublicToggle"),
+  visTabs: document.getElementById("newPlaylistVisTabs"),
+  visHint: document.getElementById("newPlaylistVisHint"),
   cancelBtn: document.getElementById("cancelNewPlaylistBtn"),
   filterTabs: document.getElementById("playlistsFilterTabs"),
   grid: document.getElementById("playlistsGrid"),
@@ -79,6 +105,19 @@ const els = {
   modalQuickName: document.getElementById("modalQuickPlaylistName"),
 };
 
+function normalizeServerPlaylist(p) {
+  const vis = p.visibility === "shared" || p.isShared ? "shared" : "public";
+  const isOwner = Boolean(p.isOwner);
+  return {
+    ...p,
+    visibility: vis,
+    isPublic: true,
+    isShared: vis === "shared",
+    isOwner,
+    canAddItems: Boolean(isOwner || vis === "shared"),
+  };
+}
+
 function rebuildCombinedPlaylists() {
   const pubIds = new Set(publicPlaylists.map((p) => p.id));
   const uniquePrivate = privatePlaylists.filter((p) => !pubIds.has(p.id));
@@ -86,17 +125,13 @@ function rebuildCombinedPlaylists() {
 }
 
 function syncNewFormVisibilityUI() {
-  if (!els.publicToggleBtn || !els.publicCheckbox) return;
-  const isPub = Boolean(els.publicCheckbox.checked);
-  els.publicToggleBtn.classList.toggle("is-public", isPub);
-  els.publicToggleBtn.setAttribute("aria-pressed", String(isPub));
-  const icon = els.publicToggleBtn.querySelector(".vis-icon");
-  const label = els.publicToggleBtn.querySelector(".vis-label");
-  if (icon) icon.textContent = isPub ? "🌐" : "🔒";
-  if (label) {
-    label.textContent = isPub
-      ? "Pública (visible para todos los usuarios)"
-      : "Privada (solo en este dispositivo)";
+  if (els.visTabs) {
+    els.visTabs.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.vis === newFormVisibility);
+    });
+  }
+  if (els.visHint) {
+    els.visHint.textContent = VIS_HINTS[newFormVisibility] || VIS_HINTS.private;
   }
 }
 
@@ -108,14 +143,10 @@ async function apiFetchPublicPlaylists() {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   const list = Array.isArray(data.playlists) ? data.playlists : [];
-  return list.map((p) => ({
-    ...p,
-    isPublic: true,
-    isOwner: Boolean(p.isOwner),
-  }));
+  return list.map(normalizeServerPlaylist);
 }
 
-async function apiPublishPlaylist(pl) {
+async function apiPublishPlaylist(pl, visibility = "public") {
   const res = await fetch("/api/playlists/public", {
     method: "POST",
     headers: {
@@ -124,12 +155,12 @@ async function apiPublishPlaylist(pl) {
     },
     body: JSON.stringify({
       ownerToken: getClientId(),
-      playlist: pl,
+      playlist: { ...pl, visibility },
     }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return { ...data.playlist, isPublic: true, isOwner: true };
+  return normalizeServerPlaylist({ ...data.playlist, isOwner: true });
 }
 
 async function apiUpdatePublicPlaylist(pl) {
@@ -146,7 +177,24 @@ async function apiUpdatePublicPlaylist(pl) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return { ...data.playlist, isPublic: true, isOwner: true };
+  return normalizeServerPlaylist({ ...data.playlist, isOwner: true });
+}
+
+async function apiAddTrackToSharedPlaylist(playlistId, item) {
+  const res = await fetch(`/api/playlists/public/${encodeURIComponent(playlistId)}/items`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Client-Id": getClientId(),
+    },
+    body: JSON.stringify({
+      ownerToken: getClientId(),
+      item,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return normalizeServerPlaylist(data.playlist);
 }
 
 async function apiDeletePublicPlaylist(playlistId) {
@@ -167,9 +215,11 @@ export async function initPlaylists(appCtx) {
     els.nameInput.focus();
   });
 
-  if (els.publicToggleBtn && els.publicCheckbox) {
-    els.publicToggleBtn.addEventListener("click", () => {
-      els.publicCheckbox.checked = !els.publicCheckbox.checked;
+  if (els.visTabs) {
+    els.visTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-vis]");
+      if (!btn) return;
+      newFormVisibility = btn.dataset.vis || "private";
       syncNewFormVisibilityUI();
     });
     syncNewFormVisibilityUI();
@@ -178,7 +228,7 @@ export async function initPlaylists(appCtx) {
   els.cancelBtn.addEventListener("click", () => {
     els.formPanel.classList.add("hidden");
     els.form.reset();
-    if (els.publicCheckbox) els.publicCheckbox.checked = false;
+    newFormVisibility = "private";
     syncNewFormVisibilityUI();
   });
 
@@ -186,11 +236,11 @@ export async function initPlaylists(appCtx) {
     e.preventDefault();
     const name = els.nameInput.value.trim();
     const description = els.descInput.value.trim();
-    const isPublic = Boolean(els.publicCheckbox?.checked);
+    const visibility = newFormVisibility;
     if (!name) return;
-    const created = await createPlaylist(name, description, isPublic);
+    const created = await createPlaylist(name, description, visibility);
     els.form.reset();
-    if (els.publicCheckbox) els.publicCheckbox.checked = false;
+    newFormVisibility = "private";
     syncNewFormVisibilityUI();
     els.formPanel.classList.add("hidden");
     if (created) {
@@ -223,7 +273,7 @@ export async function initPlaylists(appCtx) {
     e.preventDefault();
     const name = els.modalQuickName.value.trim();
     if (!name || !pendingTrackForModal) return;
-    const pl = await createPlaylist(name, "", false);
+    const pl = await createPlaylist(name, "", "private");
     if (pl) {
       await addTrackToPlaylist(pl.id, pendingTrackForModal);
       els.modalQuickName.value = "";
@@ -263,12 +313,13 @@ function updateBadge() {
   }
 }
 
-async function createPlaylist(name, description, isPublic = false) {
+async function createPlaylist(name, description, visibility = "private") {
   const cleanName = (name || "").trim();
   if (!cleanName) {
     ctx.toast("El nombre de la lista es obligatorio.");
     return null;
   }
+  const vis = visibility === "shared" ? "shared" : visibility === "public" ? "public" : "private";
   const basePl = {
     id: makeShortId(),
     name: cleanName,
@@ -277,22 +328,33 @@ async function createPlaylist(name, description, isPublic = false) {
     items: [],
   };
 
-  if (isPublic) {
+  if (vis !== "private") {
     try {
-      const saved = await apiPublishPlaylist(basePl);
+      const saved = await apiPublishPlaylist(basePl, vis);
       publicPlaylists.unshift(saved);
       rebuildCombinedPlaylists();
       updateBadge();
       renderPlaylists();
-      ctx.toast(`🌐 Lista pública "${cleanName}" creada`);
+      ctx.toast(
+        vis === "shared"
+          ? `🤝 Lista compartida "${cleanName}" creada`
+          : `🌐 Lista pública "${cleanName}" creada`
+      );
       return saved;
     } catch (err) {
-      ctx.toast(`No se pudo crear como pública: ${err.message}`);
+      ctx.toast(`No se pudo crear en el servidor: ${err.message}`);
       return null;
     }
   }
 
-  const pl = { ...basePl, isPublic: false, isOwner: true };
+  const pl = {
+    ...basePl,
+    visibility: "private",
+    isPublic: false,
+    isShared: false,
+    isOwner: true,
+    canAddItems: true,
+  };
   privatePlaylists.unshift(pl);
   saveStoredPlaylists(privatePlaylists);
   rebuildCombinedPlaylists();
@@ -302,40 +364,49 @@ async function createPlaylist(name, description, isPublic = false) {
   return pl;
 }
 
-async function togglePlaylistVisibility(playlistId) {
+async function setPlaylistVisibility(playlistId, nextVis) {
   const target = playlists.find((p) => p.id === playlistId);
   if (!target) return;
   if (!target.isOwner) {
     ctx.toast("Solo el creador puede cambiar la visibilidad de esta lista.");
     return;
   }
+  const currentVis = getVisibility(target);
+  if (currentVis === nextVis) return;
 
-  if (!target.isPublic) {
-    // Privada -> Pública
+  if (currentVis === "private" && (nextVis === "public" || nextVis === "shared")) {
     try {
-      const saved = await apiPublishPlaylist(target);
+      const saved = await apiPublishPlaylist(target, nextVis);
       privatePlaylists = privatePlaylists.filter((p) => p.id !== target.id);
       saveStoredPlaylists(privatePlaylists);
       publicPlaylists = [saved, ...publicPlaylists.filter((p) => p.id !== saved.id)];
-      if (selectedPlaylistId === target.id) {
-        selectedPlaylistId = saved.id;
-      }
+      if (selectedPlaylistId === target.id) selectedPlaylistId = saved.id;
       rebuildCombinedPlaylists();
       updateBadge();
       renderPlaylists();
-      ctx.toast(`🌐 "${saved.name}" ahora es pública`);
+      ctx.toast(
+        nextVis === "shared"
+          ? `🤝 "${saved.name}" ahora es compartida (cualquiera puede añadir canciones)`
+          : `🌐 "${saved.name}" ahora es pública`
+      );
     } catch (err) {
-      ctx.toast(`No se pudo hacer pública: ${err.message}`);
+      ctx.toast(`No se pudo cambiar la visibilidad: ${err.message}`);
+      renderPlaylists();
     }
-  } else {
-    // Pública -> Privada
+    return;
+  }
+
+  if (currentVis !== "private" && nextVis === "private") {
     try {
       await apiDeletePublicPlaylist(target.id);
       publicPlaylists = publicPlaylists.filter((p) => p.id !== target.id);
       const localCopy = {
         ...target,
+        visibility: "private",
         isPublic: false,
+        isShared: false,
         isOwner: true,
+        canAddItems: true,
       };
       privatePlaylists = [localCopy, ...privatePlaylists.filter((p) => p.id !== localCopy.id)];
       saveStoredPlaylists(privatePlaylists);
@@ -345,7 +416,26 @@ async function togglePlaylistVisibility(playlistId) {
       ctx.toast(`🔒 "${target.name}" ahora es privada`);
     } catch (err) {
       ctx.toast(`No se pudo hacer privada: ${err.message}`);
+      renderPlaylists();
     }
+    return;
+  }
+
+  // Cambio entre pública <-> compartida en el servidor
+  try {
+    const saved = await apiUpdatePublicPlaylist({ ...target, visibility: nextVis });
+    const idx = publicPlaylists.findIndex((p) => p.id === target.id);
+    if (idx >= 0) publicPlaylists[idx] = saved;
+    rebuildCombinedPlaylists();
+    renderPlaylists();
+    ctx.toast(
+      nextVis === "shared"
+        ? `🤝 "${saved.name}" ahora es compartida (cualquiera puede añadir canciones)`
+        : `🌐 "${saved.name}" ahora es pública (solo tú puedes editarla)`
+    );
+  } catch (err) {
+    ctx.toast(`No se pudo actualizar la visibilidad: ${err.message}`);
+    renderPlaylists();
   }
 }
 
@@ -358,8 +448,11 @@ async function duplicatePublicPlaylist(playlistId) {
     description: source.description || "",
     createdAt: Math.floor(Date.now() / 1000),
     items: (source.items || []).map((i) => ({ ...i })),
+    visibility: "private",
     isPublic: false,
+    isShared: false,
     isOwner: true,
+    canAddItems: true,
   };
   privatePlaylists.unshift(copy);
   saveStoredPlaylists(privatePlaylists);
@@ -371,7 +464,7 @@ async function duplicatePublicPlaylist(playlistId) {
 }
 
 async function persistOwnedPlaylist(target) {
-  if (!target.isPublic) {
+  if (getVisibility(target) === "private") {
     saveStoredPlaylists(privatePlaylists);
     rebuildCombinedPlaylists();
     return true;
@@ -383,7 +476,7 @@ async function persistOwnedPlaylist(target) {
     rebuildCombinedPlaylists();
     return true;
   } catch (err) {
-    ctx.toast(`Error actualizando lista pública: ${err.message}`);
+    ctx.toast(`Error actualizando lista: ${err.message}`);
     await fetchPlaylists({ silent: true });
     return false;
   }
@@ -395,10 +488,13 @@ async function addTrackToPlaylist(playlistId, track) {
     ctx.toast("Lista no encontrada");
     return;
   }
-  if (!target.isOwner) {
-    ctx.toast("Solo el creador puede modificar esta lista pública");
+  const vis = getVisibility(target);
+  const canAdd = Boolean(target.isOwner || vis === "shared");
+  if (!canAdd) {
+    ctx.toast("Solo el creador puede añadir canciones a esta lista pública");
     return;
   }
+
   const item = {
     id: track.videoId || track.id || makeShortId(),
     videoId: track.videoId || "",
@@ -409,16 +505,31 @@ async function addTrackToPlaylist(playlistId, track) {
     audioOnly: track.audioOnly !== undefined ? Boolean(track.audioOnly) : true,
     addedAt: Math.floor(Date.now() / 1000),
   };
+
+  if (vis !== "private") {
+    try {
+      const saved = await apiAddTrackToSharedPlaylist(target.id, item);
+      const idx = publicPlaylists.findIndex((p) => p.id === target.id);
+      if (idx >= 0) publicPlaylists[idx] = saved;
+      rebuildCombinedPlaylists();
+      updateBadge();
+      renderPlaylists();
+      ctx.toast(`Añadida a "${saved.name}"`);
+    } catch (err) {
+      ctx.toast(`No se pudo añadir: ${err.message}`);
+    }
+    return;
+  }
+
   if (!Array.isArray(target.items)) target.items = [];
   if (!target.items.some((i) => i.videoId && i.videoId === item.videoId)) {
     target.items.push(item);
   }
-  const ok = await persistOwnedPlaylist(target);
-  if (ok) {
-    updateBadge();
-    renderPlaylists();
-    ctx.toast(`Añadida a "${target.name}"`);
-  }
+  saveStoredPlaylists(privatePlaylists);
+  rebuildCombinedPlaylists();
+  updateBadge();
+  renderPlaylists();
+  ctx.toast(`Añadida a "${target.name}"`);
 }
 
 async function removeTrackFromPlaylist(playlistId, itemId) {
@@ -437,12 +548,12 @@ async function deletePlaylist(playlistId) {
   const target = playlists.find((p) => p.id === playlistId);
   if (!target || !target.isOwner) return;
 
-  if (target.isPublic) {
+  if (getVisibility(target) !== "private") {
     try {
       await apiDeletePublicPlaylist(playlistId);
       publicPlaylists = publicPlaylists.filter((p) => p.id !== playlistId);
     } catch (err) {
-      ctx.toast(`No se pudo eliminar la lista pública: ${err.message}`);
+      ctx.toast(`No se pudo eliminar la lista: ${err.message}`);
       return;
     }
   } else {
@@ -492,7 +603,7 @@ async function reorderPlaylistItem(playlistId, fromIndex, toIndex) {
 export async function openAddToPlaylistModal(track) {
   pendingTrackForModal = track;
   els.modalPreview.textContent = `${track.title || track.name}${track.channel ? ` · ${track.channel}` : ""}`;
-  els.modalList.innerHTML = `<div style="font-size:0.85rem;color:var(--text-muted);padding:8px 0;">Cargando tus listas...</div>`;
+  els.modalList.innerHTML = `<div style="font-size:0.85rem;color:var(--text-muted);padding:8px 0;">Cargando listas...</div>`;
   els.modal.classList.remove("hidden");
   await fetchPlaylists();
   renderModalList();
@@ -504,24 +615,25 @@ function closeAddToPlaylistModal() {
 }
 
 function renderModalList() {
-  const editable = playlists.filter((pl) => pl.isOwner);
-  if (!editable.length) {
-    els.modalList.innerHTML = `<div style="font-size:0.85rem;color:var(--text-muted);padding:8px 0;">Aún no tienes ninguna lista propia. Crea la primera abajo:</div>`;
+  const addable = playlists.filter((pl) => pl.isOwner || getVisibility(pl) === "shared");
+  if (!addable.length) {
+    els.modalList.innerHTML = `<div style="font-size:0.85rem;color:var(--text-muted);padding:8px 0;">Aún no tienes listas propias ni compartidas disponibles. Crea la primera abajo:</div>`;
     return;
   }
 
-  els.modalList.innerHTML = editable
-    .map(
-      (pl) => `
-      <div class="modal-playlist-item" data-id="${ctx.escapeHtml(pl.id)}">
-        <div>
-          <strong>🎶 ${ctx.escapeHtml(pl.name)} <span class="pl-vis-badge ${pl.isPublic ? "public" : "private"}">${pl.isPublic ? "🌐 Pública" : "🔒 Privada"}</span></strong>
-          <div style="font-size:0.76rem;color:var(--text-muted);">${(pl.items || []).length} pista${(pl.items || []).length === 1 ? "" : "s"}</div>
+  els.modalList.innerHTML = addable
+    .map((pl) => {
+      const vis = getVisibility(pl);
+      return `
+        <div class="modal-playlist-item" data-id="${ctx.escapeHtml(pl.id)}">
+          <div style="min-width:0;flex:1;">
+            <strong>🎶 ${ctx.escapeHtml(pl.name)} ${renderVisBadge(vis)}</strong>
+            <div style="font-size:0.76rem;color:var(--text-muted);">${(pl.items || []).length} pista${(pl.items || []).length === 1 ? "" : "s"}</div>
+          </div>
+          <span style="color:#a5b4fc;font-size:0.82rem;font-weight:600;flex-shrink:0;margin-left:8px;">+ Añadir</span>
         </div>
-        <span style="color:#a5b4fc;font-size:0.82rem;font-weight:600;">+ Añadir</span>
-      </div>
-    `
-    )
+      `;
+    })
     .join("");
 
   els.modalList.onclick = async (e) => {
@@ -550,19 +662,19 @@ export function renderPlaylists() {
   els.grid.classList.remove("hidden");
 
   const filtered = playlists.filter((pl) => {
-    if (activeFilter === "public") return pl.isPublic;
-    if (activeFilter === "private") return !pl.isPublic;
-    return true;
+    const vis = getVisibility(pl);
+    if (activeFilter === "all") return true;
+    return vis === activeFilter;
   });
 
   if (!filtered.length) {
-    const emptyMsg =
-      activeFilter === "public"
-        ? `<h3>No hay listas públicas todavía</h3><p>Crea una lista y márcala como <strong>🌐 Pública</strong> para compartirla con todos los usuarios.</p>`
-        : activeFilter === "private"
-          ? `<h3>No tienes listas privadas</h3><p>Pulsa <strong>+ Nueva Lista</strong> para crear una lista privada en este dispositivo.</p>`
-          : `<h3>Aún no hay listas de reproducción</h3><p>Pulsa <strong>+ Nueva Lista</strong> o añade cualquier canción desde el buscador de <strong>Vídeos y Música</strong>.</p>`;
-    els.grid.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
+    const emptyMap = {
+      public: `<h3>No hay listas públicas todavía</h3><p>Crea una lista y márcala como <strong>🌐 Pública</strong> para que todos puedan escucharla.</p>`,
+      shared: `<h3>No hay listas compartidas todavía</h3><p>Crea una lista como <strong>🤝 Compartida</strong> para que cualquiera pueda añadir canciones.</p>`,
+      private: `<h3>No tienes listas privadas</h3><p>Pulsa <strong>+ Nueva Lista</strong> para crear una lista privada en este dispositivo.</p>`,
+      all: `<h3>Aún no hay listas de reproducción</h3><p>Pulsa <strong>+ Nueva Lista</strong> o añade cualquier canción desde el buscador de <strong>Vídeos y Música</strong>.</p>`,
+    };
+    els.grid.innerHTML = `<div class="empty-state">${emptyMap[activeFilter] || emptyMap.all}</div>`;
     return;
   }
 
@@ -570,35 +682,39 @@ export function renderPlaylists() {
     .map((pl) => {
       const items = pl.items || [];
       const cover = items[0]?.thumbnail || "";
-      const badgeHtml = pl.isPublic
-        ? `<span class="pl-vis-badge public">🌐 Pública</span>`
-        : `<span class="pl-vis-badge private">🔒 Privada</span>`;
+      const vis = getVisibility(pl);
       return `
-        <div class="media-card" data-id="${ctx.escapeHtml(pl.id)}">
+        <div class="media-card playlist-card" data-id="${ctx.escapeHtml(pl.id)}">
           <div class="card-top">
             <div class="station-avatar" style="background:linear-gradient(135deg,#6366f1,#ec4899);">
               ${cover ? `<img src="${ctx.escapeHtml(cover)}" style="object-fit:cover;padding:0;" alt="" onerror="this.remove()"/>` : "🎶"}
             </div>
             <div style="min-width:0;flex:1;">
-              <div class="card-title">${ctx.escapeHtml(pl.name)}${badgeHtml}</div>
-              <div class="card-sub">${items.length} canción${items.length === 1 ? "" : "es"}</div>
+              <div class="card-title">${ctx.escapeHtml(pl.name)}</div>
+              <div class="card-sub pl-card-sub-row">
+                <span>${items.length} canción${items.length === 1 ? "" : "es"}</span>
+                ${renderVisBadge(vis)}
+              </div>
             </div>
           </div>
           ${pl.description ? `<div class="card-desc">${ctx.escapeHtml(pl.description)}</div>` : ""}
-          <div class="video-card-actions">
-            <button class="btn-mini primary" data-action="play">▶ Escuchar</button>
-            <button class="btn-mini" data-action="open">Ver pistas</button>
+          <div class="pl-card-footer">
+            <div class="pl-card-actions-main">
+              <button class="btn-mini primary" data-action="play">▶ Escuchar</button>
+              <button class="btn-mini" data-action="open">Ver pistas</button>
+            </div>
             ${
               pl.isOwner
                 ? `
-                  <button
-                    class="btn-mini ${pl.isPublic ? "public-active" : ""}"
-                    data-action="toggle-visibility"
-                    title="${pl.isPublic ? "Lista pública · Pulsar para hacer privada" : "Lista privada · Pulsar para hacer pública"}"
-                    style="flex:0 0 auto;padding:6px 10px;"
-                  >${pl.isPublic ? "🌐" : "🔒"}</button>
-                  <button class="btn-mini" data-action="rename" title="Cambiar nombre" style="flex:0 0 auto;padding:6px 10px;">✏️</button>
-                  <button class="btn-mini" data-action="delete" title="Eliminar lista" style="flex:0 0 auto;padding:6px 10px;">🗑</button>
+                  <div class="pl-card-actions-owner">
+                    <select class="vis-select vis-${vis}" data-action="vis-select" title="Cambiar visibilidad de la lista">
+                      <option value="private" ${vis === "private" ? "selected" : ""}>🔒 Privada</option>
+                      <option value="public" ${vis === "public" ? "selected" : ""}>🌐 Pública</option>
+                      <option value="shared" ${vis === "shared" ? "selected" : ""}>🤝 Compartida</option>
+                    </select>
+                    <button class="btn-mini btn-icon-mini" data-action="rename" title="Cambiar nombre">✏️</button>
+                    <button class="btn-mini btn-icon-mini" data-action="delete" title="Eliminar lista">🗑</button>
+                  </div>
                 `
                 : ""
             }
@@ -608,7 +724,20 @@ export function renderPlaylists() {
     })
     .join("");
 
+  els.grid.onchange = (e) => {
+    const sel = e.target.closest('select[data-action="vis-select"]');
+    if (!sel) return;
+    e.stopPropagation();
+    const card = sel.closest(".media-card");
+    if (!card) return;
+    setPlaylistVisibility(card.dataset.id, sel.value);
+  };
+
   els.grid.onclick = (e) => {
+    if (e.target.closest('select[data-action="vis-select"]')) {
+      e.stopPropagation();
+      return;
+    }
     const card = e.target.closest(".media-card");
     if (!card) return;
     const pl = playlists.find((p) => p.id === card.dataset.id);
@@ -616,12 +745,6 @@ export function renderPlaylists() {
 
     const actionBtn = e.target.closest("[data-action]");
     const action = actionBtn ? actionBtn.dataset.action : "open";
-
-    if (action === "toggle-visibility") {
-      e.stopPropagation();
-      togglePlaylistVisibility(pl.id);
-      return;
-    }
 
     if (action === "rename") {
       e.stopPropagation();
@@ -663,31 +786,41 @@ function renderPlaylistDetail(pl) {
   const items = pl.items || [];
   const existingIds = new Set(items.map((i) => i.videoId));
   const activeKey = ctx.getActiveFavKey();
+  const vis = getVisibility(pl);
   const canEdit = Boolean(pl.isOwner);
-  const badgeHtml = pl.isPublic
-    ? `<span class="pl-vis-badge public">🌐 Pública</span>`
-    : `<span class="pl-vis-badge private">🔒 Privada</span>`;
+  const canAdd = Boolean(pl.isOwner || vis === "shared");
 
   els.detail.innerHTML = `
     <div class="playlist-hero">
-      <div>
-        <h2>🎶 ${ctx.escapeHtml(pl.name)}${badgeHtml}</h2>
-        <p class="subtitle">${ctx.escapeHtml(pl.description || `${items.length} pista${items.length === 1 ? "" : "s"} · Reproducción continua solo audio`)}</p>
+      <div style="min-width:0;">
+        <h2>🎶 ${ctx.escapeHtml(pl.name)} ${renderVisBadge(vis)}</h2>
+        <p class="subtitle">${ctx.escapeHtml(
+          pl.description ||
+            `${items.length} pista${items.length === 1 ? "" : "s"} · ${
+              vis === "shared"
+                ? "Lista compartida: cualquiera puede añadir canciones"
+                : vis === "public"
+                  ? "Lista pública · Solo audio continuo"
+                  : "Lista privada · Solo en este dispositivo"
+            }`
+        )}</p>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;">
-        <button class="btn btn-primary" id="plPlayAllBtn" ${items.length ? "" : "disabled"}>▶ Reproducir todo (Solo Audio)</button>
+      <div class="playlist-hero-actions">
+        <button class="btn btn-primary" id="plPlayAllBtn" ${items.length ? "" : "disabled"}>▶ Reproducir todo</button>
         ${
           canEdit
             ? `
-              <button class="btn-visibility ${pl.isPublic ? "is-public" : ""}" id="plToggleVisibilityBtn" title="${pl.isPublic ? "Cambiar a privada" : "Publicar para todos los usuarios"}">
-                <span>${pl.isPublic ? "🌐 Pública" : "🔒 Privada"}</span>
-              </button>
+              <div class="segmented visibility-segmented" id="plDetailVisTabs" title="Cambiar visibilidad">
+                <button type="button" class="seg-btn ${vis === "private" ? "active" : ""}" data-vis="private">🔒 Privada</button>
+                <button type="button" class="seg-btn ${vis === "public" ? "active" : ""}" data-vis="public">🌐 Pública</button>
+                <button type="button" class="seg-btn ${vis === "shared" ? "active" : ""}" data-vis="shared">🤝 Compartida</button>
+              </div>
               <button class="btn btn-secondary" id="plRenameBtn">✏️ Renombrar</button>
-              <button class="btn btn-danger" id="plDeleteBtn">🗑 Eliminar lista</button>
+              <button class="btn btn-danger" id="plDeleteBtn">🗑 Eliminar</button>
             `
             : `<button class="btn btn-secondary" id="plCopyPrivateBtn">📋 Guardar copia privada</button>`
         }
-        <button class="btn btn-secondary" id="plBackBtn">← Todas las listas</button>
+        <button class="btn btn-secondary" id="plBackBtn">← Todas</button>
       </div>
     </div>
 
@@ -712,9 +845,18 @@ function renderPlaylistDetail(pl) {
               </div>
             </form>
           </div>
+        `
+        : ""
+    }
 
+    ${
+      canAdd
+        ? `
           <div class="card-panel" style="margin-bottom:20px;padding:16px;">
-            <div style="font-weight:700;font-size:0.95rem;margin-bottom:10px;">➕ Añadir canciones a "${ctx.escapeHtml(pl.name)}"</div>
+            <div style="font-weight:700;font-size:0.95rem;margin-bottom:10px;">
+              ➕ Añadir canciones a "${ctx.escapeHtml(pl.name)}"
+              ${!canEdit && vis === "shared" ? `<span class="pl-vis-badge shared" style="margin-left:6px;">Colaborativa</span>` : ""}
+            </div>
             <form id="plInlineSearchForm" class="search-hero-bar" style="margin-bottom:${inlineSearchResults.length ? "14px" : "0"};">
               <input
                 type="text"
@@ -724,7 +866,7 @@ function renderPlaylistDetail(pl) {
                 value="${ctx.escapeHtml(inlineSearchQuery)}"
                 placeholder="Busca una canción o artista para añadir aquí (ej. Alejandro Sanz, Queen, Estopa)..."
               />
-              <button type="submit" class="btn btn-primary">Buscar canciones</button>
+              <button type="submit" class="btn btn-primary">Buscar</button>
             </form>
             <div id="plInlineResults" class="song-list">
               ${
@@ -735,12 +877,14 @@ function renderPlaylistDetail(pl) {
                         const already = existingIds.has(r.videoId);
                         return `
                           <div class="song-row" data-ridx="${rIdx}">
-                            <div class="song-cover">
-                              <img src="${ctx.escapeHtml(r.thumbnail)}" alt="" loading="lazy" />
-                            </div>
-                            <div class="song-meta">
-                              <div class="song-title">${ctx.escapeHtml(r.title)}</div>
-                              <div class="song-artist">${ctx.escapeHtml(r.channel)} · ${ctx.escapeHtml(r.duration)}</div>
+                            <div class="song-main">
+                              <div class="song-cover">
+                                <img src="${ctx.escapeHtml(r.thumbnail)}" alt="" loading="lazy" />
+                              </div>
+                              <div class="song-meta">
+                                <div class="song-title">${ctx.escapeHtml(r.title)}</div>
+                                <div class="song-artist">${ctx.escapeHtml(r.channel)} · ${ctx.escapeHtml(r.duration)}</div>
+                              </div>
                             </div>
                             <div class="song-actions">
                               <button class="btn-mini" data-raction="preview" title="Escuchar solo audio">▶</button>
@@ -768,33 +912,34 @@ function renderPlaylistDetail(pl) {
                 const isPlaying = activeKey === `music:${t.videoId}`;
                 return `
                   <div class="song-row ${isPlaying ? "playing" : ""}" data-idx="${idx}" ${canEdit ? 'draggable="true"' : ""}>
-                    <span class="song-num">${isPlaying ? "▶" : idx + 1}</span>
-                    <div class="song-cover">
-                      ${t.thumbnail ? `<img src="${ctx.escapeHtml(t.thumbnail)}" alt="" loading="lazy"/>` : "🎵"}
+                    <div class="song-main">
+                      <span class="song-num">${isPlaying ? "▶" : idx + 1}</span>
+                      <div class="song-cover">
+                        ${t.thumbnail ? `<img src="${ctx.escapeHtml(t.thumbnail)}" alt="" loading="lazy"/>` : "🎵"}
+                      </div>
+                      <div class="song-meta">
+                        <div class="song-title">${ctx.escapeHtml(t.title)}</div>
+                        <div class="song-artist">${ctx.escapeHtml(t.channel || "Música")}${t.duration ? ` · ${ctx.escapeHtml(t.duration)}` : ""}</div>
+                      </div>
                     </div>
-                    <div class="song-meta">
-                      <div class="song-title">${ctx.escapeHtml(t.title)}</div>
-                      <div class="song-artist">${ctx.escapeHtml(t.channel || "Música")}</div>
-                    </div>
-                    <span class="song-duration">${ctx.escapeHtml(t.duration || "")}</span>
                     <div class="song-actions">
+                      <button class="btn-mini primary" data-action="audio">▶ Audio</button>
+                      <button class="btn-mini" data-action="video" title="Abrir vídeo">🎬</button>
                       ${
                         canEdit
                           ? `
                             <button class="btn-mini" data-action="up" title="Subir posición" ${idx === 0 ? "disabled" : ""}>↑</button>
                             <button class="btn-mini" data-action="down" title="Bajar posición" ${idx === items.length - 1 ? "disabled" : ""}>↓</button>
+                            <button class="btn-mini" data-action="remove" title="Quitar de la lista">✕</button>
                           `
                           : ""
                       }
-                      <button class="btn-mini primary" data-action="audio">▶ Audio</button>
-                      <button class="btn-mini" data-action="video" title="Abrir vídeo">🎬</button>
-                      ${canEdit ? `<button class="btn-mini" data-action="remove" title="Quitar de la lista">✕</button>` : ""}
                     </div>
                   </div>
                 `;
               })
               .join("")
-          : `<div class="empty-state"><h3>Esta lista aún no tiene canciones</h3><p>${canEdit ? `Usa el buscador de arriba para añadir canciones directamente a <strong>${ctx.escapeHtml(pl.name)}</strong>.` : "El autor todavía no ha añadido canciones a esta lista."}</p></div>`
+          : `<div class="empty-state"><h3>Esta lista aún no tiene canciones</h3><p>${canAdd ? `Usa el buscador de arriba para añadir canciones directamente a <strong>${ctx.escapeHtml(pl.name)}</strong>.` : "El autor todavía no ha añadido canciones a esta lista."}</p></div>`
       }
     </div>
   `;
@@ -806,9 +951,13 @@ function renderPlaylistDetail(pl) {
     renderPlaylists();
   };
 
-  const toggleVisBtn = document.getElementById("plToggleVisibilityBtn");
-  if (toggleVisBtn) {
-    toggleVisBtn.onclick = () => togglePlaylistVisibility(pl.id);
+  const detailVisTabs = document.getElementById("plDetailVisTabs");
+  if (detailVisTabs) {
+    detailVisTabs.onclick = (e) => {
+      const btn = e.target.closest("[data-vis]");
+      if (!btn) return;
+      setPlaylistVisibility(pl.id, btn.dataset.vis);
+    };
   }
 
   const copyPrivateBtn = document.getElementById("plCopyPrivateBtn");
@@ -862,7 +1011,7 @@ function renderPlaylistDetail(pl) {
     };
   }
 
-  // Buscador integrado dentro de la lista (solo si puede editar)
+  // Buscador integrado dentro de la lista (propietario o lista compartida)
   const inlineForm = document.getElementById("plInlineSearchForm");
   const inlineInput = document.getElementById("plInlineSearchInput");
   const inlineResultsEl = document.getElementById("plInlineResults");

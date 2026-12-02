@@ -940,12 +940,46 @@
   }
 
   .song-row {
-    padding: 10px !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    padding: 10px 12px !important;
     gap: 10px !important;
+  }
+
+  .song-main {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .song-title {
+    white-space: normal !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.3;
+  }
+
+  .song-actions {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .song-actions .btn-mini {
+    flex: 0 1 auto;
+    padding: 7px 11px;
   }
 
   .song-num {
     display: none;
+  }
+
+  .playlist-detail {
+    padding: 14px !important;
   }
 
   .form-grid-2 {

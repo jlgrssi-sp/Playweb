@@ -2,54 +2,120 @@
   "channels": [
     {
       "id": "la1",
-      "name": "La 1 (RTVE)",
+      "name": "La 1",
+      "aliases": ["la 1", "la 1 (rtve)", "la 1 hd", "tve 1", "rtve la 1"],
       "category": "Generalistas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/19/Logo_TVE-1.svg/240px-Logo_TVE-1.svg.png",
+      "web": "https://www.rtve.es/play/videos/directo/canales-lineales/la-1/",
       "options": [
-        { "url": "https://ztnr.rtve.es/ztnr/1688877.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+        { "url": "https://rtvelivestream.rtve.es/rtvesec/la1/la1_main_dvr.m3u8", "format": "m3u8", "label": "RTVE HD (Directo)" },
+        { "url": "https://ztnr.rtve.es/ztnr/1688877.m3u8", "format": "m3u8", "label": "RTVE Alternativa" },
+        { "url": "https://www.rtve.es/play/videos/directo/canales-lineales/la-1/", "format": "web", "label": "RTVE Play Oficial" }
       ]
     },
     {
       "id": "la2",
-      "name": "La 2 (RTVE)",
+      "name": "La 2",
+      "aliases": ["la 2", "la 2 (rtve)", "la 2 hd", "tve 2", "rtve la 2"],
       "category": "Generalistas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/75/Logo_TVE-2.svg/240px-Logo_TVE-2.svg.png",
+      "web": "https://www.rtve.es/play/videos/directo/canales-lineales/la-2/",
       "options": [
-        { "url": "https://ztnr.rtve.es/ztnr/1688885.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+        { "url": "https://rtvelivestream.rtve.es/rtvesec/la2/la2_main_dvr.m3u8", "format": "m3u8", "label": "RTVE HD (Directo)" },
+        { "url": "https://ztnr.rtve.es/ztnr/1688885.m3u8", "format": "m3u8", "label": "RTVE Alternativa" },
+        { "url": "https://www.rtve.es/play/videos/directo/canales-lineales/la-2/", "format": "web", "label": "RTVE Play Oficial" }
       ]
     },
     {
       "id": "24h",
       "name": "Canal 24 Horas",
+      "aliases": ["24h", "canal 24 horas", "canal 24h", "rtve 24h", "24 horas"],
       "category": "Informativos",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/22/Logo_TVE-24h.svg/240px-Logo_TVE-24h.svg.png",
+      "web": "https://www.rtve.es/play/videos/directo/informativos/24h/",
       "options": [
-        { "url": "https://ztnr.rtve.es/ztnr/1694255.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+        { "url": "https://rtvelivestream.rtve.es/rtvesec/24h/24h_main_dvr.m3u8", "format": "m3u8", "label": "RTVE HD (Directo)" },
+        { "url": "https://ztnr.rtve.es/ztnr/1694255.m3u8", "format": "m3u8", "label": "RTVE Alternativa" },
+        { "url": "https://www.rtve.es/play/videos/directo/informativos/24h/", "format": "web", "label": "RTVE Play Oficial" }
+      ]
+    },
+    {
+      "id": "antena3",
+      "name": "Antena 3",
+      "aliases": ["antena 3", "antena3", "antena 3 hd", "a3"],
+      "category": "Generalistas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/22/Antena_3_%282017%29.svg/240px-Antena_3_%282017%29.svg.png",
+      "web": "https://www.atresplayer.com/directos/antena3/",
+      "options": [
+        { "url": "https://www.atresplayer.com/directos/antena3/", "format": "web", "label": "Atresplayer Directo Oficial" }
+      ]
+    },
+    {
+      "id": "cuatro",
+      "name": "Cuatro",
+      "aliases": ["cuatro", "cuatro hd"],
+      "category": "Generalistas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Logo_Cuatro.svg/240px-Logo_Cuatro.svg.png",
+      "web": "https://www.cuatro.com/en-directo/",
+      "options": [
+        { "url": "https://www.cuatro.com/en-directo/", "format": "web", "label": "Cuatro / Mitele Directo Oficial" }
+      ]
+    },
+    {
+      "id": "telecinco",
+      "name": "Telecinco",
+      "aliases": ["telecinco", "telecinco hd", "tele 5"],
+      "category": "Generalistas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/Telecinco_2012.svg/240px-Telecinco_2012.svg.png",
+      "web": "https://www.telecinco.es/endirecto/",
+      "options": [
+        { "url": "https://www.telecinco.es/endirecto/", "format": "web", "label": "Telecinco / Mitele Directo Oficial" }
+      ]
+    },
+    {
+      "id": "lasexta",
+      "name": "laSexta",
+      "aliases": ["lasexta", "la sexta", "lasexta hd", "la sexta hd"],
+      "category": "Generalistas",
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5b/LaSexta_2016.svg/240px-LaSexta_2016.svg.png",
+      "web": "https://www.atresplayer.com/directos/lasexta/",
+      "options": [
+        { "url": "https://www.atresplayer.com/directos/lasexta/", "format": "web", "label": "Atresplayer Directo Oficial" }
       ]
     },
     {
       "id": "tdp",
       "name": "Teledeporte",
+      "aliases": ["teledeporte", "tdp", "teledeporte hd"],
       "category": "Deportes",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Logo_TVE-TDP.svg/240px-Logo_TVE-TDP.svg.png",
+      "web": "https://www.rtve.es/play/videos/directo/deportes/tdp/",
       "options": [
-        { "url": "https://ztnr.rtve.es/ztnr/1712295.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+        { "url": "https://rtvelivestream.rtve.es/rtvesec/tdp/tdp_main_dvr.m3u8", "format": "m3u8", "label": "RTVE HD (Directo)" },
+        { "url": "https://ztnr.rtve.es/ztnr/1712295.m3u8", "format": "m3u8", "label": "RTVE Alternativa" },
+        { "url": "https://www.rtve.es/play/videos/directo/deportes/tdp/", "format": "web", "label": "RTVE Play Oficial" }
       ]
     },
     {
       "id": "clan",
       "name": "Clan TV",
+      "aliases": ["clan", "clan tv", "clan hd"],
       "category": "Infantiles",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Clan_TVE_logo.svg/240px-Clan_TVE_logo.svg.png",
+      "web": "https://www.rtve.es/play/videos/directo/canales-lineales/clan/",
       "options": [
-        { "url": "https://ztnr.rtve.es/ztnr/5466990.m3u8", "format": "m3u8", "label": "RTVE Oficial" }
+        { "url": "https://rtvelivestream.rtve.es/rtvesec/clan/clan_main_dvr.m3u8", "format": "m3u8", "label": "RTVE HD (Directo)" },
+        { "url": "https://ztnr.rtve.es/ztnr/5466990.m3u8", "format": "m3u8", "label": "RTVE Alternativa" },
+        { "url": "https://www.rtve.es/play/videos/directo/canales-lineales/clan/", "format": "web", "label": "RTVE Play Oficial" }
       ]
     },
     {
       "id": "canalsur",
       "name": "Canal Sur Andalucía",
+      "aliases": ["canal sur", "canal sur andalucía", "canal sur andalucia"],
       "category": "Autonómicas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9e/Canal_Sur_Televisi%C3%B3n_logo.svg/240px-Canal_Sur_Televisi%C3%B3n_logo.svg.png",
+      "web": "https://www.canalsur.es/tv_directo-1193.html",
       "options": [
         { "url": "https://cdnlive.shooowit.net/rtvalive/smil:channel1.smil/playlist.m3u8", "format": "m3u8", "label": "Directo" }
       ]
@@ -57,8 +123,10 @@
     {
       "id": "tv3",
       "name": "TV3 (3Cat)",
+      "aliases": ["tv3", "tv3 (3cat)", "tv3 cat"],
       "category": "Autonómicas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/TV3_logo_2005.svg/240px-TV3_logo_2005.svg.png",
+      "web": "https://www.3cat.cat/3cat/directes/tv3/",
       "options": [
         { "url": "https://directes-tv-int.3catdirectes.cat/live-origin/channel-tv3-hls/master.m3u8", "format": "m3u8", "label": "3Cat Directo" }
       ]
@@ -66,8 +134,10 @@
     {
       "id": "324",
       "name": "3/24 Noticias",
+      "aliases": ["3/24", "3/24 noticias", "324"],
       "category": "Informativos",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0a/324_cat_logo.svg/240px-324_cat_logo.svg.png",
+      "web": "https://www.3cat.cat/3cat/directes/324/",
       "options": [
         { "url": "https://directes-tv-int.3catdirectes.cat/live-origin/channel-324-hls/master.m3u8", "format": "m3u8", "label": "3Cat Directo" }
       ]
@@ -75,8 +145,10 @@
     {
       "id": "telemadrid",
       "name": "Telemadrid",
+      "aliases": ["telemadrid", "telemadrid int"],
       "category": "Autonómicas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Telemadrid_logo_2017.svg/240px-Telemadrid_logo_2017.svg.png",
+      "web": "https://www.telemadrid.es/emision-en-directo/",
       "options": [
         { "url": "https://telemadridhls2-live-hls.secure2.footprint.net/egress/chandler/telemadrid/telemadrid_1/index.m3u8", "format": "m3u8", "label": "Directo" }
       ]
@@ -84,8 +156,10 @@
     {
       "id": "tvg",
       "name": "TVG (Televisión de Galicia)",
+      "aliases": ["tvg", "tvg europa", "tvg (televisión de galicia)"],
       "category": "Autonómicas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/87/TVG_logo.svg/240px-TVG_logo.svg.png",
+      "web": "https://www.agalega.gal/en-directo",
       "options": [
         { "url": "https://crtvg-europa-hls.flumotion.com/playlist.m3u8", "format": "m3u8", "label": "Directo" }
       ]
@@ -93,8 +167,10 @@
     {
       "id": "aragontv",
       "name": "Aragón TV",
+      "aliases": ["aragón tv", "aragon tv", "aragón tv int"],
       "category": "Autonómicas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/05/Arag%C3%B3n_TV_logo.svg/240px-Arag%C3%B3n_TV_logo.svg.png",
+      "web": "https://www.aragontelevision.es/directo",
       "options": [
         { "url": "https://cartv.streaming.aranova.es/hls/live/aragontv_canal1.m3u8", "format": "m3u8", "label": "Directo" }
       ]
@@ -102,8 +178,10 @@
     {
       "id": "apunt",
       "name": "À Punt",
+      "aliases": ["à punt", "a punt"],
       "category": "Autonómicas",
       "logo": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/%C3%80_Punt_logo.svg/240px-%C3%80_Punt_logo.svg.png",
+      "web": "https://www.apuntmedia.es/directe/",
       "options": [
         { "url": "https://bcovlive-a.akamaihd.net/469e448f034b4d46afa4bcac53297d60/eu-central-1/6057955885001/playlist.m3u8", "format": "m3u8", "label": "Directo" }
       ]

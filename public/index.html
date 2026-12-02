@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=2" />
-  <link rel="stylesheet" href="./mobile.css?v=1" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
+  <link rel="stylesheet" href="./mobile.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -428,14 +428,13 @@
                 </div>
               </div>
               <div class="form-row">
-                <label>Visibilidad</label>
-                <div class="visibility-choice-row">
-                  <button type="button" class="btn-visibility" id="newPlaylistPublicToggle" aria-pressed="false">
-                    <span class="vis-icon">🔒</span>
-                    <span class="vis-label">Privada (solo en este dispositivo)</span>
-                  </button>
-                  <input type="checkbox" id="newPlaylistPublic" class="hidden" />
+                <label>Tipo de lista</label>
+                <div class="segmented visibility-segmented" id="newPlaylistVisTabs">
+                  <button type="button" class="seg-btn active" data-vis="private">🔒 Privada</button>
+                  <button type="button" class="seg-btn" data-vis="public">🌐 Pública</button>
+                  <button type="button" class="seg-btn" data-vis="shared">🤝 Compartida</button>
                 </div>
+                <small class="form-hint" id="newPlaylistVisHint">Solo visible en este dispositivo.</small>
               </div>
               <div class="form-actions">
                 <button type="submit" class="btn btn-primary">Crear lista</button>
@@ -446,8 +445,9 @@
 
           <div class="segmented playlists-filter-bar" id="playlistsFilterTabs">
             <button class="seg-btn active" data-filter="all">Todas</button>
-            <button class="seg-btn" data-filter="public">🌐 Públicas</button>
             <button class="seg-btn" data-filter="private">🔒 Privadas</button>
+            <button class="seg-btn" data-filter="public">🌐 Públicas</button>
+            <button class="seg-btn" data-filter="shared">🤝 Compartidas</button>
           </div>
 
           <div class="cards-grid" id="playlistsGrid"></div>
@@ -638,6 +638,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=2"></script>
+  <script type="module" src="./js/app.js?v=3"></script>
 </body>
 </html>

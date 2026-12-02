@@ -1,5 +1,5 @@
-import { playAudioTrack, playYouTube } from "./player.js?v=1";
-import { openAddToPlaylistModal } from "./playlists.js?v=2";
+import { playAudioTrack, playYouTube } from "./player.js?v=2";
+import { openAddToPlaylistModal } from "./playlists.js?v=3";
 
 let ctx = null;
 let currentMode = "music"; // music (solo audio) | video | all
@@ -100,15 +100,16 @@ export function renderResults() {
             const isPlaying = activeKey === favKey;
             return `
               <div class="song-row ${isPlaying ? "playing" : ""}" data-idx="${idx}">
-                <span class="song-num">${isPlaying ? "▶" : idx + 1}</span>
-                <div class="song-cover">
-                  <img src="${ctx.escapeHtml(v.thumbnail)}" alt="" loading="lazy" />
+                <div class="song-main">
+                  <span class="song-num">${isPlaying ? "▶" : idx + 1}</span>
+                  <div class="song-cover">
+                    <img src="${ctx.escapeHtml(v.thumbnail)}" alt="" loading="lazy" />
+                  </div>
+                  <div class="song-meta">
+                    <div class="song-title">${ctx.escapeHtml(v.title)}</div>
+                    <div class="song-artist">${ctx.escapeHtml(v.channel)}${v.duration ? ` · ${ctx.escapeHtml(v.duration)}` : ""} · Solo Audio</div>
+                  </div>
                 </div>
-                <div class="song-meta">
-                  <div class="song-title">${ctx.escapeHtml(v.title)}</div>
-                  <div class="song-artist">${ctx.escapeHtml(v.channel)} · Solo Audio</div>
-                </div>
-                <span class="song-duration">${ctx.escapeHtml(v.duration)}</span>
                 <div class="song-actions">
                   <button class="btn-mini primary" data-action="audio">▶ Escuchar</button>
                   <button class="btn-mini" data-action="playlist">+ Lista</button>

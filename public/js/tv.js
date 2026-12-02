@@ -1,4 +1,4 @@
-import { playVideo } from "./player.js?v=1";
+import { playVideo } from "./player.js?v=2";
 
 let tvData = { categories: [], channels: [], sources: [] };
 let currentCat = "all";
@@ -86,13 +86,19 @@ export function renderTv() {
         ? `<img src="${ctx.escapeHtml(ch.logo)}" alt="${ctx.escapeHtml(ch.name)}" loading="lazy" onerror="this.outerHTML='<div class=tv-placeholder>${ctx.escapeHtml(ch.name.slice(0, 3).toUpperCase())}</div>'" />`
         : `<div class="tv-placeholder">${ctx.escapeHtml(ch.name.slice(0, 3).toUpperCase())}</div>`;
 
+      const opts = ch.options || [];
+      const hasDirectStream = opts.some((o) => (o.format || "").toLowerCase() !== "web");
+      const signalLabel = hasDirectStream
+        ? `${opts.length} señal${opts.length > 1 ? "es" : ""}`
+        : "Directo oficial";
+
       return `
         <div class="media-card ${isPlaying ? "playing" : ""}" data-id="${ctx.escapeHtml(ch.id)}">
           <button class="card-fav ${isFav ? "active" : ""}" title="Favorito">${isFav ? "★" : "☆"}</button>
           <div class="tv-card-logo">${logoHtml}</div>
           <div>
             <div class="card-title">${ctx.escapeHtml(ch.name)}</div>
-            <div class="card-sub">${ctx.escapeHtml(ch.category)} · ${(ch.options || []).length} señal${(ch.options || []).length > 1 ? "es" : ""}</div>
+            <div class="card-sub">${ctx.escapeHtml(ch.category)} · ${signalLabel}</div>
           </div>
         </div>
       `;
@@ -113,6 +119,7 @@ export function renderTv() {
       name: ch.name,
       subtitle: `${ch.category} · TV España en directo`,
       logo: ch.logo || "",
+      web: ch.web || "",
       options: ch.options || [],
       isLive: true,
     };
