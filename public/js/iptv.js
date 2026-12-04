@@ -1,4 +1,4 @@
-import { playVideo } from "./player.js?v=3";
+import { playVideo } from "./player.js?v=4";
 
 const IPTV_PROFILES_KEY = "playweb_iptv_profiles_v1";
 

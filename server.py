@@ -700,16 +700,25 @@ def search_youtube(query, mode="all"):
     return payload
 
 
+LAST_WORKING_YT_CLIENT = 0
+PREWARM_LOCK = threading.Lock()
+PREWARM_INFLIGHT = set()
+_YT_MISS = object()
+
+
 def resolve_youtube_audio_info(video_id):
     """Extrae URL, User-Agent y rangos init/index de audio M4A/MP4 desde YouTube Innertube."""
+    global LAST_WORKING_YT_CLIENT
     video_id = (video_id or "").strip()
     if not re.match(r"^[A-Za-z0-9_-]{6,20}$", video_id):
         return None
 
     cache_key = f"yt_audio_v3:{video_id}"
     cached = cache_get(cache_key, 1200)  # 20 minutos
-    if cached:
+    if cached is not None:
         return cached
+    if cache_get(f"yt_miss:{video_id}", 45) is _YT_MISS:
+        return None
 
     clients = [
         (
@@ -755,10 +764,15 @@ def resolve_youtube_audio_info(video_id):
         ),
     ]
 
+    # Probar primero el último cliente que funcionó para reducir latencia
+    start_idx = LAST_WORKING_YT_CLIENT if 0 <= LAST_WORKING_YT_CLIENT < len(clients) else 0
+    ordered_indices = [start_idx] + [i for i in range(len(clients)) if i != start_idx]
+
     fallback_webm = None
     fallback_prog = None
 
-    for client_ctx, ua, cid, cver in clients:
+    for idx in ordered_indices:
+        client_ctx, ua, cid, cver = clients[idx]
         try:
             body = json.dumps({
                 "videoId": video_id,
@@ -781,7 +795,7 @@ def resolve_youtube_audio_info(video_id):
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            with urllib.request.urlopen(req, timeout=5, context=SSL_CTX) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
 
             sd = data.get("streamingData") or {}
@@ -802,6 +816,7 @@ def resolve_youtube_audio_info(video_id):
                     "initRange": best.get("initRange"),
                     "indexRange": best.get("indexRange"),
                 }
+                LAST_WORKING_YT_CLIENT = idx
                 cache_set(cache_key, info)
                 return info
 
@@ -843,7 +858,39 @@ def resolve_youtube_audio_info(video_id):
         cache_set(cache_key, fallback_webm)
         return fallback_webm
 
+    cache_set(f"yt_miss:{video_id}", _YT_MISS)
     return None
+
+
+def prewarm_youtube_tracks(video_ids, include_hls=False):
+    """Pre-resuelve en segundo plano los siguientes temas de la lista para transiciones casi instantáneas."""
+    clean_ids = []
+    for raw_vid in (video_ids or [])[:5]:
+        vid = str(raw_vid or "").strip()
+        if re.match(r"^[A-Za-z0-9_-]{6,20}$", vid) and vid not in clean_ids:
+            clean_ids.append(vid)
+
+    def _worker(vid):
+        try:
+            resolve_youtube_audio_info(vid)
+            if include_hls:
+                build_youtube_hls_manifest(vid)
+        except Exception:
+            pass
+        finally:
+            with PREWARM_LOCK:
+                PREWARM_INFLIGHT.discard(vid)
+
+    for vid in clean_ids:
+        # Saltar si ya está en caché (y HLS también si se pidió)
+        if cache_get(f"yt_audio_v3:{vid}", 1200) is not None:
+            if not include_hls or cache_get(f"yt_hls:{vid}", 1200) is not None:
+                continue
+        with PREWARM_LOCK:
+            if vid in PREWARM_INFLIGHT:
+                continue
+            PREWARM_INFLIGHT.add(vid)
+        threading.Thread(target=_worker, args=(vid,), daemon=True).start()
 
 
 def resolve_youtube_audio_url(video_id):
@@ -999,7 +1046,12 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
 
     def log_message(self, format, *args):
         msg = format % args
-        if "/api/proxy" not in msg and "/api/health" not in msg and "GET /api/playlists/public" not in msg:
+        if (
+            "/api/proxy" not in msg
+            and "/api/health" not in msg
+            and "/api/yt-prewarm" not in msg
+            and "GET /api/playlists/public" not in msg
+        ):
             print(f"[HTTP] {self.address_string()} - {msg}")
 
     def send_cors_headers(self):
@@ -1134,7 +1186,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             self.send_cors_headers()
             self.send_header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", "private, max-age=300")
             self.end_headers()
             self.wfile.write(raw)
             return
@@ -1144,7 +1196,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             audio_url, audio_ua = resolve_youtube_audio_url(vid)
             if not audio_url:
                 return self.send_json(404, {"error": "Audio directo no disponible"})
-            return self.handle_proxy(audio_url, custom_ua=audio_ua)
+            return self.handle_proxy(audio_url, custom_ua=audio_ua, cacheable=True)
 
         # Archivos estáticos SPA
         if path == "/" or not os.path.exists(os.path.join(PUBLIC_DIR, path.lstrip("/"))):
@@ -1155,6 +1207,16 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/yt-prewarm":
+            try:
+                body = self.read_json_body()
+                vids = body.get("videoIds") if isinstance(body.get("videoIds"), list) else []
+                include_hls = bool(body.get("hls", False))
+                prewarm_youtube_tracks(vids, include_hls=include_hls)
+                return self.send_json(200, {"ok": True, "queued": min(len(vids), 5)})
+            except Exception as e:
+                return self.send_json(400, {"error": str(e)})
 
         if path == "/api/iptv/xtream":
             try:
@@ -1342,7 +1404,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
 
         return self.send_json(404, {"error": "Ruta no encontrada"})
 
-    def handle_proxy(self, target_url, custom_ua=None, head_only=False):
+    def handle_proxy(self, target_url, custom_ua=None, head_only=False, cacheable=False):
         if not target_url or not target_url.startswith(("http://", "https://")):
             return self.send_json(400, {"error": "URL inválida"})
         if not is_safe_public_url(target_url):
@@ -1401,6 +1463,8 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             self.send_response(status)
             self.send_cors_headers()
             self.send_header("Content-Type", content_type)
+            if cacheable and status in (200, 206):
+                self.send_header("Cache-Control", "private, max-age=300")
             for h in ("Content-Length", "Content-Range"):
                 val = resp.headers.get(h)
                 if val:

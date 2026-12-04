@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube, syncActivePlaylistQueue } from "./player.js?v=3";
+import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=4";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const CLIENT_ID_KEY = "playweb_client_id_v1";
@@ -884,6 +884,9 @@ function renderPlaylistDetail(pl) {
   els.grid.classList.add("hidden");
   els.detail.classList.remove("hidden");
   const items = pl.items || [];
+  if (items.length) {
+    prewarmTracks(items.slice(0, 3));
+  }
   const existingIds = new Set(items.map((i) => i.videoId));
   const activeKey = ctx.getActiveFavKey();
   const vis = getVisibility(pl);

@@ -1,4 +1,4 @@
-import { playVideo } from "./player.js?v=3";
+import { playVideo } from "./player.js?v=4";
 
 let tvData = { categories: [], channels: [], sources: [] };
 let currentCat = "all";

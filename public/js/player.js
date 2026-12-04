@@ -49,9 +49,149 @@ let ytProgressTimer = null;
 let ytAudioQueue = [];
 let ytAudioIndex = -1;
 let activePlaylistId = null;
+let plannedNextShuffleIndex = -1;
 let ytShuffle = false;
 let ytRepeat = false;
 let isSeeking = false;
+
+let preloadAudioEl = null;
+let preloadedVideoId = null;
+let preloadScheduleTimer = null;
+const prewarmedAt = new Map();
+
+function isAppleTouchHls() {
+  const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const supportsNativeHls = !!(els.html5Audio && els.html5Audio.canPlayType("application/vnd.apple.mpegurl"));
+  return isAppleTouch && supportsNativeHls;
+}
+
+function getDirectAudioUrl(videoId) {
+  return isAppleTouchHls()
+    ? `/api/yt-hls.m3u8?v=${encodeURIComponent(videoId)}`
+    : `/api/yt-audio?v=${encodeURIComponent(videoId)}`;
+}
+
+export function prewarmTracks(tracks) {
+  if (!Array.isArray(tracks) || !tracks.length) return;
+  const now = Date.now();
+  const ids = [];
+  for (const t of tracks) {
+    const vid = (typeof t === "string" ? t : t?.videoId || "").trim();
+    if (!vid) continue;
+    const prev = prewarmedAt.get(vid) || 0;
+    if (now - prev < 10 * 60 * 1000) continue;
+    prewarmedAt.set(vid, now);
+    ids.push(vid);
+    if (ids.length >= 4) break;
+  }
+  if (!ids.length) return;
+  fetch("/api/yt-prewarm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ videoIds: ids, hls: isAppleTouchHls() }),
+  }).catch(() => {});
+}
+
+function resetPreloadDeck() {
+  if (preloadScheduleTimer) {
+    clearTimeout(preloadScheduleTimer);
+    preloadScheduleTimer = null;
+  }
+  preloadedVideoId = null;
+  if (preloadAudioEl) {
+    try {
+      preloadAudioEl.pause();
+      preloadAudioEl.removeAttribute("src");
+      preloadAudioEl.load();
+    } catch (_) {}
+  }
+}
+
+function getPlannedNextIndex() {
+  const len = ytAudioQueue.length;
+  if (!len) return -1;
+  if (ytShuffle && len > 1) {
+    if (plannedNextShuffleIndex >= 0 && plannedNextShuffleIndex < len && plannedNextShuffleIndex !== ytAudioIndex) {
+      return plannedNextShuffleIndex;
+    }
+    let nextIdx = ytAudioIndex;
+    while (nextIdx === ytAudioIndex) {
+      nextIdx = Math.floor(Math.random() * len);
+    }
+    plannedNextShuffleIndex = nextIdx;
+    return nextIdx;
+  }
+  if (ytAudioIndex + 1 < len) return ytAudioIndex + 1;
+  if (ytRepeat) return 0;
+  return -1;
+}
+
+function getUpcomingTracks(count = 3) {
+  const len = ytAudioQueue.length;
+  if (!len) return [];
+  const list = [];
+  const nextIdx = getPlannedNextIndex();
+  if (nextIdx >= 0 && ytAudioQueue[nextIdx]) {
+    list.push(ytAudioQueue[nextIdx]);
+  }
+  if (!ytShuffle) {
+    for (let offset = 2; offset <= count; offset++) {
+      let idx = ytAudioIndex + offset;
+      if (idx >= len) {
+        if (!ytRepeat) break;
+        idx = idx % len;
+      }
+      if (idx !== ytAudioIndex && ytAudioQueue[idx] && !list.includes(ytAudioQueue[idx])) {
+        list.push(ytAudioQueue[idx]);
+      }
+    }
+  }
+  return list;
+}
+
+function preloadNextTrackNow() {
+  if (currentAudioMode !== "music" || !ytAudioQueue.length) return;
+  const upcoming = getUpcomingTracks(3);
+  if (!upcoming.length) return;
+
+  // 1) Pre-resolver en el servidor los próximos 3 temas en paralelo
+  prewarmTracks(upcoming);
+
+  // 2) Pre-cargar en el navegador el siguiente tema inmediato para transición sin cortes
+  const nextTrack = upcoming[0];
+  if (!nextTrack || !nextTrack.videoId) return;
+  const nextUrl = getDirectAudioUrl(nextTrack.videoId);
+
+  if (isAppleTouchHls()) {
+    // En iOS mantenemos el mismo <audio> activo para no perder reproducción con pantalla bloqueada,
+    // pero pre-calentamos el manifiesto HLS en caché HTTP + servidor.
+    if (preloadedVideoId !== nextTrack.videoId) {
+      preloadedVideoId = nextTrack.videoId;
+      fetch(nextUrl).catch(() => {});
+    }
+    return;
+  }
+
+  if (preloadAudioEl && preloadedVideoId !== nextTrack.videoId) {
+    preloadedVideoId = nextTrack.videoId;
+    try {
+      preloadAudioEl.pause();
+      preloadAudioEl.preload = "auto";
+      preloadAudioEl.volume = parseFloat(els.audioVolume.value);
+      preloadAudioEl.src = nextUrl;
+      preloadAudioEl.load();
+    } catch (_) {}
+  }
+}
+
+function schedulePreloadNextTrack(delayMs = 1200) {
+  if (preloadScheduleTimer) clearTimeout(preloadScheduleTimer);
+  preloadScheduleTimer = setTimeout(() => {
+    preloadScheduleTimer = null;
+    preloadNextTrackNow();
+  }, delayMs);
+}
 
 let currentAudioMode = null; // "radio" | "music" | null
 let musicEngine = "html5"; // "html5" (audio directo /api/yt-audio) | "youtube" (IFrame fallback)
@@ -264,14 +404,17 @@ export function initPlayer(cbs) {
 
   els.audioShuffleBtn.addEventListener("click", () => {
     ytShuffle = !ytShuffle;
+    plannedNextShuffleIndex = -1;
     els.audioShuffleBtn.classList.toggle("toggle-active", ytShuffle);
     callbacks.toast(ytShuffle ? "Modo aleatorio activado" : "Modo aleatorio desactivado");
+    if (currentAudioMode === "music") schedulePreloadNextTrack(200);
   });
 
   els.audioRepeatBtn.addEventListener("click", () => {
     ytRepeat = !ytRepeat;
     els.audioRepeatBtn.classList.toggle("toggle-active", ytRepeat);
     callbacks.toast(ytRepeat ? "Repetir lista activado" : "Repetir lista desactivado");
+    if (currentAudioMode === "music") schedulePreloadNextTrack(200);
   });
 
   els.audioSeek.addEventListener("input", () => {
@@ -321,6 +464,7 @@ export function initPlayer(cbs) {
   els.audioVolume.addEventListener("input", () => {
     const v = parseFloat(els.audioVolume.value);
     els.html5Audio.volume = v;
+    if (preloadAudioEl) preloadAudioEl.volume = v;
     if (ytAudioPlayer && ytAudioReady) {
       ytAudioPlayer.setVolume(Math.round(v * 100));
     }
@@ -329,71 +473,88 @@ export function initPlayer(cbs) {
 
   els.audioCloseBtn.addEventListener("click", stopAudio);
 
-  els.html5Audio.addEventListener("play", () => {
-    if (currentAudioMode === "radio") {
-      els.audioPlayPauseBtn.textContent = "⏸";
-      els.audioEq.classList.remove("paused");
-    } else if (currentAudioMode === "music" && musicEngine === "html5") {
-      consecutiveMusicErrors = 0;
-      els.audioPlayPauseBtn.textContent = "⏸";
-      els.audioEq.classList.remove("paused");
-      if (currentAudioItem) {
-        els.audioSubtitle.textContent = currentAudioItem.subtitle;
+  // Segundo deck oculto para pre-cargar la siguiente pista y cambiar casi sin corte
+  preloadAudioEl = document.createElement("audio");
+  preloadAudioEl.preload = "auto";
+  preloadAudioEl.volume = parseFloat(els.audioVolume.value);
+
+  const attachAudioListeners = (audioEl) => {
+    audioEl.addEventListener("play", () => {
+      if (audioEl !== els.html5Audio) return;
+      if (currentAudioMode === "radio") {
+        els.audioPlayPauseBtn.textContent = "⏸";
+        els.audioEq.classList.remove("paused");
+      } else if (currentAudioMode === "music" && musicEngine === "html5") {
+        consecutiveMusicErrors = 0;
+        els.audioPlayPauseBtn.textContent = "⏸";
+        els.audioEq.classList.remove("paused");
+        if (currentAudioItem) {
+          els.audioSubtitle.textContent = currentAudioItem.subtitle;
+        }
+        schedulePreloadNextTrack(400);
       }
-    }
-  });
+    });
 
-  els.html5Audio.addEventListener("pause", () => {
-    if (currentAudioMode === "radio" || (currentAudioMode === "music" && musicEngine === "html5")) {
-      els.audioPlayPauseBtn.textContent = "▶";
-      els.audioEq.classList.add("paused");
-    }
-  });
-
-  els.html5Audio.addEventListener("loadedmetadata", () => {
-    if (currentAudioMode !== "music" || musicEngine !== "html5") return;
-    const dur = els.html5Audio.duration;
-    if (Number.isFinite(dur) && dur > 0) {
-      els.audioDuration.textContent = formatTime(dur);
-      els.audioSeek.max = String(Math.floor(dur));
-    }
-  });
-
-  els.html5Audio.addEventListener("timeupdate", () => {
-    if (currentAudioMode !== "music" || musicEngine !== "html5" || isSeeking) return;
-    const cur = els.html5Audio.currentTime || 0;
-    const dur = els.html5Audio.duration || 0;
-    els.audioCurrentTime.textContent = formatTime(cur);
-    if (Number.isFinite(dur) && dur > 0) {
-      els.audioDuration.textContent = formatTime(dur);
-      els.audioSeek.max = String(Math.floor(dur));
-      els.audioSeek.value = String(Math.floor(cur));
-    }
-  });
-
-  els.html5Audio.addEventListener("ended", () => {
-    if (currentAudioMode === "music" && musicEngine === "html5") {
-      playNextAudioTrack(true);
-    }
-  });
-
-  els.html5Audio.addEventListener("error", () => {
-    if (!currentAudioItem) return;
-    if (currentAudioMode === "radio") {
-      if (!audioAttemptFallback) {
-        audioAttemptFallback = true;
-        startRadioStream(currentAudioItem, true);
-      } else {
-        els.audioSubtitle.textContent = "Señal no disponible — pulsa ↻ para reintentar";
+    audioEl.addEventListener("pause", () => {
+      if (audioEl !== els.html5Audio) return;
+      if (currentAudioMode === "radio" || (currentAudioMode === "music" && musicEngine === "html5")) {
+        els.audioPlayPauseBtn.textContent = "▶";
         els.audioEq.classList.add("paused");
       }
-      return;
-    }
-    if (currentAudioMode === "music" && musicEngine === "html5") {
-      // Fallback automático al reproductor YouTube IFrame si el stream directo falla
-      startYtIframeFallback(currentAudioItem);
-    }
-  });
+    });
+
+    audioEl.addEventListener("loadedmetadata", () => {
+      if (audioEl !== els.html5Audio) return;
+      if (currentAudioMode !== "music" || musicEngine !== "html5") return;
+      const dur = audioEl.duration;
+      if (Number.isFinite(dur) && dur > 0) {
+        els.audioDuration.textContent = formatTime(dur);
+        els.audioSeek.max = String(Math.floor(dur));
+      }
+    });
+
+    audioEl.addEventListener("timeupdate", () => {
+      if (audioEl !== els.html5Audio) return;
+      if (currentAudioMode !== "music" || musicEngine !== "html5" || isSeeking) return;
+      const cur = audioEl.currentTime || 0;
+      const dur = audioEl.duration || 0;
+      els.audioCurrentTime.textContent = formatTime(cur);
+      if (Number.isFinite(dur) && dur > 0) {
+        els.audioDuration.textContent = formatTime(dur);
+        els.audioSeek.max = String(Math.floor(dur));
+        els.audioSeek.value = String(Math.floor(cur));
+      }
+    });
+
+    audioEl.addEventListener("ended", () => {
+      if (audioEl !== els.html5Audio) return;
+      if (currentAudioMode === "music" && musicEngine === "html5") {
+        playNextAudioTrack(true);
+      }
+    });
+
+    audioEl.addEventListener("error", () => {
+      if (audioEl !== els.html5Audio) return;
+      if (!currentAudioItem) return;
+      if (currentAudioMode === "radio") {
+        if (!audioAttemptFallback) {
+          audioAttemptFallback = true;
+          startRadioStream(currentAudioItem, true);
+        } else {
+          els.audioSubtitle.textContent = "Señal no disponible — pulsa ↻ para reintentar";
+          els.audioEq.classList.add("paused");
+        }
+        return;
+      }
+      if (currentAudioMode === "music" && musicEngine === "html5") {
+        // Fallback automático al reproductor YouTube IFrame si el stream directo falla
+        startYtIframeFallback(currentAudioItem);
+      }
+    });
+  };
+
+  attachAudioListeners(els.html5Audio);
+  attachAudioListeners(preloadAudioEl);
 
   // Eventos de Vídeo
   els.videoCloseBtn.addEventListener("click", stopVideo);
@@ -507,6 +668,8 @@ export function stopAudio() {
 
   clearMediaSession();
   activePlaylistId = null;
+  plannedNextShuffleIndex = -1;
+  resetPreloadDeck();
   callbacks.onPlaybackChange(null);
 }
 
@@ -517,6 +680,8 @@ export function stopAudio() {
 export function playRadio(station) {
   if (currentVideoItem) stopVideo();
   activePlaylistId = null;
+  plannedNextShuffleIndex = -1;
+  resetPreloadDeck();
   stopYtProgressPolling();
   if (ytAudioPlayer && ytAudioReady) {
     try {
@@ -616,11 +781,10 @@ export async function playAudioTrack(track, playlistTracks = null, startIndex = 
     hlsAudioInstance.destroy();
     hlsAudioInstance = null;
   }
-  els.html5Audio.pause();
-  els.html5Audio.removeAttribute("src");
 
   consecutiveMusicErrors = 0;
   activePlaylistId = playlistId || null;
+  plannedNextShuffleIndex = -1;
   if (Array.isArray(playlistTracks) && playlistTracks.length > 0) {
     ytAudioQueue = playlistTracks.slice();
     ytAudioIndex = Math.max(0, Math.min(startIndex, ytAudioQueue.length - 1));
@@ -644,6 +808,7 @@ export function syncActivePlaylistQueue(playlistId, updatedTracks) {
   }
   const currentVid = currentAudioItem?.videoId || "";
   ytAudioQueue = updatedTracks.slice();
+  plannedNextShuffleIndex = -1;
   if (!ytAudioQueue.length) {
     ytAudioIndex = -1;
     return;
@@ -656,6 +821,7 @@ export function syncActivePlaylistQueue(playlistId, updatedTracks) {
   } else if (ytAudioIndex >= ytAudioQueue.length) {
     ytAudioIndex = ytAudioQueue.length - 1;
   }
+  schedulePreloadNextTrack(300);
 }
 
 async function startYtAudioTrack(track) {
@@ -680,6 +846,7 @@ async function startYtAudioTrack(track) {
   currentAudioMode = "music";
   musicEngine = "html5";
   currentAudioItem = item;
+  plannedNextShuffleIndex = -1;
 
   setAudioBarUI("music");
   els.audioBar.classList.remove("hidden");
@@ -716,14 +883,54 @@ async function startYtAudioTrack(track) {
   callbacks.addRecent(item);
   callbacks.onPlaybackChange(item);
 
-  // 1) En iPhone/iPad (AVPlayer nativo) usar manifiesto HLS v7 fMP4 (/api/yt-hls.m3u8),
-  //    y en Android/Escritorio usar stream directo (/api/yt-audio) -> funciona 100% incluso con pantalla bloqueada
-  const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const supportsNativeHls = !!els.html5Audio.canPlayType("application/vnd.apple.mpegurl");
-  const directAudioUrl = (isAppleTouch && supportsNativeHls)
-    ? `/api/yt-hls.m3u8?v=${encodeURIComponent(item.videoId)}`
-    : `/api/yt-audio?v=${encodeURIComponent(item.videoId)}`;
+  // Pre-calentar en el servidor las próximas pistas inmediatamente
+  const upcoming = getUpcomingTracks(3);
+  if (upcoming.length) prewarmTracks(upcoming);
+
+  // Vía rápida (Desktop / Android): si el deck secundario ya tiene pre-cargada esta pista,
+  // intercambiamos los decks para arrancar en ~30ms sin corte.
+  const canSwapPreloaded =
+    !isAppleTouchHls() &&
+    preloadAudioEl &&
+    preloadedVideoId === item.videoId &&
+    preloadAudioEl.readyState >= 1;
+
+  if (canSwapPreloaded) {
+    const oldDeck = els.html5Audio;
+    try {
+      oldDeck.pause();
+      oldDeck.removeAttribute("src");
+      oldDeck.load();
+    } catch (_) {}
+
+    els.html5Audio = preloadAudioEl;
+    preloadAudioEl = oldDeck;
+    preloadedVideoId = null;
+
+    els.html5Audio.volume = parseFloat(els.audioVolume.value);
+    try { els.html5Audio.currentTime = 0; } catch (_) {}
+    if (Number.isFinite(els.html5Audio.duration) && els.html5Audio.duration > 0) {
+      els.audioDuration.textContent = formatTime(els.html5Audio.duration);
+      els.audioSeek.max = String(Math.floor(els.html5Audio.duration));
+    }
+
+    els.html5Audio.play().catch(() => {
+      if (currentAudioItem === item && musicEngine === "html5" && els.html5Audio.error) {
+        startYtIframeFallback(item);
+      }
+    });
+    schedulePreloadNextTrack(800);
+    return;
+  }
+
+  // Vía estándar (arranque inicial o iOS Safari con pantalla bloqueada)
+  resetPreloadDeck();
+  try {
+    els.html5Audio.pause();
+    els.html5Audio.removeAttribute("src");
+  } catch (_) {}
+
+  const directAudioUrl = getDirectAudioUrl(item.videoId);
   els.html5Audio.src = directAudioUrl;
   els.html5Audio.volume = parseFloat(els.audioVolume.value);
   els.html5Audio.play().catch(() => {
@@ -732,6 +939,7 @@ async function startYtAudioTrack(track) {
       startYtIframeFallback(item);
     }
   });
+  schedulePreloadNextTrack(1500);
 }
 
 async function startYtIframeFallback(item) {
@@ -759,11 +967,9 @@ async function startYtIframeFallback(item) {
 function playNextAudioTrack(fromAutoEnd) {
   if (!ytAudioQueue.length) return;
   if (ytShuffle && ytAudioQueue.length > 1) {
-    let nextIdx = ytAudioIndex;
-    while (nextIdx === ytAudioIndex) {
-      nextIdx = Math.floor(Math.random() * ytAudioQueue.length);
-    }
-    ytAudioIndex = nextIdx;
+    const nextIdx = getPlannedNextIndex();
+    ytAudioIndex = nextIdx >= 0 ? nextIdx : 0;
+    plannedNextShuffleIndex = -1;
     startYtAudioTrack(ytAudioQueue[ytAudioIndex]);
     return;
   }
