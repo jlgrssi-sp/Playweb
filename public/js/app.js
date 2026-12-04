@@ -2,8 +2,8 @@ import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiv
 import { initRadios, renderRadios } from "./radios.js?v=4";
 import { initTv, renderTv } from "./tv.js?v=4";
 import { initIptv, refreshIptvProfiles } from "./iptv.js?v=4";
-import { initSearch, performSearch, renderResults } from "./search.js?v=5";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists } from "./playlists.js?v=5";
+import { initSearch, performSearch, renderResults } from "./search.js?v=6";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists } from "./playlists.js?v=6";
 import { initMobileExperience } from "./mobile.js?v=1";
 
 let mobileCtrl = null;

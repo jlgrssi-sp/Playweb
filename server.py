@@ -117,22 +117,164 @@ def load_json_file(path, default):
 
 
 # ---------------------------------------------------------------------------
-# Listas de reproducción públicas (compartidas entre todos los usuarios)
+# Listas de reproducción públicas y compartidas (persistencia local o en nube)
 # ---------------------------------------------------------------------------
 
-def load_public_playlists():
-    data = load_json_file(PUBLIC_PLAYLISTS_FILE, [])
+UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
+UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
+UPSTASH_KEY = os.environ.get("UPSTASH_PLAYLISTS_KEY", "playweb:public_playlists").strip()
+
+GITHUB_GIST_ID = os.environ.get("GITHUB_GIST_ID", "").strip()
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+GITHUB_GIST_FILE = os.environ.get("GITHUB_GIST_FILE", "public_playlists.json").strip()
+
+_PLAYLISTS_MEM_CACHE = None
+_PLAYLISTS_MEM_TS = 0.0
+_PLAYLISTS_MEM_TTL = 3.0
+
+
+def get_playlists_storage_mode():
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        return "upstash"
+    if GITHUB_GIST_ID and GITHUB_TOKEN:
+        return "github_gist"
+    return "local_file"
+
+
+def _parse_playlists_payload(data):
     if isinstance(data, dict) and isinstance(data.get("playlists"), list):
         return data["playlists"]
     return data if isinstance(data, list) else []
 
 
-def save_public_playlists(playlists):
+def _load_playlists_local():
+    return _parse_playlists_payload(load_json_file(PUBLIC_PLAYLISTS_FILE, []))
+
+
+def _save_playlists_local(playlists):
     os.makedirs(PUBLIC_DATA_DIR, exist_ok=True)
     tmp_path = PUBLIC_PLAYLISTS_FILE + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(playlists, f, ensure_ascii=False, indent=2)
     os.replace(tmp_path, PUBLIC_PLAYLISTS_FILE)
+
+
+def _load_playlists_upstash():
+    req = urllib.request.Request(
+        f"{UPSTASH_URL}/get/{urllib.parse.quote(UPSTASH_KEY, safe='')}",
+        headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    raw_val = data.get("result")
+    if not raw_val:
+        return []
+    parsed = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+    return _parse_playlists_payload(parsed)
+
+
+def _save_playlists_upstash(playlists):
+    payload = json.dumps(["SET", UPSTASH_KEY, json.dumps(playlists, ensure_ascii=False)]).encode("utf-8")
+    req = urllib.request.Request(
+        UPSTASH_URL,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {UPSTASH_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        resp.read()
+
+
+def _load_playlists_gist():
+    req = urllib.request.Request(
+        f"https://api.github.com/gists/{urllib.parse.quote(GITHUB_GIST_ID, safe='')}",
+        headers={
+            "Authorization": f"Bearer {GITHUB_TOKEN}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "PlayWeb/1.0",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    files = data.get("files") or {}
+    file_obj = files.get(GITHUB_GIST_FILE)
+    if not file_obj:
+        # Tomar el primer archivo .json si el nombre difiere
+        for fobj in files.values():
+            if isinstance(fobj, dict) and fobj.get("content") is not None:
+                file_obj = fobj
+                break
+    if not file_obj or not file_obj.get("content"):
+        return []
+    return _parse_playlists_payload(json.loads(file_obj["content"]))
+
+
+def _save_playlists_gist(playlists):
+    payload = json.dumps({
+        "files": {
+            GITHUB_GIST_FILE: {
+                "content": json.dumps(playlists, ensure_ascii=False, indent=2),
+            }
+        }
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"https://api.github.com/gists/{urllib.parse.quote(GITHUB_GIST_ID, safe='')}",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {GITHUB_TOKEN}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "User-Agent": "PlayWeb/1.0",
+        },
+        method="PATCH",
+    )
+    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+        resp.read()
+
+
+def load_public_playlists(force_refresh=False):
+    global _PLAYLISTS_MEM_CACHE, _PLAYLISTS_MEM_TS
+    now = time.time()
+    if not force_refresh and _PLAYLISTS_MEM_CACHE is not None and (now - _PLAYLISTS_MEM_TS) < _PLAYLISTS_MEM_TTL:
+        return json.loads(json.dumps(_PLAYLISTS_MEM_CACHE))
+
+    mode = get_playlists_storage_mode()
+    try:
+        if mode == "upstash":
+            items = _load_playlists_upstash()
+        elif mode == "github_gist":
+            items = _load_playlists_gist()
+        else:
+            items = _load_playlists_local()
+        _PLAYLISTS_MEM_CACHE = items
+        _PLAYLISTS_MEM_TS = now
+        return json.loads(json.dumps(items))
+    except Exception as e:
+        print(f"[Playlists] Error leyendo almacenamiento ({mode}): {e}")
+        if _PLAYLISTS_MEM_CACHE is not None:
+            return json.loads(json.dumps(_PLAYLISTS_MEM_CACHE))
+        return _load_playlists_local()
+
+
+def save_public_playlists(playlists):
+    global _PLAYLISTS_MEM_CACHE, _PLAYLISTS_MEM_TS
+    mode = get_playlists_storage_mode()
+    # Guardar siempre copia local rápida además del backend en nube
+    try:
+        _save_playlists_local(playlists)
+    except Exception:
+        pass
+    if mode == "upstash":
+        _save_playlists_upstash(playlists)
+    elif mode == "github_gist":
+        _save_playlists_gist(playlists)
+    _PLAYLISTS_MEM_CACHE = json.loads(json.dumps(playlists))
+    _PLAYLISTS_MEM_TS = time.time()
 
 
 def sanitize_playlist_item(raw):
@@ -620,11 +762,102 @@ def find_video_renderers(node, out):
         if "videoRenderer" in node:
             out.append(node["videoRenderer"])
             return
+        if "videoWithContextRenderer" in node:
+            out.append(node["videoWithContextRenderer"])
+            return
         for v in node.values():
             find_video_renderers(v, out)
     elif isinstance(node, list):
         for item in node:
             find_video_renderers(item, out)
+
+
+def _extract_yt_results_from_data(yt_data):
+    results = []
+    renderers = []
+    find_video_renderers(yt_data, renderers)
+    seen = set()
+    for vr in renderers:
+        vid = vr.get("videoId")
+        if not vid or vid in seen:
+            continue
+        seen.add(vid)
+        title = extract_text(vr.get("title")) or extract_text(vr.get("headline"))
+        channel = (
+            extract_text(vr.get("ownerText"))
+            or extract_text(vr.get("longBylineText"))
+            or extract_text(vr.get("shortBylineText"))
+        )
+        duration = extract_text(vr.get("lengthText"))
+        views = extract_text(vr.get("shortViewCountText")) or extract_text(vr.get("viewCountText"))
+        published = extract_text(vr.get("publishedTimeText"))
+        thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
+        thumb = thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+        is_live = not duration
+
+        results.append({
+            "videoId": vid,
+            "title": title,
+            "channel": channel,
+            "duration": duration or "EN DIRECTO",
+            "views": views,
+            "published": published,
+            "thumbnail": thumb,
+            "isLive": is_live,
+            "url": f"https://www.youtube.com/watch?v={vid}",
+        })
+        if len(results) >= 24:
+            break
+    return results
+
+
+def _search_youtube_innertube(effective_q):
+    clients = [
+        (
+            {"clientName": "WEB", "clientVersion": "2.20250301.00.00", "hl": "es", "gl": "ES"},
+            USER_AGENT,
+            "1",
+            "2.20250301.00.00",
+        ),
+        (
+            {"clientName": "MWEB", "clientVersion": "2.20250301.00.00", "hl": "es", "gl": "ES"},
+            USER_AGENT,
+            "2",
+            "2.20250301.00.00",
+        ),
+    ]
+    last_err = None
+    for client_ctx, ua, cid, cver in clients:
+        try:
+            body = json.dumps({
+                "query": effective_q,
+                "context": {"client": client_ctx},
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": ua,
+                    "Accept-Language": "es-ES,es;q=0.9",
+                    "X-YouTube-Client-Name": cid,
+                    "X-YouTube-Client-Version": cver,
+                    "Origin": "https://www.youtube.com",
+                    "Referer": "https://www.youtube.com/",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+                yt_data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            results = _extract_yt_results_from_data(yt_data)
+            if results:
+                return results
+        except Exception as e:
+            last_err = e
+            continue
+    if last_err:
+        print(f"[YouTube] Aviso Innertube search: {last_err}")
+    return []
 
 
 def search_youtube(query, mode="all"):
@@ -641,58 +874,31 @@ def search_youtube(query, mode="all"):
     if cached:
         return cached
 
-    url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(effective_q)
-    raw, _, _ = http_fetch(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept-Language": "es-ES,es;q=0.9",
-            "Cookie": "CONSENT=YES+cb.20210328-17-p0.es+FX+667",
-        },
-        timeout=12,
-    )
-    html = raw.decode("utf-8", errors="replace")
+    # 1) Método principal: API JSON Innertube (sin redirecciones 302 de consentimiento en Render/cloud)
+    results = _search_youtube_innertube(effective_q)
 
-    match = re.search(r"var ytInitialData\s*=\s*(\{.+?\});\s*</script>", html, re.DOTALL)
-    if not match:
-        match = re.search(r"ytInitialData\"\s*\]\s*=\s*(\{.+?\});", html, re.DOTALL)
-
-    results = []
-    if match:
+    # 2) Respaldo HTML con cookie SOCS moderna si Innertube no devolvió resultados
+    if not results:
         try:
-            yt_data = json.loads(match.group(1))
-            renderers = []
-            find_video_renderers(yt_data, renderers)
-            seen = set()
-            for vr in renderers:
-                vid = vr.get("videoId")
-                if not vid or vid in seen:
-                    continue
-                seen.add(vid)
-                title = extract_text(vr.get("title"))
-                channel = extract_text(vr.get("ownerText")) or extract_text(vr.get("longBylineText"))
-                duration = extract_text(vr.get("lengthText"))
-                views = extract_text(vr.get("shortViewCountText")) or extract_text(vr.get("viewCountText"))
-                published = extract_text(vr.get("publishedTimeText"))
-                thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
-                thumb = thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-                is_live = not duration
-
-                results.append({
-                    "videoId": vid,
-                    "title": title,
-                    "channel": channel,
-                    "duration": duration or "EN DIRECTO",
-                    "views": views,
-                    "published": published,
-                    "thumbnail": thumb,
-                    "isLive": is_live,
-                    "url": f"https://www.youtube.com/watch?v={vid}",
-                })
-                if len(results) >= 24:
-                    break
+            url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(effective_q) + "&ucbcb=1"
+            raw, _, _ = http_fetch(
+                url,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Accept-Language": "es-ES,es;q=0.9",
+                    "Cookie": "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVzIAEaBgiA_LyaBg",
+                },
+                timeout=10,
+            )
+            html = raw.decode("utf-8", errors="replace")
+            match = re.search(r"var ytInitialData\s*=\s*(\{.+?\});\s*</script>", html, re.DOTALL)
+            if not match:
+                match = re.search(r"ytInitialData\"\s*\]\s*=\s*(\{.+?\});", html, re.DOTALL)
+            if match:
+                yt_data = json.loads(match.group(1))
+                results = _extract_yt_results_from_data(yt_data)
         except Exception as e:
-            print(f"[YouTube] Error parseando ytInitialData: {e}")
+            print(f"[YouTube] Error respaldo HTML search: {e}")
 
     payload = {"query": q, "mode": mode, "results": results}
     if results:
@@ -1132,7 +1338,11 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/health":
-            return self.send_json(200, {"status": "ok", "app": "PlayWeb"})
+            return self.send_json(200, {
+                "status": "ok",
+                "app": "PlayWeb",
+                "playlistsStorage": get_playlists_storage_mode(),
+            })
 
         if path == "/api/playlists/public":
             client_id = (self.headers.get("X-Client-Id") or (qs.get("clientId") or [""])[0]).strip()

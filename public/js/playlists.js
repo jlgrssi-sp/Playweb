@@ -1,6 +1,7 @@
 import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=4";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
+const OWNED_PUBLIC_MIRROR_KEY = "playweb_owned_public_mirror_v1";
 const CLIENT_ID_KEY = "playweb_client_id_v1";
 
 const VIS_HINTS = {
@@ -64,6 +65,43 @@ function saveStoredPlaylists(list) {
     const clean = list.map(({ isPublic, isShared, isOwner, canAddItems, visibility, ...rest }) => rest);
     localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(clean));
   } catch (_) {}
+}
+
+function loadOwnedPublicMirror() {
+  try {
+    const raw = localStorage.getItem(OWNED_PUBLIC_MIRROR_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOwnedPublicMirror(list) {
+  try {
+    localStorage.setItem(OWNED_PUBLIC_MIRROR_KEY, JSON.stringify(list));
+  } catch (_) {}
+}
+
+function upsertOwnedPublicMirror(pl) {
+  if (!pl || !pl.id || !pl.isOwner) return;
+  const vis = getVisibility(pl);
+  if (vis === "private") return;
+  const mirror = loadOwnedPublicMirror().filter((m) => m.id !== pl.id);
+  mirror.unshift({
+    id: pl.id,
+    name: pl.name,
+    description: pl.description || "",
+    visibility: vis,
+    createdAt: pl.createdAt || Math.floor(Date.now() / 1000),
+    items: Array.isArray(pl.items) ? pl.items : [],
+  });
+  saveOwnedPublicMirror(mirror);
+}
+
+function removeOwnedPublicMirror(playlistId) {
+  const mirror = loadOwnedPublicMirror().filter((m) => m.id !== playlistId);
+  saveOwnedPublicMirror(mirror);
 }
 
 function makeShortId() {
@@ -363,6 +401,22 @@ export async function fetchPlaylists({ silent = false, fromSync = false } = {}) 
     privatePlaylists = loadStoredPlaylists();
     try {
       publicPlaylists = await apiFetchPublicPlaylists();
+      // Actualizar espejo local con la versión más reciente del servidor (incluye canciones añadidas por otros en listas compartidas)
+      const serverIds = new Set(publicPlaylists.map((p) => p.id));
+      for (const pl of publicPlaylists) {
+        if (pl.isOwner) upsertOwnedPublicMirror(pl);
+      }
+      // Si el servidor se reinició (disco efímero) y desapareció una lista propia pública/compartida, restaurarla automáticamente
+      const missingOwned = loadOwnedPublicMirror().filter((m) => m.id && !serverIds.has(m.id));
+      if (missingOwned.length) {
+        for (const m of missingOwned) {
+          try {
+            const restored = await apiPublishPlaylist(m, m.visibility || "public");
+            publicPlaylists.unshift(restored);
+            upsertOwnedPublicMirror(restored);
+          } catch (_) {}
+        }
+      }
     } catch (err) {
       if (!silent) {
         console.warn("[Playlists] No se pudieron cargar listas públicas:", err);
@@ -428,6 +482,7 @@ async function createPlaylist(name, description, visibility = "private") {
     try {
       const saved = await apiPublishPlaylist(basePl, vis);
       publicPlaylists.unshift(saved);
+      upsertOwnedPublicMirror(saved);
       rebuildCombinedPlaylists();
       updateBadge();
       renderPlaylists();
@@ -476,6 +531,7 @@ async function setPlaylistVisibility(playlistId, nextVis) {
       privatePlaylists = privatePlaylists.filter((p) => p.id !== target.id);
       saveStoredPlaylists(privatePlaylists);
       publicPlaylists = [saved, ...publicPlaylists.filter((p) => p.id !== saved.id)];
+      upsertOwnedPublicMirror(saved);
       if (selectedPlaylistId === target.id) selectedPlaylistId = saved.id;
       rebuildCombinedPlaylists();
       updateBadge();
@@ -495,6 +551,7 @@ async function setPlaylistVisibility(playlistId, nextVis) {
   if (currentVis !== "private" && nextVis === "private") {
     try {
       await apiDeletePublicPlaylist(target.id);
+      removeOwnedPublicMirror(target.id);
       publicPlaylists = publicPlaylists.filter((p) => p.id !== target.id);
       const localCopy = {
         ...target,
@@ -522,6 +579,7 @@ async function setPlaylistVisibility(playlistId, nextVis) {
     const saved = await apiUpdatePublicPlaylist({ ...target, visibility: nextVis });
     const idx = publicPlaylists.findIndex((p) => p.id === target.id);
     if (idx >= 0) publicPlaylists[idx] = saved;
+    upsertOwnedPublicMirror(saved);
     rebuildCombinedPlaylists();
     renderPlaylists();
     ctx.toast(
@@ -570,6 +628,7 @@ async function persistOwnedPlaylist(target) {
     const saved = await apiUpdatePublicPlaylist(target);
     const idx = publicPlaylists.findIndex((p) => p.id === target.id);
     if (idx >= 0) publicPlaylists[idx] = saved;
+    upsertOwnedPublicMirror(saved);
     rebuildCombinedPlaylists();
     syncActivePlaylistQueue(saved.id, saved.items || []);
     return true;
@@ -651,6 +710,7 @@ async function deletePlaylist(playlistId) {
   if (getVisibility(target) !== "private") {
     try {
       await apiDeletePublicPlaylist(playlistId);
+      removeOwnedPublicMirror(playlistId);
       publicPlaylists = publicPlaylists.filter((p) => p.id !== playlistId);
     } catch (err) {
       ctx.toast(`No se pudo eliminar la lista: ${err.message}`);
