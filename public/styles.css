@@ -1046,35 +1046,40 @@ button, input, select, textarea {
 
 .iptv-layout {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 270px 1fr;
   gap: 16px;
   align-items: start;
 }
 
 .iptv-cats {
+  position: sticky;
+  top: calc(var(--topbar-h, 68px) + 74px);
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 8px;
-  max-height: 68vh;
+  max-height: calc(100vh - var(--topbar-h, 68px) - 150px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
 .iptv-cat-btn {
+  flex: 0 0 auto;
+  width: 100%;
   border: none;
   background: transparent;
   color: var(--text-muted);
   text-align: left;
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-radius: 8px;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
+  line-height: 1.32;
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .iptv-cat-btn:hover {

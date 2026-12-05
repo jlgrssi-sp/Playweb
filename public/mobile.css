@@ -563,6 +563,7 @@
   }
 
   .iptv-cats {
+    position: static !important;
     display: flex !important;
     flex-direction: row !important;
     flex-wrap: nowrap !important;
@@ -576,6 +577,7 @@
 
   .iptv-cat-btn {
     flex: 0 0 auto !important;
+    width: auto !important;
     white-space: nowrap !important;
     min-height: 38px;
     padding: 8px 14px !important;

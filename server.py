@@ -10,6 +10,7 @@ import base64
 import gzip
 import hashlib
 import hmac
+import http.client
 import io
 import ipaddress
 import json
@@ -2287,6 +2288,107 @@ def rewrite_m3u8(text, base_url):
 # Manejador HTTP Principal
 # ---------------------------------------------------------------------------
 
+_PROXY_POOL_LOCK = threading.Lock()
+_PROXY_CONN_POOL = {}  # (scheme, host, port) -> [(ts, conn)]
+
+
+def _proxy_pool_get(scheme, host, port, timeout=18):
+    key = (scheme, host, port)
+    now = time.time()
+    with _PROXY_POOL_LOCK:
+        bucket = _PROXY_CONN_POOL.get(key)
+        while bucket:
+            ts, conn = bucket.pop()
+            if (now - ts) < 25.0 and getattr(conn, "sock", None) is not None:
+                return conn
+            try:
+                conn.close()
+            except Exception:
+                pass
+    if scheme == "https":
+        return http.client.HTTPSConnection(host, port or 443, timeout=timeout, context=SSL_CTX)
+    return http.client.HTTPConnection(host, port or 80, timeout=timeout)
+
+
+def _proxy_pool_put(scheme, host, port, conn):
+    if not conn or getattr(conn, "sock", None) is None:
+        return
+    key = (scheme, host, port)
+    with _PROXY_POOL_LOCK:
+        bucket = _PROXY_CONN_POOL.setdefault(key, [])
+        if len(bucket) < 4:
+            bucket.append((time.time(), conn))
+            return
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
+def _proxy_open_pooled(target_url, headers, method="GET", timeout=18, max_redirects=4):
+    """Abre peticiones HTTP/HTTPS reutilizando conexiones keep-alive (reduce latencia en IPTV HLS)."""
+    cur_url = target_url
+    for _ in range(max_redirects + 1):
+        parsed = urllib.parse.urlparse(cur_url)
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if scheme == "https" else 80)
+        path_qs = parsed.path or "/"
+        if parsed.query:
+            path_qs += "?" + parsed.query
+
+        req_headers = dict(headers)
+        req_headers["Host"] = parsed.netloc
+        req_headers.setdefault("Accept-Encoding", "identity")
+        req_headers.setdefault("Connection", "keep-alive")
+
+        resp = None
+        conn = None
+        last_exc = None
+        for attempt in range(2):
+            conn = _proxy_pool_get(scheme, host, port, timeout=timeout)
+            try:
+                conn.request(method, path_qs, headers=req_headers)
+                resp = conn.getresponse()
+                break
+            except Exception as e:
+                last_exc = e
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = None
+                resp = None
+                if attempt == 0:
+                    continue
+        if resp is None:
+            raise last_exc or RuntimeError("No se pudo conectar al servidor upstream")
+
+        if resp.status in (301, 302, 303, 307, 308):
+            loc = resp.getheader("Location")
+            try:
+                resp.read()
+            except Exception:
+                pass
+            if not resp.will_close:
+                _proxy_pool_put(scheme, host, port, conn)
+            else:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            if not loc:
+                return cur_url, scheme, host, port, conn, resp
+            next_url = urllib.parse.urljoin(cur_url, loc)
+            if not is_safe_public_url(next_url):
+                raise PermissionError("Redirección bloqueada por seguridad")
+            cur_url = next_url
+            continue
+
+        return cur_url, scheme, host, port, conn, resp
+    raise RuntimeError("Demasiadas redirecciones")
+
+
 class PlayWebHandler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 20
@@ -2880,22 +2982,48 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         headers = {
             "User-Agent": custom_ua or USER_AGENT,
             "Accept": "*/*",
+            "Accept-Encoding": "identity",
+            "Connection": "keep-alive",
         }
         if "Range" in self.headers:
             headers["Range"] = self.headers["Range"]
 
+        conn = None
+        resp = None
         try:
-            req = urllib.request.Request(target_url, headers=headers, method="HEAD" if head_only else "GET")
-            resp = urllib.request.urlopen(req, timeout=18, context=SSL_CTX)
-        except urllib.error.HTTPError as e:
-            return self.send_json(e.code, {"error": f"Upstream HTTP {e.code}"})
+            final_url, p_scheme, p_host, p_port, conn, resp = _proxy_open_pooled(
+                target_url,
+                headers,
+                method="HEAD" if head_only else "GET",
+                timeout=18,
+            )
+        except PermissionError as e:
+            return self.send_json(403, {"error": str(e)})
         except Exception as e:
             return self.send_json(502, {"error": f"Proxy error: {e}"})
 
+        if resp.status >= 400:
+            err_status = resp.status
+            try:
+                resp.read()
+            except Exception:
+                pass
+            if not resp.will_close:
+                _proxy_pool_put(p_scheme, p_host, p_port, conn)
+            else:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            return self.send_json(err_status, {"error": f"Upstream HTTP {err_status}"})
+
+        reusable_returned = False
         try:
-            status = getattr(resp, "status", 200)
-            content_type = resp.headers.get("Content-Type", "application/octet-stream")
-            final_url = resp.geturl()
+            status = resp.status
+            content_type = resp.getheader("Content-Type") or "application/octet-stream"
+            content_length_hdr = resp.getheader("Content-Length")
+            content_range_hdr = resp.getheader("Content-Range")
+            accept_ranges_hdr = resp.getheader("Accept-Ranges")
             is_m3u8 = (
                 not head_only and (
                     ".m3u8" in final_url.lower()
@@ -2906,6 +3034,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
 
             if is_m3u8:
                 raw = resp.read()
+                if not resp.will_close:
+                    _proxy_pool_put(p_scheme, p_host, p_port, conn)
+                    reusable_returned = True
                 text = raw.decode("utf-8", errors="replace")
                 if "#EXTM3U" in text:
                     rewritten = rewrite_m3u8(text, final_url).encode("utf-8")
@@ -2917,50 +3048,63 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                     self.end_headers()
                     self.wfile.write(rewritten)
                     return
-                else:
-                    self.send_response(status)
-                    self.send_cors_headers()
-                    self.send_header("Content-Type", content_type)
-                    self.send_header("Content-Length", str(len(raw)))
-                    self.end_headers()
-                    self.wfile.write(raw)
-                    return
+                self.send_response(status)
+                self.send_cors_headers()
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
 
-            # Streaming directo en chunks (radio MP3/AAC, audio M4A, segmentos .ts, vídeo VOD)
+            # Streaming directo inmediato (sin esperar 64KB para reducir cortes en IPTV TS/HLS)
             self.send_response(status)
             self.send_cors_headers()
             self.send_header("Content-Type", content_type)
             if cacheable and status in (200, 206):
                 self.send_header("Cache-Control", "private, max-age=300")
-            for h in ("Content-Length", "Content-Range"):
-                val = resp.headers.get(h)
-                if val:
-                    self.send_header(h, val)
-            # iOS Safari AVPlayer requiere Accept-Ranges: bytes para reproducir audio/mp4
-            accept_ranges = resp.headers.get("Accept-Ranges")
-            if accept_ranges:
-                self.send_header("Accept-Ranges", accept_ranges)
-            elif resp.headers.get("Content-Length") or resp.headers.get("Content-Range"):
+            if content_length_hdr:
+                self.send_header("Content-Length", content_length_hdr)
+            if content_range_hdr:
+                self.send_header("Content-Range", content_range_hdr)
+            if accept_ranges_hdr:
+                self.send_header("Accept-Ranges", accept_ranges_hdr)
+            elif content_length_hdr or content_range_hdr:
                 self.send_header("Accept-Ranges", "bytes")
-            if not resp.headers.get("Content-Length"):
+            if not content_length_hdr:
                 self.send_header("Connection", "close")
             self.end_headers()
 
             if head_only:
+                if not resp.will_close:
+                    _proxy_pool_put(p_scheme, p_host, p_port, conn)
+                    reusable_returned = True
                 return
 
+            eof_reached = False
+            read_fn = getattr(resp, "read1", resp.read)
             while True:
-                chunk = resp.read(65536)
+                chunk = read_fn(32768)
                 if not chunk:
+                    eof_reached = True
                     break
                 self.wfile.write(chunk)
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                self.wfile.flush()
+
+            if eof_reached and not resp.will_close:
+                _proxy_pool_put(p_scheme, p_host, p_port, conn)
+                reusable_returned = True
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
             pass
         finally:
-            try:
-                resp.close()
-            except Exception:
-                pass
+            if not reusable_returned:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 
 def _prewarm_tv():

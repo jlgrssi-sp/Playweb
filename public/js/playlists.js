@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=7";
+import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=8";
 import { getEffectiveOwnerToken } from "./sync.js?v=2";
 import { renderQrSvg } from "./mobile.js?v=3";
 

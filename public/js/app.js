@@ -1,4 +1,4 @@
-import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=7";
+import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=8";
 import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=10";

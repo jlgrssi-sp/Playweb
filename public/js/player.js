@@ -1101,7 +1101,22 @@ function playPrevAudioTrack() {
 // VÍDEO (TV ESPAÑA / IPTV / VOD)
 // ---------------------------------------------------------------------------
 
+let bufferingOverlayTimer = null;
+
+function clearBufferingOverlayTimer() {
+  if (bufferingOverlayTimer) {
+    clearTimeout(bufferingOverlayTimer);
+    bufferingOverlayTimer = null;
+  }
+}
+
 function cleanupVideoEngines() {
+  clearBufferingOverlayTimer();
+  els.html5Video.onplaying = null;
+  els.html5Video.oncanplay = null;
+  els.html5Video.onwaiting = null;
+  els.html5Video.ontimeupdate = null;
+  els.html5Video.onerror = null;
   if (hlsVideoInstance) {
     hlsVideoInstance.destroy();
     hlsVideoInstance = null;
@@ -1192,7 +1207,7 @@ function tryNextVideoFallback(loadingItem, errorMessage) {
     currentVideoOptionIdx += 1;
     if (els.videoSourceSelect) els.videoSourceSelect.value = String(currentVideoOptionIdx);
     const nextOpt = currentVideoOptions[currentVideoOptionIdx];
-    useProxyForVideo = !(currentVideoItem?.kind === "tv" && nextOpt?.url?.startsWith("https://"));
+    useProxyForVideo = !((currentVideoItem?.kind === "tv" || currentVideoItem?.kind === "iptv") && nextOpt?.url?.startsWith("https://"));
     els.videoDirectFallbackBtn.textContent = useProxyForVideo ? "Probar sin proxy" : "Probar con proxy";
     triedProxyForCurrentOption = false;
     loadCurrentVideoOption(false);
@@ -1212,9 +1227,8 @@ export function playVideo(item) {
     : [{ url: item.url, format: item.format || "m3u8", label: "Directo" }];
   currentVideoOptionIdx = 0;
   const firstOpt = currentVideoOptions[0];
-  // Para canales de TV HTTPS probamos primero conexión directa (IP del usuario en España)
-  // para evitar geo-bloqueos en servidores cloud; si falla, cambia solo a proxy.
-  useProxyForVideo = !(item.kind === "tv" && firstOpt?.url?.startsWith("https://"));
+  // Para canales HTTPS (TV o IPTV) probamos primero conexión directa para eliminar salto por Render; si falla, cambia solo a proxy.
+  useProxyForVideo = !((item.kind === "tv" || item.kind === "iptv") && firstOpt?.url?.startsWith("https://"));
   triedProxyForCurrentOption = false;
 
   els.videoOverlay.classList.remove("hidden");
@@ -1281,12 +1295,30 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const supportsNativeHls = !!els.html5Video.canPlayType("application/vnd.apple.mpegurl");
 
-  els.html5Video.onplaying = () => hideVideoStatus();
-  els.html5Video.oncanplay = () => hideVideoStatus();
-  els.html5Video.onwaiting = () => {
-    if (currentVideoItem === loadingItem && els.html5Video.readyState < 3) {
-      showVideoStatus("Almacenando búfer...", false);
+  els.html5Video.preload = "auto";
+
+  const hideSoonIfPlaying = () => {
+    clearBufferingOverlayTimer();
+    hideVideoStatus();
+  };
+
+  els.html5Video.onplaying = hideSoonIfPlaying;
+  els.html5Video.oncanplay = hideSoonIfPlaying;
+  els.html5Video.ontimeupdate = () => {
+    if (bufferingOverlayTimer || !els.videoStatusOverlay.classList.contains("hidden")) {
+      if (els.html5Video.readyState >= 3) hideSoonIfPlaying();
     }
+  };
+  els.html5Video.onwaiting = () => {
+    if (currentVideoItem !== loadingItem || els.html5Video.readyState >= 3) return;
+    if (bufferingOverlayTimer) return;
+    // Esperar 750ms antes de mostrar el overlay para no parpadear en micro-ajustes de búfer
+    bufferingOverlayTimer = setTimeout(() => {
+      bufferingOverlayTimer = null;
+      if (currentVideoItem === loadingItem && els.html5Video.readyState < 3 && !els.html5Video.paused) {
+        showVideoStatus("Almacenando búfer...", false);
+      }
+    }, 750);
   };
 
   // En iOS o Smart TVs (Samsung Tizen / LG webOS) con HLS nativo por hardware,
@@ -1314,27 +1346,57 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
     const mpegts = await ensureMpegtsLib();
     if (currentVideoItem !== loadingItem) return;
     if (mpegts && mpegts.isSupported()) {
-      mpegtsInstance = mpegts.createPlayer(
-        {
-          type: "mpegts",
-          isLive: currentVideoItem?.isLive !== false,
-          url: playUrl,
-        },
-        {
-          enableWorker: !isSmartTv,
-          enableStashBuffer: true,
-          stashInitialSize: isSmartTv ? 512 * 1024 : 256 * 1024,
-          lazyLoad: false,
+      let tsReconnects = 0;
+      const startTsStream = () => {
+        if (currentVideoItem !== loadingItem) return;
+        if (mpegtsInstance) {
+          try {
+            mpegtsInstance.pause();
+            mpegtsInstance.unload();
+            mpegtsInstance.detachMediaElement();
+            mpegtsInstance.destroy();
+          } catch (_) {}
+          mpegtsInstance = null;
         }
-      );
-      mpegtsInstance.attachMediaElement(els.html5Video);
-      mpegtsInstance.load();
-      mpegtsInstance.play();
-      mpegtsInstance.on(mpegts.Events.ERROR, () => {
-        tryNextVideoFallback(loadingItem, "Error al reproducir stream MPEG-TS.");
-      });
+        mpegtsInstance = mpegts.createPlayer(
+          {
+            type: "mpegts",
+            isLive: currentVideoItem?.isLive !== false,
+            url: playUrl,
+            hasAudio: true,
+            hasVideo: true,
+          },
+          {
+            enableWorker: !isSmartTv,
+            enableStashBuffer: true,
+            stashInitialSize: isSmartTv ? 1024 * 1024 : 512 * 1024,
+            lazyLoad: false,
+            autoCleanupSourceBuffer: true,
+            autoCleanupMaxBackwardDuration: 25,
+            autoCleanupMinBackwardDuration: 12,
+            liveBufferLatencyChasing: currentVideoItem?.isLive !== false,
+            liveBufferLatencyMaxLatency: 8.5,
+            liveBufferLatencyMinRemain: 2.5,
+            liveSync: false,
+            fixAudioTimestampGap: true,
+          }
+        );
+        mpegtsInstance.attachMediaElement(els.html5Video);
+        mpegtsInstance.load();
+        mpegtsInstance.play().catch(() => {});
+        mpegtsInstance.on(mpegts.Events.ERROR, () => {
+          if (currentVideoItem !== loadingItem) return;
+          if (tsReconnects < 2 && els.html5Video.currentTime > 1) {
+            tsReconnects++;
+            setTimeout(startTsStream, 900 * tsReconnects);
+            return;
+          }
+          tryNextVideoFallback(loadingItem, "Error al reproducir stream MPEG-TS.");
+        });
+      };
+      startTsStream();
       setTimeout(() => {
-        if (!els.html5Video.paused) hideVideoStatus();
+        if (currentVideoItem === loadingItem && !els.html5Video.paused) hideVideoStatus();
       }, 2500);
       return;
     }
@@ -1364,41 +1426,86 @@ async function startHlsJsVideo(playUrl, loadingItem, isSmartTv) {
     hlsVideoInstance = null;
   }
 
-  let recoveredMediaOnce = false;
-  let recoveredNetworkOnce = false;
+  let mediaRecoveryCount = 0;
+  let networkRecoveryCount = 0;
+  let lastRecoveryAt = 0;
+  const isIptv = loadingItem?.kind === "iptv";
 
   hlsVideoInstance = new Hls({
     enableWorker: !isSmartTv,
     lowLatencyMode: false,
-    liveSyncDurationCount: isSmartTv ? 4 : 3,
-    liveMaxLatencyDurationCount: 10,
-    maxBufferLength: isSmartTv ? 20 : 30,
-    maxMaxBufferLength: isSmartTv ? 40 : 60,
-    backBufferLength: isSmartTv ? 12 : 30,
+    liveSyncDurationCount: isSmartTv ? 5 : isIptv ? 4 : 3,
+    liveMaxLatencyDurationCount: 15,
+    maxBufferLength: isSmartTv ? 32 : 45,
+    maxMaxBufferLength: isSmartTv ? 64 : 90,
+    backBufferLength: isSmartTv ? 10 : 20,
+    maxBufferSize: isSmartTv ? 45 * 1000 * 1000 : 90 * 1000 * 1000,
     capLevelToPlayerSize: true,
-    abrEwmaDefaultEstimate: isSmartTv ? 1200000 : 2500000,
-    maxBufferHole: 0.8,
-    nudgeOffset: 0.2,
-    nudgeMaxRetry: 5,
-    manifestLoadingTimeOut: 15000,
-    fragLoadingTimeOut: 20000,
+    abrEwmaDefaultEstimate: isSmartTv ? 1500000 : 3500000,
+    abrEwmaFastLive: 3.0,
+    abrEwmaSlowLive: 9.0,
+    maxBufferHole: 1.5,
+    nudgeOffset: 0.25,
+    nudgeMaxRetry: 10,
+    highBufferWatchdogPeriod: 3,
+    startFragPrefetch: true,
+    manifestLoadingTimeOut: 20000,
+    manifestLoadingMaxRetry: 5,
+    manifestLoadingRetryDelay: 750,
+    levelLoadingTimeOut: 20000,
+    levelLoadingMaxRetry: 5,
+    levelLoadingRetryDelay: 750,
+    fragLoadingTimeOut: 30000,
+    fragLoadingMaxRetry: 6,
+    fragLoadingRetryDelay: 600,
   });
   hlsVideoInstance.loadSource(playUrl);
   hlsVideoInstance.attachMedia(els.html5Video);
   hlsVideoInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+    clearBufferingOverlayTimer();
     hideVideoStatus();
     els.html5Video.play().catch(() => {});
   });
   hlsVideoInstance.on(Hls.Events.ERROR, (_, data) => {
-    if (!data.fatal || currentVideoItem !== loadingItem) return;
-    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaOnce) {
-      recoveredMediaOnce = true;
+    if (currentVideoItem !== loadingItem || !hlsVideoInstance) return;
+
+    // Recuperación proactiva ante micro-cortes de búfer sin interrumpir el reproductor
+    if (!data.fatal) {
+      if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
+        const v = els.html5Video;
+        const buffered = v.buffered;
+        const nowT = v.currentTime || 0;
+        for (let i = 0; i < buffered.length; i++) {
+          if (buffered.start(i) > nowT && buffered.start(i) - nowT < 4) {
+            v.currentTime = buffered.start(i) + 0.05;
+            break;
+          }
+        }
+        hlsVideoInstance.startLoad();
+      }
+      return;
+    }
+
+    const nowMs = Date.now();
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveryCount < 3) {
+      mediaRecoveryCount++;
+      lastRecoveryAt = nowMs;
       hlsVideoInstance.recoverMediaError();
       return;
     }
-    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetworkOnce && els.html5Video.currentTime > 1) {
-      recoveredNetworkOnce = true;
-      hlsVideoInstance.startLoad();
+    if (
+      data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+      networkRecoveryCount < 4 &&
+      els.html5Video.currentTime > 1 &&
+      nowMs - lastRecoveryAt > 1000
+    ) {
+      networkRecoveryCount++;
+      lastRecoveryAt = nowMs;
+      setTimeout(() => {
+        if (currentVideoItem === loadingItem && hlsVideoInstance) {
+          hlsVideoInstance.startLoad();
+        }
+      }, 600);
       return;
     }
     const msg =

@@ -8,7 +8,7 @@ import {
   toggleAudioShuffle,
   toggleAudioRepeat,
   retryCurrentRadio,
-} from "./player.js?v=7";
+} from "./player.js?v=8";
 import { getAllPlaylists } from "./playlists.js?v=16";
 
 let ctx = null;

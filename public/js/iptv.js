@@ -1,4 +1,4 @@
-import { playVideo } from "./player.js?v=7";
+import { playVideo } from "./player.js?v=8";
 import { renderEpgHtml } from "./tv.js?v=8";
 import { renderQrSvg } from "./mobile.js?v=3";
 import {
