@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=15" />
+  <link rel="stylesheet" href="./styles.css?v=16" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -983,7 +983,7 @@
     <div class="remote-ctrl-card">
       <div class="remote-ctrl-header">
         <div>
-          <div style="font-weight:800;font-size:1.1rem;">🎛️ Mando PlayWeb</div>
+          <div style="font-weight:800;font-size:1.08rem;">🎛️ Mando PlayWeb</div>
           <div style="font-size:0.78rem;color:var(--text-muted);" id="remoteCtrlRoomLabel">Conectado a pantalla</div>
         </div>
         <button type="button" class="btn btn-secondary" id="remoteCtrlCloseBtn" style="padding:8px 12px;">Usar aquí</button>
@@ -991,37 +991,93 @@
 
       <div class="remote-now-box">
         <div class="remote-now-title" id="remoteNowTitle">Nada reproduciéndose</div>
-        <div class="remote-now-sub" id="remoteNowSub">Envía una búsqueda o usa los controles</div>
+        <div class="remote-now-sub" id="remoteNowSub">Mueve el puntero táctil o usa los controles</div>
       </div>
 
-      <form id="remoteSearchForm" class="search-hero-bar" style="margin-bottom:14px;">
-        <input type="text" id="remoteSearchInput" class="input-search" placeholder="Enviar canción o búsqueda a la TV..." style="flex:1;max-width:none;" />
-        <button type="submit" class="btn btn-primary">Enviar</button>
+      <form id="remoteSearchForm" class="remote-search-bar">
+        <input type="text" id="remoteSearchInput" class="input-search" placeholder="Buscar en TV o escribir texto..." style="flex:1;max-width:none;min-width:0;" />
+        <button type="submit" class="btn btn-primary" title="Buscar y reproducir en la pantalla">🔍</button>
+        <button type="button" class="btn btn-secondary" id="remoteTypeBtn" title="Escribir texto en el campo seleccionado en pantalla">⌨️</button>
       </form>
 
-      <div class="remote-dpad-controls">
-        <button type="button" class="car-ctrl-btn" data-rcmd="prev" aria-label="Anterior">⏮</button>
-        <button type="button" class="car-ctrl-btn car-play-btn" data-rcmd="play_pause" aria-label="Reproducir o pausar">⏯</button>
-        <button type="button" class="car-ctrl-btn" data-rcmd="next" aria-label="Siguiente">⏭</button>
+      <div class="remote-tabs" role="tablist">
+        <button type="button" class="remote-tab-btn active" data-rtab="touch">🖱️ Ratón táctil</button>
+        <button type="button" class="remote-tab-btn" data-rtab="dpad">🎮 Cruceta / Media</button>
       </div>
 
-      <div class="remote-secondary-grid">
-        <button type="button" class="btn btn-secondary" data-rcmd="seek_back">⏪ -15s</button>
-        <button type="button" class="btn btn-secondary" data-rcmd="seek_fwd">⏩ +15s</button>
-        <button type="button" class="btn btn-secondary" data-rcmd="vol_down">🔉 Bajar vol</button>
-        <button type="button" class="btn btn-secondary" data-rcmd="vol_up">🔊 Subir vol</button>
-        <button type="button" class="btn btn-secondary" data-rcmd="mute">🔇 Silenciar</button>
-        <button type="button" class="btn btn-danger" data-rcmd="stop">⏹ Detener</button>
+      <!-- TAB 1: RATÓN TÁCTIL (TOUCHPAD) + SCROLL + MEDIA RÁPIDO -->
+      <div id="remoteTabTouch">
+        <div class="remote-touchpad" id="remoteTouchpad" role="application" aria-label="Área táctil para mover el cursor en la pantalla">
+          <div class="remote-touchpad-hint">
+            <span class="remote-touchpad-icon">👆</span>
+            <span>Desliza para mover el cursor · Toca para clic</span>
+          </div>
+          <div class="remote-touchpad-scroll-strip" aria-hidden="true">
+            <span>⇅</span>
+            <small>Scroll</small>
+          </div>
+        </div>
+
+        <div class="remote-pad-actions">
+          <button type="button" class="btn btn-primary" data-rcmd="cursor_click">👆 Clic</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="back">↩ Atrás</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="scroll_up">⬆ Subir</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="scroll_down">⬇ Bajar</button>
+        </div>
+
+        <div class="remote-mini-media">
+          <button type="button" class="btn btn-secondary" data-rcmd="prev" aria-label="Anterior">⏮</button>
+          <button type="button" class="btn btn-primary" data-rcmd="play_pause" aria-label="Reproducir o pausar">⏯</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="next" aria-label="Siguiente">⏭</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="vol_down" aria-label="Bajar volumen">🔉</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="vol_up" aria-label="Subir volumen">🔊</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="mute" aria-label="Silenciar">🔇</button>
+        </div>
       </div>
 
-      <div style="margin-top:14px;">
-        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:6px;">Cambiar vista en la pantalla:</div>
-        <div class="chips-bar" style="margin-bottom:0;">
+      <!-- TAB 2: CRUCETA TV Y REPRODUCCIÓN COMPLETA -->
+      <div id="remoteTabDpad" class="hidden">
+        <div class="remote-tv-dpad">
+          <button type="button" class="remote-dpad-btn remote-dpad-up" data-rcmd="dpad_up" aria-label="Arriba">▲</button>
+          <button type="button" class="remote-dpad-btn remote-dpad-left" data-rcmd="dpad_left" aria-label="Izquierda">◀</button>
+          <button type="button" class="remote-dpad-btn remote-dpad-ok" data-rcmd="dpad_ok" aria-label="Aceptar">OK</button>
+          <button type="button" class="remote-dpad-btn remote-dpad-right" data-rcmd="dpad_right" aria-label="Derecha">▶</button>
+          <button type="button" class="remote-dpad-btn remote-dpad-down" data-rcmd="dpad_down" aria-label="Abajo">▼</button>
+        </div>
+
+        <div class="remote-pad-actions" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px;">
+          <button type="button" class="btn btn-secondary" data-rcmd="back">↩ Atrás / Cerrar</button>
+          <button type="button" class="btn btn-danger" data-rcmd="stop">⏹ Detener todo</button>
+        </div>
+
+        <div class="remote-dpad-controls">
+          <button type="button" class="car-ctrl-btn" data-rcmd="prev" aria-label="Anterior">⏮</button>
+          <button type="button" class="car-ctrl-btn car-play-btn" data-rcmd="play_pause" aria-label="Reproducir o pausar">⏯</button>
+          <button type="button" class="car-ctrl-btn" data-rcmd="next" aria-label="Siguiente">⏭</button>
+        </div>
+
+        <div class="remote-secondary-grid">
+          <button type="button" class="btn btn-secondary" data-rcmd="seek_back">⏪ -15s</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="seek_fwd">⏩ +15s</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="vol_down">🔉 - Vol</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="vol_up">🔊 + Vol</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="mute">🔇 Silenciar</button>
+          <button type="button" class="btn btn-secondary" data-rcmd="cursor_click">👆 Clic puntero</button>
+        </div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:6px;">Accesos rápidos en la pantalla:</div>
+        <div class="remote-quick-grid">
           <button type="button" class="chip" data-rview="home">🏠 Inicio</button>
           <button type="button" class="chip" data-rview="radios">📻 Radios</button>
           <button type="button" class="chip" data-rview="tv">📺 TV</button>
           <button type="button" class="chip" data-rview="iptv">📡 IPTV</button>
+          <button type="button" class="chip" data-rview="search">🎵 Música</button>
           <button type="button" class="chip" data-rview="playlists">🎶 Listas</button>
+          <button type="button" class="chip" data-rview="favorites">⭐ Favoritos</button>
+          <button type="button" class="chip" data-rcmd="toggle_car">🚗 Coche</button>
+          <button type="button" class="chip" data-rcmd="toggle_tv">🖥️ Modo TV</button>
         </div>
       </div>
     </div>
@@ -1030,6 +1086,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=22"></script>
+  <script type="module" src="./js/app.js?v=23"></script>
 </body>
 </html>

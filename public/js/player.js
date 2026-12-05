@@ -1927,7 +1927,7 @@ export function playYouTube(video) {
   els.videoSubtitle.textContent = item.subtitle;
   els.videoLiveBadge.classList.toggle("hidden", !item.isLive);
 
-  const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3`;
+  const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1`;
   els.youtubeContainer.innerHTML = `
     <iframe
       src="${embedUrl}"

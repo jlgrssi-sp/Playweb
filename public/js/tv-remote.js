@@ -250,7 +250,16 @@ function moveFocusInDirection(direction) {
 }
 
 function handleBackKey() {
-  // 0) Cerrar menú móvil si está abierto
+  // 0a) Cerrar Modo Coche si está abierto
+  const carOverlay = document.getElementById("carModeOverlay");
+  if (carOverlay && !carOverlay.classList.contains("hidden")) {
+    const carClose = document.getElementById("carModeCloseBtn");
+    if (carClose) carClose.click();
+    else carOverlay.classList.add("hidden");
+    return true;
+  }
+
+  // 0b) Cerrar menú móvil si está abierto
   const moreMenu = document.getElementById("mobileMoreMenu");
   if (moreMenu && !moreMenu.classList.contains("hidden")) {
     moreMenu.classList.add("hidden");
@@ -291,6 +300,32 @@ function handleBackKey() {
     return true;
   }
 
+  return false;
+}
+
+export function triggerRemoteBack() {
+  return handleBackKey();
+}
+
+export function triggerRemoteDirection(dir) {
+  if (!["up", "down", "left", "right"].includes(dir)) return false;
+  moveFocusInDirection(dir);
+  return true;
+}
+
+export function triggerRemoteOk() {
+  let active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) {
+    const fallback = document.querySelector(".nav-item.active") || document.querySelector(".media-card, .btn, .nav-item");
+    if (fallback && typeof fallback.focus === "function") {
+      fallback.focus();
+      active = fallback;
+    }
+  }
+  if (active && active !== document.body && typeof active.click === "function") {
+    active.click();
+    return true;
+  }
   return false;
 }
 

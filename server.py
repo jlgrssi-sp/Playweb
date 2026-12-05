@@ -3080,15 +3080,25 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
             cond = room["cond"]
-            last_seq = room["seq"]
             try:
-                hello = f"event: remote_ready\ndata: {json.dumps({'room': room_id})}\n\n".encode("utf-8")
+                since_raw = (qs.get("since") or [""])[0]
+                since_seq = int(since_raw) if since_raw else None
+            except ValueError:
+                since_seq = None
+            with cond:
+                cur_seq = room["seq"]
+                if since_seq is not None and 0 <= since_seq < cur_seq:
+                    last_seq = since_seq
+                else:
+                    last_seq = cur_seq
+            try:
+                hello = f"event: remote_ready\ndata: {json.dumps({'room': room_id, 'seq': cur_seq})}\n\n".encode("utf-8")
                 self.wfile.write(hello)
                 self.wfile.flush()
                 while True:
                     pending = []
                     with cond:
-                        if last_seq == room["seq"]:
+                        if room["seq"] <= last_seq:
                             cond.wait(timeout=20.0)
                         if room["seq"] > last_seq:
                             pending = [c for c in room["commands"] if c["seq"] > last_seq]
@@ -3333,7 +3343,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/remote/command":
             client_ip = self._get_client_ip()
-            if not _check_rate_limit("remote_cmd", client_ip, max_requests=80, window_seconds=60):
+            if not _check_rate_limit("remote_cmd", client_ip, max_requests=600, window_seconds=60):
                 return self.send_json(429, {"error": "Demasiados comandos seguidos."})
             try:
                 body = self.read_json_body()
@@ -3348,6 +3358,17 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                     value = value[:300]
                 elif isinstance(value, (int, float, bool)) or value is None:
                     pass
+                elif isinstance(value, dict):
+                    clean_dict = {}
+                    for idx, (k, v) in enumerate(value.items()):
+                        if idx >= 6:
+                            break
+                        key = str(k)[:32]
+                        if isinstance(v, str):
+                            clean_dict[key] = v[:120]
+                        elif isinstance(v, (int, float, bool)) or v is None:
+                            clean_dict[key] = v
+                    value = clean_dict
                 else:
                     value = str(value)[:300]
                 cond = room["cond"]
@@ -3355,8 +3376,8 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                     room["seq"] += 1
                     cmd = {"seq": room["seq"], "action": action, "value": value, "ts": int(time.time())}
                     room["commands"].append(cmd)
-                    if len(room["commands"]) > 30:
-                        room["commands"] = room["commands"][-30:]
+                    if len(room["commands"]) > 100:
+                        room["commands"] = room["commands"][-100:]
                     room["updatedAt"] = time.time()
                     cond.notify_all()
                 return self.send_json(200, {"ok": True, "seq": cmd["seq"]})

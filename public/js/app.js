@@ -21,9 +21,9 @@ import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
-import { initTvRemote } from "./tv-remote.js?v=4";
+import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk } from "./tv-remote.js?v=5";
 import { initCarMode } from "./car-mode.js?v=5";
-import { initRemoteControl } from "./remote.js?v=1";
+import { initRemoteControl } from "./remote.js?v=2";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -849,41 +849,140 @@ async function bootstrap() {
     },
   });
   carModeCtrl = initCarMode(appCtx);
+  const sendYouTubeIframeCmd = (iframe, func, args = []) => {
+    if (!iframe || !iframe.contentWindow) return false;
+    try {
+      iframe.contentWindow.postMessage(JSON.stringify({ event: "command", func, args }), "*");
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const revealScreenForRemote = ({ closeCar = true, minimizeVideo = true } = {}) => {
+    document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((m) => m.classList.add("hidden"));
+    document.getElementById("mobileMoreMenu")?.classList.add("hidden");
+    if (closeCar) {
+      const carOv = document.getElementById("carModeOverlay");
+      if (carOv && !carOv.classList.contains("hidden")) carModeCtrl?.close();
+    }
+    if (minimizeVideo) {
+      const videoOv = document.getElementById("videoOverlay");
+      if (videoOv && !videoOv.classList.contains("hidden") && !videoOv.classList.contains("minimized")) {
+        document.getElementById("videoMinimizeBtn")?.click();
+      }
+    }
+  };
+
   remoteCtrl = initRemoteControl({
     toast,
     getSnapshot: getFullPlaybackSnapshot,
     onCommand: (action, value) => {
+      const ytBox = document.getElementById("youtubeContainer");
+      const ytIframe = ytBox && !ytBox.classList.contains("hidden") ? ytBox.querySelector("iframe") : null;
+
       if (action === "play_pause") {
+        const videoOv = document.getElementById("videoOverlay");
         const v = document.getElementById("html5Video");
-        if (v && !v.classList.contains("hidden") && v.src) {
-          if (v.paused) v.play().catch(() => {});
-          else v.pause();
-        } else {
-          toggleAudioPlayPause();
+        if (videoOv && !videoOv.classList.contains("hidden")) {
+          if (v && !v.classList.contains("hidden") && (v.currentSrc || v.src)) {
+            if (v.paused) {
+              v.play().catch(() => {});
+              toast("▶ Reproducir vídeo");
+            } else {
+              v.pause();
+              toast("⏸ Vídeo en pausa");
+            }
+          } else if (ytIframe) {
+            const paused = ytIframe.dataset.ytPaused === "1";
+            sendYouTubeIframeCmd(ytIframe, paused ? "playVideo" : "pauseVideo");
+            ytIframe.dataset.ytPaused = paused ? "0" : "1";
+            toast(paused ? "▶ Reproducir vídeo" : "⏸ Vídeo en pausa");
+          }
+          return;
         }
-      } else if (action === "next") {
-        nextAudioTrack();
-      } else if (action === "prev") {
-        prevAudioTrack();
-      } else if (action === "seek_back") {
-        seekRelative(-15);
-      } else if (action === "seek_fwd") {
-        seekRelative(15);
-      } else if (action === "vol_up") {
-        adjustVolume(0.1);
-      } else if (action === "vol_down") {
-        adjustVolume(-0.1);
+        const snap = getFullPlaybackSnapshot();
+        if (snap && snap.mode) {
+          toggleAudioPlayPause();
+        } else if (recents.length > 0) {
+          playSavedItem(recents[0]);
+          toast(`▶ ${recents[0].name}`);
+        } else {
+          toast("Nada en reproducción. Elige una emisora, canal o música.");
+        }
+      } else if (action === "next" || action === "prev") {
+        const snap = getFullPlaybackSnapshot();
+        if (snap && snap.mode === "music") {
+          if (action === "next") nextAudioTrack();
+          else prevAudioTrack();
+          return;
+        }
+        const pool = favorites.length > 0 ? favorites : recents;
+        if (!pool.length) {
+          toast("Guarda favoritos o reproduce algo para saltar con ⏮ / ⏭");
+          return;
+        }
+        const active = getActiveItem();
+        const curIdx = active
+          ? pool.findIndex((it) => (it.favKey && active.favKey && it.favKey === active.favKey) || it.name === active.name)
+          : -1;
+        const step = action === "next" ? 1 : -1;
+        const nextIdx = curIdx >= 0 ? (curIdx + step + pool.length) % pool.length : 0;
+        const picked = pool[nextIdx];
+        if (picked) {
+          toast(`${action === "next" ? "⏭" : "⏮"} ${picked.name}`);
+          playSavedItem(picked);
+        }
+      } else if (action === "seek_back" || action === "seek_fwd") {
+        const delta = action === "seek_back" ? -15 : 15;
+        seekRelative(delta);
+        toast(delta < 0 ? "⏪ -15s" : "⏩ +15s");
+      } else if (action === "vol_up" || action === "vol_down") {
+        const nextVol = adjustVolume(action === "vol_up" ? 0.1 : -0.1);
+        const pct = Math.round((nextVol ?? 0.9) * 100);
+        if (ytIframe) sendYouTubeIframeCmd(ytIframe, "setVolume", [pct]);
+        toast(`🔊 Volumen ${pct}%`);
       } else if (action === "mute") {
-        toggleMute();
+        let muted = toggleMute();
+        if (ytIframe) {
+          const nextYtMute = ytIframe.dataset.ytMuted !== "1";
+          ytIframe.dataset.ytMuted = nextYtMute ? "1" : "0";
+          sendYouTubeIframeCmd(ytIframe, nextYtMute ? "mute" : "unMute");
+          muted = nextYtMute;
+        }
+        toast(muted ? "🔇 Silenciado" : "🔊 Sonido activado");
       } else if (action === "stop") {
         stopVideo();
         stopAudio();
+        toast("⏹ Reproducción detenida");
       } else if (action === "switch_view" && value && document.getElementById(`view-${value}`)) {
-        switchView(value);
+        revealScreenForRemote({ closeCar: true, minimizeVideo: true });
+        switchView(String(value));
       } else if (action === "search_play" && value) {
+        revealScreenForRemote({ closeCar: true, minimizeVideo: true });
         switchView("search");
         if (els.globalSearchInput) els.globalSearchInput.value = String(value);
         performSearch(String(value));
+      } else if (action === "toggle_car") {
+        const carOv = document.getElementById("carModeOverlay");
+        const isOpen = carOv && !carOv.classList.contains("hidden");
+        if (isOpen) {
+          carModeCtrl?.close();
+          toast("Modo Coche cerrado");
+        } else {
+          revealScreenForRemote({ closeCar: false, minimizeVideo: true });
+          carModeCtrl?.open();
+          toast("🚗 Modo Coche activado");
+        }
+      } else if (action === "toggle_tv") {
+        revealScreenForRemote({ closeCar: true, minimizeVideo: false });
+        document.getElementById("tvModeToggleTop")?.click();
+      } else if (action === "back") {
+        if (!triggerRemoteBack()) switchView("home");
+      } else if (action === "dpad_up" || action === "dpad_down" || action === "dpad_left" || action === "dpad_right") {
+        triggerRemoteDirection(action.replace("dpad_", ""));
+      } else if (action === "dpad_ok") {
+        triggerRemoteOk();
       }
     },
   });
