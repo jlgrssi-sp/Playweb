@@ -22,7 +22,7 @@ import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=5";
+import { initCarMode } from "./car-mode.js?v=6";
 import { initRemoteControl } from "./remote.js?v=2";
 import {
   installAuthFetchInterceptor,

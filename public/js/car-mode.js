@@ -9,6 +9,10 @@ import {
   toggleAudioRepeat,
   retryCurrentRadio,
   cycleSleepTimer,
+  seekRelative,
+  adjustVolume,
+  toggleMute,
+  stopAudio,
 } from "./player.js?v=9";
 import { getAllPlaylists } from "./playlists.js?v=18";
 
@@ -362,7 +366,166 @@ export function initCarMode(appCtx) {
     });
   }
 
-  // Búsqueda por voz en Modo Coche (Web Speech API)
+  // Asistente de voz en Modo Coche: control del reproductor + búsqueda inteligente
+  const normalizeVoice = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[¡!¿?.,;:]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const stepCarFavoriteOrStation = async (dir) => {
+    const audioFavs = (ctx.getFavorites ? ctx.getFavorites() : []).filter(
+      (f) => f.kind === "radio" || f.kind === "music" || f.kind === "youtube"
+    );
+    if (audioFavs.length > 0) {
+      const activeKey = ctx.getActiveFavKey ? ctx.getActiveFavKey() : "";
+      const curIdx = audioFavs.findIndex((f) => f.favKey === activeKey);
+      const nextIdx = curIdx >= 0 ? (curIdx + dir + audioFavs.length) % audioFavs.length : 0;
+      const picked = audioFavs[nextIdx];
+      if (picked.kind === "radio") playRadio(picked);
+      else if (picked.videoId) playAudioTrack({ videoId: picked.videoId, title: picked.name, channel: picked.channel || picked.subtitle });
+      ctx.toast(`${dir > 0 ? "⏭" : "⏮"} ${picked.name}`);
+      syncCarModeUI();
+      return;
+    }
+    await ensureRadiosLoaded();
+    if (cachedStations.length > 0) {
+      const activeKey = ctx.getActiveFavKey ? ctx.getActiveFavKey() : "";
+      const curIdx = cachedStations.findIndex((s) => `radio:${s.id || s.stream}` === activeKey);
+      const nextIdx = curIdx >= 0 ? (curIdx + dir + cachedStations.length) % cachedStations.length : 0;
+      const s = cachedStations[nextIdx];
+      playRadio({ ...s, favKey: `radio:${s.id || s.stream}`, kind: "radio" });
+      ctx.toast(`${dir > 0 ? "⏭" : "⏮"} ${s.name}`);
+      syncCarModeUI();
+    }
+  };
+
+  const handleVoiceCommand = async (norm) => {
+    const st = getAudioPlaybackState();
+
+    if (/^(ayuda|comandos|que puedo decir|como funciona)$/.test(norm)) {
+      ctx.toast('🎙 Di: "pausa", "continúa", "siguiente", "sube volumen", "silencio", "para" o "pon + emisora/canción"');
+      return true;
+    }
+    if (/^(pausa|pausar|pausa la musica|en pausa|espera)$/.test(norm)) {
+      if (st.item && !st.isPaused) {
+        toggleAudioPlayPause();
+        ctx.toast("⏸ En pausa");
+      } else {
+        ctx.toast(st.item ? "Ya estaba en pausa" : "No hay nada reproduciéndose");
+      }
+      syncCarModeUI();
+      return true;
+    }
+    if (/^(reproduce|reproducir|continua|continuar|reanuda|reanudar|play|sigue|pon la musica|musica)$/.test(norm)) {
+      if (st.item) {
+        if (st.isPaused) toggleAudioPlayPause();
+        ctx.toast("▶ Reproduciendo");
+      } else {
+        await stepCarFavoriteOrStation(1);
+      }
+      syncCarModeUI();
+      return true;
+    }
+    if (/^(para|parar|deten|detener|stop|callate|apaga|apagar)$/.test(norm)) {
+      stopAudio();
+      ctx.toast("⏹ Reproducción detenida");
+      syncCarModeUI();
+      return true;
+    }
+    if (/^(siguiente|pasa|pasar|salta|saltar|proxima|siguiente cancion|otra|cambia)$/.test(norm)) {
+      if (st.mode === "music" && st.queueLength > 1) {
+        nextAudioTrack();
+        ctx.toast("⏭ Siguiente");
+      } else {
+        await stepCarFavoriteOrStation(1);
+      }
+      syncCarModeUI();
+      return true;
+    }
+    if (/^(anterior|atras|vuelve|volver|cancion anterior|previa)$/.test(norm)) {
+      if (st.mode === "music" && st.queueLength > 1) {
+        prevAudioTrack();
+        ctx.toast("⏮ Anterior");
+      } else {
+        await stepCarFavoriteOrStation(-1);
+      }
+      syncCarModeUI();
+      return true;
+    }
+    if (/^(adelanta|adelantar|avanza|avanzar)/.test(norm)) {
+      seekRelative(15);
+      ctx.toast("⏩ +15s");
+      return true;
+    }
+    if (/^(retrocede|retroceder|rebobina|rebobinar)/.test(norm)) {
+      seekRelative(-15);
+      ctx.toast("⏪ -15s");
+      return true;
+    }
+    if (/(sube|subir|mas alto|aumenta).*volumen|^(sube|mas alto|mas volumen)$/.test(norm)) {
+      const v = adjustVolume(0.15);
+      ctx.toast(`🔊 Volumen ${Math.round(v * 100)}%`);
+      return true;
+    }
+    if (/(baja|bajar|mas bajo|disminuye).*volumen|^(baja|mas bajo|menos volumen)$/.test(norm)) {
+      const v = adjustVolume(-0.15);
+      ctx.toast(`🔉 Volumen ${Math.round(v * 100)}%`);
+      return true;
+    }
+    if (/^(silencio|silencia|silenciar|mute|calla)$/.test(norm)) {
+      const muted = toggleMute();
+      ctx.toast(muted ? "🔇 Silenciado" : "🔊 Sonido activado");
+      return true;
+    }
+    if (/^(quita el silencio|quitar silencio|activa sonido|con sonido|desilenciar)$/.test(norm)) {
+      adjustVolume(0);
+      const audioEl = document.getElementById("html5Audio");
+      if (audioEl && audioEl.muted) toggleMute();
+      ctx.toast("🔊 Sonido activado");
+      return true;
+    }
+    if (/^(aleatorio|modo aleatorio|mezcla)$/.test(norm)) {
+      toggleAudioShuffle();
+      syncCarModeUI();
+      return true;
+    }
+    if (/^(repetir|bucle|repite)$/.test(norm)) {
+      toggleAudioRepeat();
+      syncCarModeUI();
+      return true;
+    }
+    if (/^(reconecta|reconectar|reintenta|reintentar)$/.test(norm)) {
+      retryCurrentRadio();
+      return true;
+    }
+    if (/^(temporizador|apagado automatico|duerme)$/.test(norm)) {
+      cycleSleepTimer();
+      syncCarModeUI();
+      return true;
+    }
+    const tabMatch = norm.match(/^(?:ver |ir a |abre |pon )?(listas|mis listas|favoritos|recientes|radios)$/);
+    if (tabMatch) {
+      const rawTab = tabMatch[1];
+      const mapTab = { listas: "playlists", "mis listas": "playlists", favoritos: "favorites", recientes: "recents", radios: "radios" };
+      const targetTab = mapTab[rawTab];
+      if (targetTab && els.tabs) {
+        const btn = els.tabs.querySelector(`[data-tab="${targetTab}"]`);
+        if (btn) btn.click();
+        ctx.toast(`📂 Pestaña ${rawTab}`);
+        return true;
+      }
+    }
+    if (/^(salir|cerrar|cierra modo coche|salir del modo coche)$/.test(norm)) {
+      closeCarMode();
+      return true;
+    }
+    return false;
+  };
+
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (els.voiceBtn && SpeechRec) {
     els.voiceBtn.classList.remove("hidden");
@@ -381,35 +544,58 @@ export function initCarMode(appCtx) {
       rec.maxAlternatives = 1;
       els.voiceBtn.textContent = "🎙 Escuchando...";
       els.voiceBtn.classList.add("active");
+      ctx.toast('🎙 Di un comando ("pausa", "siguiente", "sube volumen") o pide una emisora/canción');
       rec.onresult = async (ev) => {
         const spoken = (ev.results?.[0]?.[0]?.transcript || "").trim();
         if (!spoken) return;
         ctx.toast(`🎤 "${spoken}"`);
-        const norm = spoken.toLowerCase();
-        // 1. Buscar primero en emisoras o listas locales
+        const norm = normalizeVoice(spoken);
+
+        // 1. Comandos de control del reproductor y navegación
+        if (await handleVoiceCommand(norm)) return;
+
+        // 2. Limpiar verbos iniciales ("pon ...", "busca ...", "escucha ...")
+        const strippedNorm = norm
+          .replace(/^(por favor )?(ponme|pon|poner|reproduce|reproducir|busca|buscar|escucha|escuchar|quiero escuchar|quiero oir|abre) /, "")
+          .trim();
+        const searchQuery = strippedNorm || norm;
+
+        // 3. Buscar primero en emisoras locales, listas o favoritos
         await ensureRadiosLoaded();
-        const radioMatch = cachedStations.find((s) => (s.name || "").toLowerCase().includes(norm));
+        const radioMatch = cachedStations.find((s) => normalizeVoice(s.name).includes(searchQuery));
         if (radioMatch) {
           playRadio({ ...radioMatch, favKey: `radio:${radioMatch.id || radioMatch.stream}`, kind: "radio" });
           syncCarModeUI();
           return;
         }
-        const plMatch = getAllPlaylists().find((p) => (p.name || "").toLowerCase().includes(norm) && p.items?.length);
+        const plMatch = getAllPlaylists().find(
+          (p) => normalizeVoice(p.name).includes(searchQuery) && p.items?.length
+        );
         if (plMatch) {
           playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
           syncCarModeUI();
           return;
         }
-        // 2. Buscar canción en YouTube y reproducir el mejor resultado en Solo Audio
+        const favMatch = (ctx.getFavorites ? ctx.getFavorites() : []).find(
+          (f) => (f.kind === "radio" || f.kind === "music" || f.kind === "youtube") && normalizeVoice(f.name).includes(searchQuery)
+        );
+        if (favMatch) {
+          if (favMatch.kind === "radio") playRadio(favMatch);
+          else if (favMatch.videoId) playAudioTrack({ videoId: favMatch.videoId, title: favMatch.name, channel: favMatch.channel || favMatch.subtitle });
+          syncCarModeUI();
+          return;
+        }
+
+        // 4. Buscar canción en YouTube y reproducir el mejor resultado en Solo Audio
         try {
-          const res = await fetch(`/api/search?q=${encodeURIComponent(spoken)}&mode=music`);
+          const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}&mode=music`);
           const data = await res.json();
           const first = (data.results || [])[0];
           if (first) {
             playAudioTrack(first, data.results.slice(0, 10), 0);
             syncCarModeUI();
           } else {
-            ctx.toast(`No encontré "${spoken}"`);
+            ctx.toast(`No encontré "${searchQuery}"`);
           }
         } catch {
           ctx.toast("Error buscando por voz");
