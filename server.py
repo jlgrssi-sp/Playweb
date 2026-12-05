@@ -120,6 +120,9 @@ def load_json_file(path, default):
 # Listas de reproducción públicas y compartidas (persistencia local o en nube)
 # ---------------------------------------------------------------------------
 
+FIREBASE_DB_URL = os.environ.get("FIREBASE_DB_URL", "").strip().rstrip("/")
+FIREBASE_DB_SECRET = os.environ.get("FIREBASE_DB_SECRET", "").strip()
+
 UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
 UPSTASH_KEY = os.environ.get("UPSTASH_PLAYLISTS_KEY", "playweb:public_playlists").strip()
@@ -128,6 +131,7 @@ _RAW_GIST_ID = os.environ.get("GITHUB_GIST_ID", "").strip().rstrip("/")
 GITHUB_GIST_ID = _RAW_GIST_ID.split("/")[-1].split("?")[0].split("#")[0] if _RAW_GIST_ID else ""
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 GITHUB_GIST_FILE = os.environ.get("GITHUB_GIST_FILE", "public_playlists.json").strip()
+GITHUB_GIST_DESC = "PlayWeb Public Playlists"
 
 _PLAYLISTS_MEM_CACHE = None
 _PLAYLISTS_MEM_TS = 0.0
@@ -136,11 +140,95 @@ _PLAYLISTS_LAST_ERROR = ""
 
 
 def get_playlists_storage_mode():
+    if FIREBASE_DB_URL:
+        return "firebase"
     if UPSTASH_URL and UPSTASH_TOKEN:
         return "upstash"
-    if GITHUB_GIST_ID and GITHUB_TOKEN:
+    if GITHUB_TOKEN:
         return "github_gist"
     return "local_file"
+
+
+def _firebase_playlists_url():
+    base = f"{FIREBASE_DB_URL}/playweb_playlists.json"
+    if FIREBASE_DB_SECRET:
+        return f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}"
+    return base
+
+
+def _load_playlists_firebase():
+    req = urllib.request.Request(_firebase_playlists_url(), method="GET")
+    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        raw = resp.read().decode("utf-8", errors="replace").strip()
+    if not raw or raw == "null":
+        return []
+    return _parse_playlists_payload(json.loads(raw))
+
+
+def _save_playlists_firebase(playlists):
+    payload = json.dumps(playlists, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        _firebase_playlists_url(),
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="PUT",
+    )
+    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        resp.read()
+
+
+def _github_headers(with_json=False):
+    h = {
+        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "PlayWeb/1.0",
+    }
+    if with_json:
+        h["Content-Type"] = "application/json"
+    return h
+
+
+def _ensure_github_gist_id():
+    """Si solo se configuró GITHUB_TOKEN sin GITHUB_GIST_ID, busca o crea automáticamente un Gist privado."""
+    global GITHUB_GIST_ID
+    if GITHUB_GIST_ID:
+        return GITHUB_GIST_ID
+
+    req = urllib.request.Request(
+        "https://api.github.com/gists?per_page=50",
+        headers=_github_headers(),
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+        gists = json.loads(resp.read().decode("utf-8", errors="replace"))
+    if isinstance(gists, list):
+        for g in gists:
+            files = g.get("files") or {}
+            if GITHUB_GIST_FILE in files or (g.get("description") or "").strip() == GITHUB_GIST_DESC:
+                GITHUB_GIST_ID = str(g.get("id") or "").strip()
+                if GITHUB_GIST_ID:
+                    print(f"[Playlists] Gist encontrado automáticamente: {GITHUB_GIST_ID}", flush=True)
+                    return GITHUB_GIST_ID
+
+    # No existe todavía: crear uno secreto automáticamente
+    create_payload = json.dumps({
+        "description": GITHUB_GIST_DESC,
+        "public": False,
+        "files": {GITHUB_GIST_FILE: {"content": "[]"}},
+    }).encode("utf-8")
+    create_req = urllib.request.Request(
+        "https://api.github.com/gists",
+        data=create_payload,
+        headers=_github_headers(with_json=True),
+        method="POST",
+    )
+    with urllib.request.urlopen(create_req, timeout=10, context=SSL_CTX) as resp:
+        created = json.loads(resp.read().decode("utf-8", errors="replace"))
+    GITHUB_GIST_ID = str(created.get("id") or "").strip()
+    if not GITHUB_GIST_ID:
+        raise RuntimeError("GitHub no devolvió ID al crear el Gist automático.")
+    print(f"[Playlists] Gist privado creado automáticamente: {GITHUB_GIST_ID}", flush=True)
+    return GITHUB_GIST_ID
 
 
 def _parse_playlists_payload(data):
@@ -192,13 +280,10 @@ def _save_playlists_upstash(playlists):
 
 
 def _load_playlists_gist():
+    gist_id = _ensure_github_gist_id()
     req = urllib.request.Request(
-        f"https://api.github.com/gists/{urllib.parse.quote(GITHUB_GIST_ID, safe='')}",
-        headers={
-            "Authorization": f"Bearer {GITHUB_TOKEN}",
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "PlayWeb/1.0",
-        },
+        f"https://api.github.com/gists/{urllib.parse.quote(gist_id, safe='')}",
+        headers=_github_headers(),
         method="GET",
     )
     with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
@@ -217,6 +302,7 @@ def _load_playlists_gist():
 
 
 def _save_playlists_gist(playlists):
+    gist_id = _ensure_github_gist_id()
     payload = json.dumps({
         "files": {
             GITHUB_GIST_FILE: {
@@ -225,14 +311,9 @@ def _save_playlists_gist(playlists):
         }
     }).encode("utf-8")
     req = urllib.request.Request(
-        f"https://api.github.com/gists/{urllib.parse.quote(GITHUB_GIST_ID, safe='')}",
+        f"https://api.github.com/gists/{urllib.parse.quote(gist_id, safe='')}",
         data=payload,
-        headers={
-            "Authorization": f"Bearer {GITHUB_TOKEN}",
-            "Accept": "application/vnd.github+json",
-            "Content-Type": "application/json",
-            "User-Agent": "PlayWeb/1.0",
-        },
+        headers=_github_headers(with_json=True),
         method="PATCH",
     )
     with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
@@ -247,7 +328,9 @@ def load_public_playlists(force_refresh=False):
 
     mode = get_playlists_storage_mode()
     try:
-        if mode == "upstash":
+        if mode == "firebase":
+            items = _load_playlists_firebase()
+        elif mode == "upstash":
             items = _load_playlists_upstash()
         elif mode == "github_gist":
             items = _load_playlists_gist()
@@ -274,7 +357,9 @@ def save_public_playlists(playlists):
     except Exception:
         pass
     try:
-        if mode == "upstash":
+        if mode == "firebase":
+            _save_playlists_firebase(playlists)
+        elif mode == "upstash":
             _save_playlists_upstash(playlists)
         elif mode == "github_gist":
             _save_playlists_gist(playlists)
@@ -1729,6 +1814,15 @@ def _prewarm_tv():
         pass
 
 
+def _prewarm_playlists():
+    try:
+        with PLAYLISTS_LOCK:
+            items = load_public_playlists(force_refresh=True)
+        print(f"[Playlists] Cargadas {len(items)} listas ({get_playlists_storage_mode()})", flush=True)
+    except Exception as e:
+        print(f"[Playlists] Aviso carga inicial: {e}", flush=True)
+
+
 class PlayWebHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -1743,11 +1837,13 @@ class PlayWebHTTPServer(ThreadingHTTPServer):
 def main():
     os.makedirs(DATA_DIR, exist_ok=True)
     server = PlayWebHTTPServer((HOST, PORT), PlayWebHandler)
-    # Pre-calentar la lista TDT en segundo plano para respuesta inmediata
+    # Pre-calentar la lista TDT y las listas compartidas en segundo plano al iniciar la instancia
     threading.Thread(target=_prewarm_tv, daemon=True).start()
+    threading.Thread(target=_prewarm_playlists, daemon=True).start()
     print("=" * 60, flush=True)
     print("  PlayWeb - Centro Multimedia Web iniciado", flush=True)
     print(f"  Escuchando en http://{HOST}:{PORT}", flush=True)
+    print(f"  Almacenamiento listas: {get_playlists_storage_mode()}", flush=True)
     print("=" * 60, flush=True)
     try:
         server.serve_forever()

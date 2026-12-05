@@ -2,6 +2,7 @@ import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } f
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const OWNED_PUBLIC_MIRROR_KEY = "playweb_owned_public_mirror_v1";
+const PUBLIC_CACHE_KEY = "playweb_public_cache_v1";
 const CLIENT_ID_KEY = "playweb_client_id_v1";
 
 const VIS_HINTS = {
@@ -178,6 +179,22 @@ function syncNewFormVisibilityUI() {
 let lastStorageMode = "";
 let lastStorageError = "";
 
+function loadCachedPublicPlaylists() {
+  try {
+    const raw = localStorage.getItem(PUBLIC_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map(normalizeServerPlaylist) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedPublicPlaylists(list) {
+  try {
+    localStorage.setItem(PUBLIC_CACHE_KEY, JSON.stringify(list));
+  } catch (_) {}
+}
+
 function updateSyncStatusUI(errorMsg = "") {
   if (!els.syncStatus) return;
   if (errorMsg) {
@@ -186,16 +203,18 @@ function updateSyncStatusUI(errorMsg = "") {
   }
   const serverCount = publicPlaylists.length;
   const modeLabel =
-    lastStorageMode === "github_gist"
-      ? "Nube (GitHub Gist)"
-      : lastStorageMode === "upstash"
-        ? "Nube (Upstash Redis)"
-        : "Servidor local (temporal en plan gratis)";
+    lastStorageMode === "firebase"
+      ? "Nube (Firebase)"
+      : lastStorageMode === "github_gist"
+        ? "Nube (GitHub Gist)"
+        : lastStorageMode === "upstash"
+          ? "Nube (Upstash Redis)"
+          : "Almacenamiento temporal (añade GITHUB_TOKEN en Render para no perderlas al reiniciar)";
   if (lastStorageError) {
     els.syncStatus.textContent = `⚠️ ${modeLabel} · ${lastStorageError}`;
     return;
   }
-  els.syncStatus.textContent = `☁️ ${modeLabel} · ${serverCount} lista${serverCount === 1 ? "" : "s"} pública${serverCount === 1 ? "" : "s"}/compartida${serverCount === 1 ? "" : "s"} en el servidor`;
+  els.syncStatus.textContent = `☁️ ${modeLabel} · ${serverCount} lista${serverCount === 1 ? "" : "s"} pública${serverCount === 1 ? "" : "s"}/compartida${serverCount === 1 ? "" : "s"}`;
 }
 
 async function apiFetchPublicPlaylists(force = false) {
@@ -354,6 +373,13 @@ export async function initPlaylists(appCtx) {
     }
   });
 
+  // Mostrar al instante las listas guardadas en caché local mientras el servidor despierta
+  privatePlaylists = loadStoredPlaylists();
+  publicPlaylists = loadCachedPublicPlaylists();
+  rebuildCombinedPlaylists();
+  updateBadge();
+  renderPlaylists();
+
   await fetchPlaylists();
   startAutoSync();
 }
@@ -453,6 +479,7 @@ export async function fetchPlaylists({ silent = false, fromSync = false, force =
           } catch (_) {}
         }
       }
+      saveCachedPublicPlaylists(publicPlaylists);
     } catch (err) {
       fetchErrMsg = err?.message || String(err);
       if (!silent) {
