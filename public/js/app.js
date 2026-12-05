@@ -3,7 +3,7 @@ import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles } from "./iptv.js?v=8";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=15";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=16";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote } from "./tv-remote.js?v=3";
 import { initCarMode } from "./car-mode.js?v=4";
@@ -411,6 +411,7 @@ function bootstrap() {
         favorites,
         recents,
         playlists: loadStore(PLAYLISTS_KEY, []),
+        ownedPublicMirror: loadStore("playweb_owned_public_mirror_v1", []),
         iptvProfiles: loadStore(IPTV_PROFILES_KEY, []),
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -444,9 +445,15 @@ function bootstrap() {
           saveStore(RECENT_KEY, recents);
           renderRecents();
         }
+        if (Array.isArray(data.ownedPublicMirror)) {
+          saveStore("playweb_owned_public_mirror_v1", data.ownedPublicMirror);
+          localStorage.removeItem("playweb_cloud_seen_ids_v1");
+        }
         if (Array.isArray(data.playlists)) {
           saveStore(PLAYLISTS_KEY, data.playlists);
-          await fetchPlaylists();
+          await fetchPlaylists({ force: true });
+        } else if (Array.isArray(data.ownedPublicMirror)) {
+          await fetchPlaylists({ force: true });
         }
         if (Array.isArray(data.iptvProfiles)) {
           saveStore(IPTV_PROFILES_KEY, data.iptvProfiles);

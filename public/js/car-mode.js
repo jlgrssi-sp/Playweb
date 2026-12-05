@@ -9,7 +9,7 @@ import {
   toggleAudioRepeat,
   retryCurrentRadio,
 } from "./player.js?v=7";
-import { getAllPlaylists } from "./playlists.js?v=15";
+import { getAllPlaylists } from "./playlists.js?v=16";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "radios"

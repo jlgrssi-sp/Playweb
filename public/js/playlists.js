@@ -5,6 +5,7 @@ import { renderQrSvg } from "./mobile.js?v=3";
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const OWNED_PUBLIC_MIRROR_KEY = "playweb_owned_public_mirror_v1";
 const PUBLIC_CACHE_KEY = "playweb_public_cache_v1";
+const CLOUD_SEEN_IDS_KEY = "playweb_cloud_seen_ids_v1";
 
 const VIS_HINTS = {
   private: "Solo visible en este dispositivo.",
@@ -95,6 +96,22 @@ function upsertOwnedPublicMirror(pl) {
 function removeOwnedPublicMirror(playlistId) {
   const mirror = loadOwnedPublicMirror().filter((m) => m.id !== playlistId);
   saveOwnedPublicMirror(mirror);
+}
+
+function loadCloudSeenIds() {
+  try {
+    const raw = localStorage.getItem(CLOUD_SEEN_IDS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCloudSeenIds(ids) {
+  try {
+    localStorage.setItem(CLOUD_SEEN_IDS_KEY, JSON.stringify(Array.from(ids || [])));
+  } catch (_) {}
 }
 
 function makeShortId() {
@@ -212,10 +229,14 @@ function saveCachedPublicPlaylists(list) {
 
 function renderCloudAlertBanner() {
   if (!els.cloudAlert) return;
+  const cachedRecoverables =
+    publicPlaylists.length === 0
+      ? loadCachedPublicPlaylists().filter((p) => p && p.id && p.name)
+      : [];
   const needsCloudSetup = lastStorageMode === "local_file" && lastIsEphemeral;
   const hasErr = Boolean(lastStorageError);
 
-  if (!needsCloudSetup && !hasErr) {
+  if (!needsCloudSetup && !hasErr && cachedRecoverables.length === 0) {
     els.cloudAlert.classList.add("hidden");
     els.cloudAlert.innerHTML = "";
     return;
@@ -230,25 +251,59 @@ function renderCloudAlertBanner() {
     return;
   }
 
-  els.cloudAlert.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-      <div>
-        <strong>⚠️ Persistencia temporal activa en Render:</strong> las listas públicas/compartidas se borrarán al reiniciar la instancia y no aparecerán en dispositivos nuevos hasta configurar una nube gratuita.
+  const recoverBtnHtml = cachedRecoverables.length
+    ? `<button type="button" class="btn-mini primary" id="recoverCachedPlaylistsBtn" style="flex-shrink:0;">📥 Recuperar ${cachedRecoverables.length} lista${cachedRecoverables.length === 1 ? "" : "s"} de este navegador</button>`
+    : "";
+
+  if (!needsCloudSetup && cachedRecoverables.length) {
+    els.cloudAlert.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div><strong>💾 Listas detectadas en la caché de este navegador:</strong> el servidor está vacío, puedes volver a publicarlas ahora para que aparezcan en todos los dispositivos.</div>
+        ${recoverBtnHtml}
       </div>
-      <button type="button" class="btn-mini" id="toggleCloudSetupBtn" style="flex-shrink:0;">Cómo activarlo (1 min)</button>
-    </div>
-    <div class="cloud-persistence-steps hidden" id="cloudSetupSteps">
-      <ol>
-        <li>Crea en GitHub un <strong>Personal Access Token (classic)</strong> marcando solo el permiso <code>gist</code> (o usa <strong>Firebase RTDB</strong> / <strong>Upstash Redis</strong>).</li>
-        <li>En <strong>Render → tu servicio → Environment</strong>, añade <code>GITHUB_TOKEN</code> con ese valor y guarda.</li>
-        <li>Al reiniciar, tus listas públicas y compartidas serán permanentes en cualquier móvil, portátil o TV.</li>
-      </ol>
-    </div>
-  `;
+    `;
+  } else {
+    els.cloudAlert.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div>
+          <strong>⚠️ Persistencia temporal activa en Render:</strong> las listas públicas/compartidas se borrarán al reiniciar la instancia si no configuras una nube gratuita.
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${recoverBtnHtml}
+          <button type="button" class="btn-mini" id="toggleCloudSetupBtn" style="flex-shrink:0;">Cómo activarlo (1 min)</button>
+        </div>
+      </div>
+      <div class="cloud-persistence-steps hidden" id="cloudSetupSteps">
+        <ol>
+          <li>Crea en GitHub un <strong>Personal Access Token (classic)</strong> marcando solo el permiso <code>gist</code> (o usa <strong>Firebase RTDB</strong> / <strong>Upstash Redis</strong>).</li>
+          <li>En <strong>Render → tu servicio → Environment</strong>, añade <code>GITHUB_TOKEN</code> con ese valor y guarda.</li>
+          <li>Al reiniciar, abre este dispositivo una vez para que suban automáticamente y serán permanentes en cualquier móvil, portátil o TV.</li>
+        </ol>
+      </div>
+    `;
+  }
+
   const toggleBtn = document.getElementById("toggleCloudSetupBtn");
   const stepsEl = document.getElementById("cloudSetupSteps");
   if (toggleBtn && stepsEl) {
     toggleBtn.onclick = () => stepsEl.classList.toggle("hidden");
+  }
+  const recoverBtn = document.getElementById("recoverCachedPlaylistsBtn");
+  if (recoverBtn) {
+    recoverBtn.onclick = async () => {
+      recoverBtn.disabled = true;
+      recoverBtn.textContent = "Subiendo...";
+      let okCount = 0;
+      for (const item of cachedRecoverables) {
+        try {
+          const saved = await apiPublishPlaylist(item, getVisibility(item));
+          upsertOwnedPublicMirror(saved);
+          okCount++;
+        } catch (_) {}
+      }
+      await fetchPlaylists({ force: true });
+      ctx.toast(okCount ? `✅ Recuperadas ${okCount} listas en el servidor` : "No se pudieron subir las listas");
+    };
   }
 }
 
@@ -669,28 +724,45 @@ export async function fetchPlaylists({ silent = false, fromSync = false, force =
     privatePlaylists = loadStoredPlaylists();
     let fetchErrMsg = "";
     try {
+      const prevCachedList = loadCachedPublicPlaylists();
       publicPlaylists = await apiFetchPublicPlaylists(force);
       const serverIds = new Set(publicPlaylists.map((p) => p.id));
       for (const pl of publicPlaylists) {
         if (pl.isOwner) upsertOwnedPublicMirror(pl);
       }
 
-      // Restaurar espejo local solo si estamos en almacenamiento temporal y el servidor arrancó vacío
-      if (lastStorageMode === "local_file" && !lastStorageError && publicPlaylists.length === 0) {
-        const missingOwned = loadOwnedPublicMirror().filter((m) => m.id && !serverIds.has(m.id));
-        for (const m of missingOwned) {
-          try {
-            const restored = await apiPublishPlaylist(m, m.visibility || "public");
-            publicPlaylists.unshift(restored);
-            upsertOwnedPublicMirror(restored);
-          } catch (_) {}
+      if (!lastStorageError) {
+        if (lastStorageMode === "local_file") {
+          const missingOwned = loadOwnedPublicMirror().filter((m) => m.id && !serverIds.has(m.id));
+          for (const m of missingOwned) {
+            try {
+              const restored = await apiPublishPlaylist(m, m.visibility || "public");
+              publicPlaylists.unshift(restored);
+              serverIds.add(restored.id);
+              upsertOwnedPublicMirror(restored);
+            } catch (_) {}
+          }
+        } else if (lastStorageMode) {
+          // Subir listas locales propias aún no migradas a la nube y limpiar solo las que sí existieron en nube y se borraron
+          const seenOnCloud = loadCloudSeenIds();
+          const ownedMirror = loadOwnedPublicMirror();
+          const toMigrate = ownedMirror.filter((m) => m.id && !serverIds.has(m.id) && !seenOnCloud.has(m.id));
+          for (const m of toMigrate) {
+            try {
+              const restored = await apiPublishPlaylist(m, m.visibility || "public");
+              publicPlaylists.unshift(restored);
+              serverIds.add(restored.id);
+              upsertOwnedPublicMirror(restored);
+            } catch (_) {}
+          }
+          const cleanedMirror = loadOwnedPublicMirror().filter((m) => serverIds.has(m.id) || !seenOnCloud.has(m.id));
+          saveOwnedPublicMirror(cleanedMirror);
+          saveCloudSeenIds(serverIds);
         }
-      } else if (lastStorageMode && lastStorageMode !== "local_file" && !lastStorageError) {
-        // En almacenamiento en nube real, eliminar del espejo listas borradas en otros dispositivos sincronizados
-        const cleanedMirror = loadOwnedPublicMirror().filter((m) => serverIds.has(m.id));
-        saveOwnedPublicMirror(cleanedMirror);
       }
-      saveCachedPublicPlaylists(publicPlaylists);
+      if (publicPlaylists.length > 0 || prevCachedList.length === 0) {
+        saveCachedPublicPlaylists(publicPlaylists);
+      }
     } catch (err) {
       fetchErrMsg = err?.message || String(err);
       if (!silent) {
