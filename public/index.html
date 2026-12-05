@@ -10,13 +10,14 @@
   <meta name="referrer" content="origin" />
   <title>PlayWeb — Centro Multimedia</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png?v=2" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=2" />
+  <link rel="icon" type="image/png" sizes="512x512" href="./icons/icon-512.png?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
-  <link rel="stylesheet" href="./mobile.css?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=8" />
+  <link rel="stylesheet" href="./mobile.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -24,13 +25,11 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-logo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"></polygon>
-          </svg>
+          <img src="./icons/logo-jlg.png" alt="Logo JLG PlayWeb" class="brand-logo-img" />
         </div>
         <div>
           <div class="brand-name">PlayWeb</div>
-          <div class="brand-sub">Centro Multimedia</div>
+          <div class="brand-sub">JLG · Centro Multimedia</div>
         </div>
       </div>
 
@@ -96,13 +95,11 @@
         <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="Menú">☰</button>
         <div class="mobile-topbar-brand">
           <div class="brand-logo">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"></polygon>
-            </svg>
+            <img src="./icons/logo-jlg.png" alt="Logo JLG PlayWeb" class="brand-logo-img" />
           </div>
           <div>
             <div class="mobile-brand-title">PlayWeb</div>
-            <div class="mobile-brand-sub">En línea</div>
+            <div class="mobile-brand-sub">JLG · En línea</div>
           </div>
         </div>
         <form class="global-search" id="globalSearchForm">
@@ -747,7 +744,7 @@
     <div class="car-mode-top-fixed">
       <header class="car-mode-header">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span class="car-mode-brand">🚗 Modo Coche</span>
+          <span class="car-mode-brand"><img src="./icons/logo-jlg.png" alt="JLG" class="car-brand-icon" /> Modo Coche</span>
           <span class="car-wake-badge" id="carModeWakeBadge">☀ Pantalla activa</span>
         </div>
         <button type="button" class="btn btn-danger car-exit-btn" id="carModeCloseBtn">✕ Salir</button>

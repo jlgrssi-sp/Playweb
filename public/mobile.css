@@ -156,9 +156,18 @@
   }
 
   .mobile-topbar-brand .brand-logo {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .mobile-topbar-brand .brand-logo img,
+  .mobile-topbar-brand .brand-logo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
 
   .mobile-topbar-brand .brand-logo svg {
