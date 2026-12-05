@@ -38,6 +38,12 @@ Abre `http://localhost:8080` en tu navegador (puedes cambiar el puerto con `PORT
 3. Render detectará automáticamente `render.yaml` (`python3 server.py` y healthcheck `/api/health`).
 4. En ~1 minuto tendrás tu URL pública `https://playweb-xxxx.onrender.com` con HTTPS automático.
 
+#### Persistencia permanente en la nube (Render gratuito)
+El disco gratuito de Render es temporal y se borra al reiniciar o redesplegar. Para que tus **listas públicas, compartidas y la clave de sincronización** permanezcan siempre visibles en cualquier dispositivo nuevo, añade **una** de estas opciones en **Render → Environment → Environment Variables**:
+- **Opción A (GitHub Gist automático, 1 minuto):** crea un Personal Access Token clásico en GitHub con el permiso `gist` y añádelo como `GITHUB_TOKEN`. PlayWeb creará y actualizará automáticamente un Gist privado con todas tus listas.
+- **Opción B (Firebase Realtime Database):** crea una base en Firebase y añade `FIREBASE_DB_URL` (y opcionalmente `FIREBASE_DB_SECRET`).
+- **Opción C (Upstash Redis):** añade `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
+
 ### Opción 2: Railway
 1. Sube la carpeta `playweb` a GitHub.
 2. En [Railway.app](https://railway.app), crea un proyecto desde el repositorio.

@@ -3,10 +3,10 @@ import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles } from "./iptv.js?v=8";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=14";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=15";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote } from "./tv-remote.js?v=3";
-import { initCarMode } from "./car-mode.js?v=3";
+import { initCarMode } from "./car-mode.js?v=4";
 import {
   getSyncKey,
   generateSyncKey,

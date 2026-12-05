@@ -9,7 +9,7 @@ import {
   toggleAudioRepeat,
   retryCurrentRadio,
 } from "./player.js?v=7";
-import { getAllPlaylists } from "./playlists.js?v=14";
+import { getAllPlaylists } from "./playlists.js?v=15";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "radios"
@@ -397,6 +397,14 @@ export function initCarMode(appCtx) {
       }
     });
   }
+
+  window.addEventListener("playweb:playlists-updated", () => {
+    if (!isOpen) return;
+    const prevScroll = els.grid ? els.grid.scrollTop : 0;
+    renderCarGrid();
+    if (els.grid) els.grid.scrollTop = prevScroll;
+    syncCarModeUI();
+  });
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && isOpen) {

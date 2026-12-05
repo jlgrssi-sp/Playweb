@@ -143,8 +143,26 @@ GITHUB_GIST_DESC = "PlayWeb Public Playlists"
 
 _PLAYLISTS_MEM_CACHE = None
 _PLAYLISTS_MEM_TS = 0.0
-_PLAYLISTS_MEM_TTL = 3.0
+_PLAYLISTS_MEM_TTL = 1.5
 _PLAYLISTS_LAST_ERROR = ""
+_PLAYLISTS_VERSION = 1
+_PLAYLISTS_EVENTS_COND = threading.Condition()
+
+
+def _notify_playlists_changed():
+    global _PLAYLISTS_VERSION
+    with _PLAYLISTS_EVENTS_COND:
+        _PLAYLISTS_VERSION += 1
+        _PLAYLISTS_EVENTS_COND.notify_all()
+
+
+def is_ephemeral_environment():
+    return bool(
+        os.environ.get("RENDER")
+        or os.environ.get("RENDER_SERVICE_ID")
+        or os.environ.get("RAILWAY_ENVIRONMENT")
+        or os.environ.get("FLY_APP_NAME")
+    )
 
 
 def get_playlists_storage_mode():
@@ -203,12 +221,17 @@ def _ensure_github_gist_id():
         return GITHUB_GIST_ID
 
     req = urllib.request.Request(
-        "https://api.github.com/gists?per_page=50",
+        "https://api.github.com/gists?per_page=100",
         headers=_github_headers(),
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
-        gists = json.loads(resp.read().decode("utf-8", errors="replace"))
+    try:
+        with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+            gists = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404):
+            raise RuntimeError(f"GitHub rechazó el acceso a Gists (HTTP {e.code}). Usa un Classic Token con permiso 'gist' o Firebase/Upstash.")
+        raise
     if isinstance(gists, list):
         for g in gists:
             files = g.get("files") or {}
@@ -378,6 +401,7 @@ def save_public_playlists(playlists):
         raise
     _PLAYLISTS_MEM_CACHE = json.loads(json.dumps(playlists))
     _PLAYLISTS_MEM_TS = time.time()
+    _notify_playlists_changed()
 
 
 # ---------------------------------------------------------------------------
@@ -1998,6 +2022,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             and "/api/health" not in msg
             and "/api/yt-prewarm" not in msg
             and "GET /api/playlists/public" not in msg
+            and "GET /api/playlists/stream" not in msg
         ):
             print(f"[HTTP] {self.address_string()} - {msg}")
 
@@ -2080,22 +2105,58 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/health":
+            mode = get_playlists_storage_mode()
             return self.send_json(200, {
                 "status": "ok",
                 "app": "PlayWeb",
-                "playlistsStorage": get_playlists_storage_mode(),
+                "playlistsStorage": mode,
                 "playlistsStorageError": _PLAYLISTS_LAST_ERROR or None,
+                "playlistsVersion": _PLAYLISTS_VERSION,
+                "isEphemeral": mode == "local_file" and is_ephemeral_environment(),
             })
+
+        if path == "/api/playlists/stream":
+            self.send_response(200)
+            self.send_cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            last_sent = -1
+            try:
+                while True:
+                    with _PLAYLISTS_EVENTS_COND:
+                        if last_sent == _PLAYLISTS_VERSION:
+                            _PLAYLISTS_EVENTS_COND.wait(timeout=20.0)
+                        cur_ver = _PLAYLISTS_VERSION
+                    if cur_ver != last_sent:
+                        last_sent = cur_ver
+                        payload = json.dumps({
+                            "version": cur_ver,
+                            "storageMode": get_playlists_storage_mode(),
+                        })
+                        msg = f"event: playlists_version\ndata: {payload}\n\n".encode("utf-8")
+                    else:
+                        msg = b": keepalive\n\n"
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                pass
+            return
 
         if path == "/api/playlists/public":
             client_id = (self.headers.get("X-Client-Id") or (qs.get("clientId") or [""])[0]).strip()
             force = (qs.get("force") or ["0"])[0] == "1"
+            mode = get_playlists_storage_mode()
             with PLAYLISTS_LOCK:
                 items = load_public_playlists(force_refresh=force)
             return self.send_json(200, {
                 "playlists": [serialize_public_playlist(p, client_id) for p in items],
-                "storageMode": get_playlists_storage_mode(),
+                "storageMode": mode,
                 "storageError": _PLAYLISTS_LAST_ERROR or None,
+                "playlistsVersion": _PLAYLISTS_VERSION,
+                "isEphemeral": mode == "local_file" and is_ephemeral_environment(),
             })
 
         if path == "/api/radios":

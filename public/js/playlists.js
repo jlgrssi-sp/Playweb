@@ -118,6 +118,7 @@ let inlineSearchResults = [];
 const els = {
   countBadge: document.getElementById("playlistCountBadge"),
   syncStatus: document.getElementById("playlistsSyncStatus"),
+  cloudAlert: document.getElementById("playlistsCloudAlert"),
   refreshBtn: document.getElementById("refreshPlaylistsBtn"),
   importYtBtn: document.getElementById("importYtBtn"),
   importYtPanel: document.getElementById("importYtPanel"),
@@ -190,6 +191,8 @@ function syncNewFormVisibilityUI() {
 
 let lastStorageMode = "";
 let lastStorageError = "";
+let lastIsEphemeral = false;
+let lastServerVersion = 0;
 
 function loadCachedPublicPlaylists() {
   try {
@@ -207,26 +210,72 @@ function saveCachedPublicPlaylists(list) {
   } catch (_) {}
 }
 
+function renderCloudAlertBanner() {
+  if (!els.cloudAlert) return;
+  const needsCloudSetup = lastStorageMode === "local_file" && lastIsEphemeral;
+  const hasErr = Boolean(lastStorageError);
+
+  if (!needsCloudSetup && !hasErr) {
+    els.cloudAlert.classList.add("hidden");
+    els.cloudAlert.innerHTML = "";
+    return;
+  }
+
+  els.cloudAlert.classList.remove("hidden");
+  if (hasErr) {
+    els.cloudAlert.innerHTML = `
+      <div><strong>⚠️ Error en la persistencia en la nube:</strong> ${ctx.escapeHtml(lastStorageError)}</div>
+      <div style="margin-top:6px;opacity:0.9;">Revisa tus variables de entorno en Render (si usas <code>GITHUB_TOKEN</code>, debe ser un Classic Token con permiso <code>gist</code>, o usa <code>FIREBASE_DB_URL</code> / <code>UPSTASH_REDIS_REST_URL</code>).</div>
+    `;
+    return;
+  }
+
+  els.cloudAlert.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <div>
+        <strong>⚠️ Persistencia temporal activa en Render:</strong> las listas públicas/compartidas se borrarán al reiniciar la instancia y no aparecerán en dispositivos nuevos hasta configurar una nube gratuita.
+      </div>
+      <button type="button" class="btn-mini" id="toggleCloudSetupBtn" style="flex-shrink:0;">Cómo activarlo (1 min)</button>
+    </div>
+    <div class="cloud-persistence-steps hidden" id="cloudSetupSteps">
+      <ol>
+        <li>Crea en GitHub un <strong>Personal Access Token (classic)</strong> marcando solo el permiso <code>gist</code> (o usa <strong>Firebase RTDB</strong> / <strong>Upstash Redis</strong>).</li>
+        <li>En <strong>Render → tu servicio → Environment</strong>, añade <code>GITHUB_TOKEN</code> con ese valor y guarda.</li>
+        <li>Al reiniciar, tus listas públicas y compartidas serán permanentes en cualquier móvil, portátil o TV.</li>
+      </ol>
+    </div>
+  `;
+  const toggleBtn = document.getElementById("toggleCloudSetupBtn");
+  const stepsEl = document.getElementById("cloudSetupSteps");
+  if (toggleBtn && stepsEl) {
+    toggleBtn.onclick = () => stepsEl.classList.toggle("hidden");
+  }
+}
+
 function updateSyncStatusUI(errorMsg = "") {
   if (!els.syncStatus) return;
   if (errorMsg) {
     els.syncStatus.textContent = `⚠️ Error sincronizando listas con el servidor: ${errorMsg}`;
+    renderCloudAlertBanner();
     return;
   }
   const serverCount = publicPlaylists.length;
   const modeLabel =
     lastStorageMode === "firebase"
-      ? "Nube (Firebase)"
+      ? "Nube (Firebase · tiempo real)"
       : lastStorageMode === "github_gist"
-        ? "Nube (GitHub Gist)"
+        ? "Nube (GitHub Gist · tiempo real)"
         : lastStorageMode === "upstash"
-          ? "Nube (Upstash Redis)"
-          : "Almacenamiento temporal (añade GITHUB_TOKEN en Render para no perderlas al reiniciar)";
+          ? "Nube (Upstash Redis · tiempo real)"
+          : lastIsEphemeral
+            ? "Temporal en Render (sin nube configurada)"
+            : "Archivo local";
   if (lastStorageError) {
     els.syncStatus.textContent = `⚠️ ${modeLabel} · ${lastStorageError}`;
-    return;
+  } else {
+    els.syncStatus.textContent = `☁️ ${modeLabel} · ${serverCount} lista${serverCount === 1 ? "" : "s"} pública${serverCount === 1 ? "" : "s"}/compartida${serverCount === 1 ? "" : "s"}`;
   }
-  els.syncStatus.textContent = `☁️ ${modeLabel} · ${serverCount} lista${serverCount === 1 ? "" : "s"} pública${serverCount === 1 ? "" : "s"}/compartida${serverCount === 1 ? "" : "s"}`;
+  renderCloudAlertBanner();
 }
 
 async function apiFetchPublicPlaylists(force = false) {
@@ -239,6 +288,10 @@ async function apiFetchPublicPlaylists(force = false) {
   const data = await res.json();
   lastStorageMode = data.storageMode || "";
   lastStorageError = data.storageError || "";
+  lastIsEphemeral = Boolean(data.isEphemeral);
+  if (typeof data.playlistsVersion === "number") {
+    lastServerVersion = data.playlistsVersion;
+  }
   const list = Array.isArray(data.playlists) ? data.playlists : [];
   return list.map(normalizeServerPlaylist);
 }
@@ -458,27 +511,103 @@ export async function initPlaylists(appCtx) {
   updateBadge();
   renderPlaylists();
 
-  await fetchPlaylists();
+  const ok = await fetchPlaylists({ force: true });
+  if (!ok && publicPlaylists.length === 0) {
+    // Reintento rápido por si el servidor estaba despertando en Render
+    setTimeout(() => {
+      fetchPlaylists({ silent: true, force: true });
+    }, 2500);
+  }
   startAutoSync();
 }
 
 let isSyncingPlaylists = false;
 let autoSyncStarted = false;
+let playlistStream = null;
+let playlistBroadcast = null;
+let sseConnected = false;
+
+function notifyPlaylistsUpdated({ broadcast = true } = {}) {
+  window.dispatchEvent(new CustomEvent("playweb:playlists-updated"));
+  if (broadcast && playlistBroadcast) {
+    try {
+      playlistBroadcast.postMessage({ type: "updated", ts: Date.now() });
+    } catch (_) {}
+  }
+}
+
+function connectPlaylistsStream() {
+  if (typeof EventSource === "undefined") return;
+  if (playlistStream) {
+    try { playlistStream.close(); } catch (_) {}
+    playlistStream = null;
+  }
+  try {
+    const es = new EventSource("/api/playlists/stream");
+    playlistStream = es;
+    es.onopen = () => {
+      sseConnected = true;
+    };
+    es.addEventListener("playlists_version", (ev) => {
+      try {
+        const data = JSON.parse(ev.data || "{}");
+        const ver = Number(data.version || 0);
+        if (ver && ver !== lastServerVersion) {
+          lastServerVersion = ver;
+          fetchPlaylists({ silent: true, fromSync: true, force: true });
+        }
+      } catch (_) {}
+    });
+    es.onerror = () => {
+      sseConnected = false;
+      if (es.readyState === EventSource.CLOSED) {
+        playlistStream = null;
+        setTimeout(() => {
+          if (document.visibilityState === "visible") connectPlaylistsStream();
+        }, 4000);
+      }
+    };
+  } catch (_) {
+    sseConnected = false;
+  }
+}
 
 function startAutoSync() {
   if (autoSyncStarted) return;
   autoSyncStarted = true;
 
-  const runSilentSync = () => {
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      playlistBroadcast = new BroadcastChannel("playweb_playlists_v1");
+      playlistBroadcast.onmessage = () => {
+        fetchPlaylists({ silent: true, fromSync: true, force: true });
+      };
+    } catch (_) {}
+  }
+
+  connectPlaylistsStream();
+
+  const runSilentSync = (force = true) => {
     if (document.visibilityState !== "visible") return;
-    fetchPlaylists({ silent: true, fromSync: true });
+    fetchPlaylists({ silent: true, fromSync: true, force });
   };
 
-  setInterval(runSilentSync, 4000);
+  let tick = 0;
+  setInterval(() => {
+    tick++;
+    // Con SSE abierto validamos nube cada 12s; sin SSE cada 4s
+    if (sseConnected && tick % 3 !== 0) return;
+    runSilentSync(true);
+    if (!sseConnected && !playlistStream) connectPlaylistsStream();
+  }, 4000);
+
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") runSilentSync();
+    if (document.visibilityState === "visible") {
+      runSilentSync(true);
+      if (!playlistStream) connectPlaylistsStream();
+    }
   });
-  window.addEventListener("focus", runSilentSync);
+  window.addEventListener("focus", () => runSilentSync(true));
 }
 
 function isUserTypingInDetail() {
@@ -541,14 +670,14 @@ export async function fetchPlaylists({ silent = false, fromSync = false, force =
     let fetchErrMsg = "";
     try {
       publicPlaylists = await apiFetchPublicPlaylists(force);
-      // Actualizar espejo local con la versión más reciente del servidor (incluye canciones añadidas por otros en listas compartidas)
       const serverIds = new Set(publicPlaylists.map((p) => p.id));
       for (const pl of publicPlaylists) {
         if (pl.isOwner) upsertOwnedPublicMirror(pl);
       }
-      // Si el servidor se reinició (disco efímero) y desapareció una lista propia pública/compartida, restaurarla automáticamente
-      const missingOwned = loadOwnedPublicMirror().filter((m) => m.id && !serverIds.has(m.id));
-      if (missingOwned.length) {
+
+      // Restaurar espejo local solo si estamos en almacenamiento temporal y el servidor arrancó vacío
+      if (lastStorageMode === "local_file" && !lastStorageError && publicPlaylists.length === 0) {
+        const missingOwned = loadOwnedPublicMirror().filter((m) => m.id && !serverIds.has(m.id));
         for (const m of missingOwned) {
           try {
             const restored = await apiPublishPlaylist(m, m.visibility || "public");
@@ -556,6 +685,10 @@ export async function fetchPlaylists({ silent = false, fromSync = false, force =
             upsertOwnedPublicMirror(restored);
           } catch (_) {}
         }
+      } else if (lastStorageMode && lastStorageMode !== "local_file" && !lastStorageError) {
+        // En almacenamiento en nube real, eliminar del espejo listas borradas en otros dispositivos sincronizados
+        const cleanedMirror = loadOwnedPublicMirror().filter((m) => serverIds.has(m.id));
+        saveOwnedPublicMirror(cleanedMirror);
       }
       saveCachedPublicPlaylists(publicPlaylists);
     } catch (err) {
@@ -577,10 +710,18 @@ export async function fetchPlaylists({ silent = false, fromSync = false, force =
 
     updateBadge();
 
-    // Si el usuario está escribiendo en el buscador o renombrando dentro del detalle,
-    // actualizar solo la lista de canciones sin perder el foco ni borrar lo que escribe
-    if (selectedPlaylistId && isUserTypingInDetail()) {
-      const currentPl = playlists.find((p) => p.id === selectedPlaylistId);
+    // Si el detalle de la misma lista ya está abierto, actualizar su contenido sin cerrar paneles ni perder foco/scroll
+    const currentPl = selectedPlaylistId ? playlists.find((p) => p.id === selectedPlaylistId) : null;
+    if (
+      currentPl &&
+      els.detail &&
+      !els.detail.classList.contains("hidden") &&
+      els.detail.dataset.playlistId === currentPl.id &&
+      els.detail.dataset.canEdit === String(Boolean(currentPl.isOwner)) &&
+      patchOpenPlaylistDetailDom(currentPl)
+    ) {
+      // Parcheado en sitio sin perder estado ni scroll
+    } else if (selectedPlaylistId && isUserTypingInDetail()) {
       const songListEl = document.getElementById("plSongList");
       const playAllBtn = document.getElementById("plPlayAllBtn");
       if (currentPl && songListEl) {
@@ -593,6 +734,9 @@ export async function fetchPlaylists({ silent = false, fromSync = false, force =
 
     if (els.modal && !els.modal.classList.contains("hidden")) {
       renderModalList();
+    }
+    if (changed) {
+      notifyPlaylistsUpdated({ broadcast: false });
     }
     return changed;
   } finally {
@@ -773,9 +917,12 @@ async function createPlaylist(name, description, visibility = "private", initial
       const saved = await apiPublishPlaylist(basePl, vis);
       publicPlaylists.unshift(saved);
       upsertOwnedPublicMirror(saved);
+      saveCachedPublicPlaylists(publicPlaylists);
       rebuildCombinedPlaylists();
+      updateSyncStatusUI();
       updateBadge();
       renderPlaylists();
+      notifyPlaylistsUpdated();
       ctx.toast(
         vis === "shared"
           ? `🤝 Lista compartida "${cleanName}" creada`
@@ -822,10 +969,13 @@ async function setPlaylistVisibility(playlistId, nextVis) {
       saveStoredPlaylists(privatePlaylists);
       publicPlaylists = [saved, ...publicPlaylists.filter((p) => p.id !== saved.id)];
       upsertOwnedPublicMirror(saved);
+      saveCachedPublicPlaylists(publicPlaylists);
       if (selectedPlaylistId === target.id) selectedPlaylistId = saved.id;
       rebuildCombinedPlaylists();
+      updateSyncStatusUI();
       updateBadge();
       renderPlaylists();
+      notifyPlaylistsUpdated();
       ctx.toast(
         nextVis === "shared"
           ? `🤝 "${saved.name}" ahora es compartida (cualquiera puede añadir canciones)`
@@ -843,6 +993,7 @@ async function setPlaylistVisibility(playlistId, nextVis) {
       await apiDeletePublicPlaylist(target.id);
       removeOwnedPublicMirror(target.id);
       publicPlaylists = publicPlaylists.filter((p) => p.id !== target.id);
+      saveCachedPublicPlaylists(publicPlaylists);
       const localCopy = {
         ...target,
         visibility: "private",
@@ -854,8 +1005,10 @@ async function setPlaylistVisibility(playlistId, nextVis) {
       privatePlaylists = [localCopy, ...privatePlaylists.filter((p) => p.id !== localCopy.id)];
       saveStoredPlaylists(privatePlaylists);
       rebuildCombinedPlaylists();
+      updateSyncStatusUI();
       updateBadge();
       renderPlaylists();
+      notifyPlaylistsUpdated();
       ctx.toast(`🔒 "${target.name}" ahora es privada`);
     } catch (err) {
       ctx.toast(`No se pudo hacer privada: ${err.message}`);
@@ -870,8 +1023,11 @@ async function setPlaylistVisibility(playlistId, nextVis) {
     const idx = publicPlaylists.findIndex((p) => p.id === target.id);
     if (idx >= 0) publicPlaylists[idx] = saved;
     upsertOwnedPublicMirror(saved);
+    saveCachedPublicPlaylists(publicPlaylists);
     rebuildCombinedPlaylists();
+    updateSyncStatusUI();
     renderPlaylists();
+    notifyPlaylistsUpdated();
     ctx.toast(
       nextVis === "shared"
         ? `🤝 "${saved.name}" ahora es compartida (cualquiera puede añadir canciones)`
@@ -919,8 +1075,10 @@ async function persistOwnedPlaylist(target) {
     const idx = publicPlaylists.findIndex((p) => p.id === target.id);
     if (idx >= 0) publicPlaylists[idx] = saved;
     upsertOwnedPublicMirror(saved);
+    saveCachedPublicPlaylists(publicPlaylists);
     rebuildCombinedPlaylists();
     syncActivePlaylistQueue(saved.id, saved.items || []);
+    notifyPlaylistsUpdated();
     return true;
   } catch (err) {
     ctx.toast(`Error actualizando lista: ${err.message}`);
@@ -958,10 +1116,12 @@ async function addTrackToPlaylist(playlistId, track) {
       const saved = await apiAddTrackToSharedPlaylist(target.id, item);
       const idx = publicPlaylists.findIndex((p) => p.id === target.id);
       if (idx >= 0) publicPlaylists[idx] = saved;
+      saveCachedPublicPlaylists(publicPlaylists);
       rebuildCombinedPlaylists();
       syncActivePlaylistQueue(saved.id, saved.items || []);
       updateBadge();
       renderPlaylists();
+      notifyPlaylistsUpdated();
       ctx.toast(`Añadida a "${saved.name}"`);
     } catch (err) {
       ctx.toast(`No se pudo añadir: ${err.message}`);
@@ -1002,6 +1162,8 @@ async function deletePlaylist(playlistId) {
       await apiDeletePublicPlaylist(playlistId);
       removeOwnedPublicMirror(playlistId);
       publicPlaylists = publicPlaylists.filter((p) => p.id !== playlistId);
+      saveCachedPublicPlaylists(publicPlaylists);
+      updateSyncStatusUI();
     } catch (err) {
       ctx.toast(`No se pudo eliminar la lista: ${err.message}`);
       return;
@@ -1015,6 +1177,7 @@ async function deletePlaylist(playlistId) {
   rebuildCombinedPlaylists();
   updateBadge();
   renderPlaylists();
+  notifyPlaylistsUpdated();
   ctx.toast("Lista eliminada");
 }
 
@@ -1253,6 +1416,30 @@ export function renderPlaylists() {
   };
 }
 
+function patchOpenPlaylistDetailDom(pl) {
+  const titleEl = document.getElementById("plDetailTitle");
+  const subEl = document.getElementById("plDetailSubtitle");
+  const playAllBtn = document.getElementById("plPlayAllBtn");
+  const songListEl = document.getElementById("plSongList");
+  if (!titleEl || !subEl || !songListEl) return false;
+
+  const items = pl.items || [];
+  const vis = getVisibility(pl);
+  titleEl.innerHTML = `🎶 ${ctx.escapeHtml(pl.name)} ${renderVisBadge(vis)}`;
+  subEl.textContent =
+    pl.description ||
+    `${items.length} pista${items.length === 1 ? "" : "s"} · ${
+      vis === "shared"
+        ? "Lista compartida"
+        : vis === "public"
+          ? "Lista pública"
+          : "Lista privada"
+    }`;
+  if (playAllBtn) playAllBtn.disabled = items.length === 0;
+  songListEl.innerHTML = buildSongListHtml(pl);
+  return true;
+}
+
 function renderPlaylistDetail(pl) {
   els.grid.classList.add("hidden");
   els.detail.classList.remove("hidden");
@@ -1266,19 +1453,21 @@ function renderPlaylistDetail(pl) {
   const vis = getVisibility(pl);
   const canEdit = Boolean(pl.isOwner);
   const canAdd = Boolean(pl.isOwner || vis === "shared");
+  els.detail.dataset.playlistId = pl.id;
+  els.detail.dataset.canEdit = String(canEdit);
 
   els.detail.innerHTML = `
     <div class="playlist-hero">
       <div style="min-width:0;">
-        <h2>🎶 ${ctx.escapeHtml(pl.name)} ${renderVisBadge(vis)}</h2>
-        <p class="subtitle">${ctx.escapeHtml(
+        <h2 id="plDetailTitle">🎶 ${ctx.escapeHtml(pl.name)} ${renderVisBadge(vis)}</h2>
+        <p class="subtitle" id="plDetailSubtitle">${ctx.escapeHtml(
           pl.description ||
             `${items.length} pista${items.length === 1 ? "" : "s"} · ${
               vis === "shared"
-                ? "Lista compartida: cualquiera puede añadir canciones"
+                ? "Lista compartida"
                 : vis === "public"
-                  ? "Lista pública · Solo audio continuo"
-                  : "Lista privada · Solo en este dispositivo"
+                  ? "Lista pública"
+                  : "Lista privada"
             }`
         )}</p>
       </div>
