@@ -44,6 +44,11 @@ El disco gratuito de Render es temporal y se borra al reiniciar o redesplegar. P
 - **Opción B (Firebase Realtime Database):** crea una base en Firebase y añade `FIREBASE_DB_URL` (y opcionalmente `FIREBASE_DB_SECRET`).
 - **Opción C (Upstash Redis):** añade `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
 
+#### Acceso privado opcional para compartir solo con amigos
+Si quieres que solo tú y tus amigos podáis usar la web y su proxy:
+- Añade la variable de entorno `ACCESS_CODE` con el código secreto que prefieras (ej. `ACCESS_CODE=mi-clave-amigos`).
+- Al activar `ACCESS_CODE`, PlayWeb pedirá el código al entrar o permitirá desbloquear directamente mediante enlace/QR de invitación (`?invite=TU_CODIGO`).
+
 ### Opción 2: Railway
 1. Sube la carpeta `playweb` a GitHub.
 2. En [Railway.app](https://railway.app), crea un proyecto desde el repositorio.

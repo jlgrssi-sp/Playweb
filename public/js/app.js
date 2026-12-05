@@ -1,21 +1,37 @@
 import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=8";
 import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
-import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=10";
+import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=11";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=17";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote } from "./tv-remote.js?v=3";
 import { initCarMode } from "./car-mode.js?v=4";
 import {
+  installAuthFetchInterceptor,
+  getAccessToken,
+  setAccessToken,
   getSyncKey,
   generateSyncKey,
   linkSyncKey,
   unlinkSyncKey,
   pullCloudSyncProfile,
   pushCloudSyncProfile,
-  mergeByKey,
-} from "./sync.js?v=2";
+  getSyncIncludeIptv,
+  setSyncIncludeIptv,
+  getDisplayName,
+  setDisplayName,
+  getJoinedUnlistedIds,
+  setJoinedUnlistedIds,
+  getSyncTombstones,
+  saveSyncTombstones,
+  recordSyncDeletion,
+  clearSyncDeletion,
+  mergeTombstoneMaps,
+  mergeWithTombstones,
+} from "./sync.js?v=3";
+
+installAuthFetchInterceptor();
 
 let mobileCtrl = null;
 let carModeCtrl = null;
@@ -62,8 +78,27 @@ const els = {
   generateSyncKeyBtn: document.getElementById("generateSyncKeyBtn"),
   copySyncKeyBtn: document.getElementById("copySyncKeyBtn"),
   unlinkSyncKeyBtn: document.getElementById("unlinkSyncKeyBtn"),
+  syncIncludeIptvCheck: document.getElementById("syncIncludeIptvCheck"),
   joinSyncKeyForm: document.getElementById("joinSyncKeyForm"),
   joinSyncKeyInput: document.getElementById("joinSyncKeyInput"),
+
+  // Acceso privado e invitación amigos
+  accessSessionBtnTop: document.getElementById("accessSessionBtnTop"),
+  mobileAccessBtn: document.getElementById("mobileAccessBtn"),
+  accessSessionModal: document.getElementById("accessSessionModal"),
+  closeAccessSessionModalBtn: document.getElementById("closeAccessSessionModalBtn"),
+  inviteLinkGenForm: document.getElementById("inviteLinkGenForm"),
+  inviteCodeGenInput: document.getElementById("inviteCodeGenInput"),
+  inviteLinkResultBox: document.getElementById("inviteLinkResultBox"),
+  inviteLinkQrContainer: document.getElementById("inviteLinkQrContainer"),
+  inviteLinkUrlText: document.getElementById("inviteLinkUrlText"),
+  copyInviteLinkBtn: document.getElementById("copyInviteLinkBtn"),
+  accessLogoutBtn: document.getElementById("accessLogoutBtn"),
+  accessGateOverlay: document.getElementById("accessGateOverlay"),
+  accessGateForm: document.getElementById("accessGateForm"),
+  accessGateCodeInput: document.getElementById("accessGateCodeInput"),
+  accessGateError: document.getElementById("accessGateError"),
+  accessGateSubmitBtn: document.getElementById("accessGateSubmitBtn"),
 };
 
 function loadStore(key, fallback) {
@@ -110,9 +145,11 @@ function toggleFavorite(item) {
   let added = false;
   if (idx >= 0) {
     favorites.splice(idx, 1);
+    recordSyncDeletion("favorites", item.favKey);
     toast("Eliminado de favoritos");
   } else {
-    favorites.unshift(item);
+    clearSyncDeletion("favorites", item.favKey);
+    favorites.unshift({ ...item, updatedAt: Math.floor(Date.now() / 1000) });
     added = true;
     toast("Guardado en favoritos");
   }
@@ -273,6 +310,29 @@ function switchView(viewName) {
 }
 
 let pushSyncTimer = null;
+let lastCloudIptvBackup = null;
+
+function buildCloudSyncPayload({
+  favs = favorites,
+  privatePl = loadStore(PLAYLISTS_KEY, []),
+  iptvList = null,
+  tombstones = getSyncTombstones(),
+  joinedUnlistedIds = getJoinedUnlistedIds(),
+  displayName = getDisplayName(),
+} = {}) {
+  const includeIptv = getSyncIncludeIptv();
+  const effectiveIptv = includeIptv
+    ? (Array.isArray(iptvList) ? iptvList : loadStore(IPTV_PROFILES_KEY, []))
+    : (Array.isArray(lastCloudIptvBackup) ? lastCloudIptvBackup : []);
+  return {
+    favorites: favs,
+    privatePlaylists: privatePl,
+    iptvProfiles: effectiveIptv,
+    tombstones,
+    joinedUnlistedIds,
+    displayName,
+  };
+}
 
 function schedulePushSyncProfile() {
   if (!getSyncKey()) return;
@@ -280,11 +340,7 @@ function schedulePushSyncProfile() {
   pushSyncTimer = setTimeout(async () => {
     pushSyncTimer = null;
     try {
-      await pushCloudSyncProfile({
-        favorites,
-        privatePlaylists: loadStore(PLAYLISTS_KEY, []),
-        iptvProfiles: loadStore(IPTV_PROFILES_KEY, []),
-      });
+      await pushCloudSyncProfile(buildCloudSyncPayload());
     } catch (_) {}
   }, 600);
 }
@@ -295,24 +351,53 @@ async function pullAndMergeSyncProfile({ pushMerged = true } = {}) {
     const cloud = await pullCloudSyncProfile();
     if (!cloud) {
       if (pushMerged) {
-        await pushCloudSyncProfile({
-          favorites,
-          privatePlaylists: loadStore(PLAYLISTS_KEY, []),
-          iptvProfiles: loadStore(IPTV_PROFILES_KEY, []),
-        });
+        await pushCloudSyncProfile(buildCloudSyncPayload());
       }
       return true;
     }
 
-    const mergedFavs = mergeByKey(favorites, cloud.favorites, (f) => f?.favKey);
+    if (Array.isArray(cloud.iptvProfiles)) {
+      lastCloudIptvBackup = cloud.iptvProfiles;
+    }
+
+    const localTombs = getSyncTombstones();
+    const cloudTombs = cloud.tombstones || {};
+    const mergedTombs = {
+      favorites: mergeTombstoneMaps(localTombs.favorites, cloudTombs.favorites),
+      privatePlaylists: mergeTombstoneMaps(localTombs.privatePlaylists, cloudTombs.privatePlaylists),
+      iptvProfiles: mergeTombstoneMaps(localTombs.iptvProfiles, cloudTombs.iptvProfiles),
+    };
+    const tombsChanged = JSON.stringify(mergedTombs) !== JSON.stringify(localTombs);
+    if (tombsChanged) saveSyncTombstones(mergedTombs);
+
+    const mergedFavs = mergeWithTombstones(favorites, cloud.favorites, mergedTombs.favorites, (f) => f?.favKey);
     const localPl = loadStore(PLAYLISTS_KEY, []);
-    const mergedPl = mergeByKey(localPl, cloud.privatePlaylists, (p) => p?.id);
+    const mergedPl = mergeWithTombstones(localPl, cloud.privatePlaylists, mergedTombs.privatePlaylists, (p) => p?.id);
+
+    const includeIptv = getSyncIncludeIptv();
     const localIptv = loadStore(IPTV_PROFILES_KEY, []);
-    const mergedIptv = mergeByKey(localIptv, cloud.iptvProfiles, (p) => p?.id);
+    const mergedIptv = includeIptv
+      ? mergeWithTombstones(localIptv, cloud.iptvProfiles, mergedTombs.iptvProfiles, (p) => p?.id)
+      : localIptv;
+
+    const localJoined = getJoinedUnlistedIds();
+    const mergedJoined = Array.from(
+      new Set([
+        ...localJoined,
+        ...(Array.isArray(cloud.joinedUnlistedIds) ? cloud.joinedUnlistedIds : []),
+      ])
+    ).slice(0, 100);
+    const joinedChanged = JSON.stringify(mergedJoined) !== JSON.stringify(localJoined);
+    if (joinedChanged) setJoinedUnlistedIds(mergedJoined);
+
+    const localNick = getDisplayName();
+    if (!localNick && cloud.displayName) {
+      setDisplayName(cloud.displayName);
+    }
 
     const favChanged = JSON.stringify(mergedFavs) !== JSON.stringify(favorites);
     const plChanged = JSON.stringify(mergedPl) !== JSON.stringify(localPl);
-    const iptvChanged = JSON.stringify(mergedIptv) !== JSON.stringify(localIptv);
+    const iptvChanged = includeIptv && JSON.stringify(mergedIptv) !== JSON.stringify(localIptv);
 
     if (favChanged) {
       favorites = mergedFavs;
@@ -320,21 +405,27 @@ async function pullAndMergeSyncProfile({ pushMerged = true } = {}) {
       updateFavBadge();
       renderFavorites();
     }
-    if (plChanged) {
-      saveStore(PLAYLISTS_KEY, mergedPl);
-      await fetchPlaylists({ silent: true });
+    if (plChanged || joinedChanged) {
+      if (plChanged) saveStore(PLAYLISTS_KEY, mergedPl);
+      await fetchPlaylists({ silent: true, force: joinedChanged });
     }
     if (iptvChanged) {
       saveStore(IPTV_PROFILES_KEY, mergedIptv);
       await refreshIptvProfiles();
     }
 
-    if (pushMerged && (favChanged || plChanged || iptvChanged)) {
-      await pushCloudSyncProfile({
-        favorites: mergedFavs,
-        privatePlaylists: mergedPl,
-        iptvProfiles: mergedIptv,
-      });
+    const cloudTombsDiffer = JSON.stringify(mergedTombs) !== JSON.stringify(cloudTombs);
+    if (pushMerged && (favChanged || plChanged || iptvChanged || joinedChanged || cloudTombsDiffer)) {
+      await pushCloudSyncProfile(
+        buildCloudSyncPayload({
+          favs: mergedFavs,
+          privatePl: mergedPl,
+          iptvList: mergedIptv,
+          tombstones: mergedTombs,
+          joinedUnlistedIds: mergedJoined,
+          displayName: getDisplayName() || cloud.displayName || "",
+        })
+      );
     }
     return true;
   } catch {
@@ -354,7 +445,7 @@ const appCtx = {
 };
 
 // Inicialización
-function bootstrap() {
+async function bootstrap() {
   // Navegación sidebar
   els.navItems.forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
@@ -478,6 +569,9 @@ function bootstrap() {
     }
     if (els.copySyncKeyBtn) els.copySyncKeyBtn.classList.toggle("hidden", !key);
     if (els.unlinkSyncKeyBtn) els.unlinkSyncKeyBtn.classList.toggle("hidden", !key);
+    if (els.syncIncludeIptvCheck) {
+      els.syncIncludeIptvCheck.checked = getSyncIncludeIptv();
+    }
     if (els.syncKeyQrContainer) {
       if (key) {
         const syncUrl = `${window.location.origin}${window.location.pathname}?sync=${encodeURIComponent(key)}`;
@@ -499,6 +593,19 @@ function bootstrap() {
       els.syncBtnTop.classList.toggle("toggle-active", Boolean(key));
       els.syncBtnTop.title = key ? `Sincronizado (${key})` : "Sincronizar dispositivos (Clave / QR)";
     }
+  }
+
+  if (els.syncIncludeIptvCheck) {
+    els.syncIncludeIptvCheck.addEventListener("change", async () => {
+      const enabled = Boolean(els.syncIncludeIptvCheck.checked);
+      setSyncIncludeIptv(enabled);
+      if (enabled && getSyncKey()) {
+        await pullAndMergeSyncProfile({ pushMerged: true });
+        toast("📡 Perfiles IPTV incluidos en la sincronización");
+      } else if (!enabled) {
+        toast("📡 Este dispositivo ya no sincronizará credenciales IPTV");
+      }
+    });
   }
 
   function openSyncModal() {
@@ -568,6 +675,75 @@ function bootstrap() {
     });
   }
 
+  // Modal de acceso privado e invitación para amigos (visible solo si ACCESS_CODE está activo)
+  let pendingInviteUrl = "";
+  function openAccessSessionModal() {
+    if (els.inviteLinkResultBox) els.inviteLinkResultBox.classList.add("hidden");
+    if (els.inviteCodeGenInput) els.inviteCodeGenInput.value = "";
+    if (els.accessSessionModal) els.accessSessionModal.classList.remove("hidden");
+  }
+  function closeAccessSessionModal() {
+    if (els.accessSessionModal) els.accessSessionModal.classList.add("hidden");
+  }
+  if (els.accessSessionBtnTop) els.accessSessionBtnTop.addEventListener("click", openAccessSessionModal);
+  if (els.mobileAccessBtn) els.mobileAccessBtn.addEventListener("click", openAccessSessionModal);
+  if (els.closeAccessSessionModalBtn) els.closeAccessSessionModalBtn.addEventListener("click", closeAccessSessionModal);
+  if (els.accessSessionModal) {
+    els.accessSessionModal.addEventListener("click", (e) => {
+      if (e.target === els.accessSessionModal) closeAccessSessionModal();
+    });
+  }
+  if (els.inviteLinkGenForm) {
+    els.inviteLinkGenForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const code = (els.inviteCodeGenInput?.value || "").trim();
+      if (!code) return;
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        if (!res.ok) {
+          toast("Código incorrecto");
+          return;
+        }
+        pendingInviteUrl = `${window.location.origin}${window.location.pathname}?invite=${encodeURIComponent(code)}`;
+        if (els.inviteLinkUrlText) els.inviteLinkUrlText.textContent = pendingInviteUrl;
+        if (els.inviteLinkQrContainer) {
+          try {
+            els.inviteLinkQrContainer.innerHTML = renderQrSvg(pendingInviteUrl, 200);
+          } catch {
+            els.inviteLinkQrContainer.innerHTML = "";
+          }
+        }
+        if (els.inviteLinkResultBox) els.inviteLinkResultBox.classList.remove("hidden");
+      } catch {
+        toast("No se pudo validar el código");
+      }
+    });
+  }
+  if (els.copyInviteLinkBtn) {
+    els.copyInviteLinkBtn.addEventListener("click", async () => {
+      if (!pendingInviteUrl) return;
+      try {
+        await navigator.clipboard.writeText(pendingInviteUrl);
+        toast("Enlace de invitación copiado");
+      } catch {
+        toast(pendingInviteUrl);
+      }
+    });
+  }
+  if (els.accessLogoutBtn) {
+    els.accessLogoutBtn.addEventListener("click", async () => {
+      try {
+        await fetch("/api/auth/logout", { method: "POST" });
+      } catch (_) {}
+      setAccessToken("");
+      window.location.reload();
+    });
+  }
+
   initPlayer({
     isFavorite,
     toggleFavorite,
@@ -599,16 +775,100 @@ function bootstrap() {
   renderRecents();
   renderFavorites();
   updateSyncModalUI();
+  initStickyHeaderLayout();
+
+  // Si el servidor tiene ACCESS_CODE activo, desbloquear antes de cargar APIs
+  await ensureAuthenticatedAccess();
 
   initSearch(appCtx);
   initPlaylists(appCtx);
-  initStickyHeaderLayout();
 
   // Manejar enlaces profundos: ?sync=PW-XXXX-YYYY y ?view=playlists&playlist=<id>
   handleUrlDeepLinks(updateSyncModalUI);
 
   // Keep-alive y reconexión automática para instancias gratuitas de Render
   startBackendHealthMonitor();
+}
+
+async function ensureAuthenticatedAccess() {
+  const url = new URL(window.location.href);
+  const inviteParam = url.searchParams.get("invite");
+  if (inviteParam) {
+    url.searchParams.delete("invite");
+    if (window.history?.replaceState) {
+      window.history.replaceState(null, "", url.pathname + (url.search ? url.search : "") + url.hash);
+    }
+    try {
+      const loginRes = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: inviteParam.trim() }),
+      });
+      const loginData = await loginRes.json().catch(() => ({}));
+      if (loginRes.ok && loginData.token) {
+        setAccessToken(loginData.token);
+      }
+    } catch (_) {}
+  }
+
+  try {
+    const res = await fetch(`/api/auth/status?_t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const st = await res.json();
+    const authRequired = Boolean(st.authRequired);
+    if (els.accessSessionBtnTop) els.accessSessionBtnTop.classList.toggle("hidden", !authRequired);
+    if (els.mobileAccessBtn) els.mobileAccessBtn.classList.toggle("hidden", !authRequired);
+    if (!authRequired || st.authenticated) return;
+  } catch {
+    return;
+  }
+
+  // Mostrar pantalla de código de invitación hasta desbloquear
+  if (!els.accessGateOverlay || !els.accessGateForm) return;
+  els.accessGateOverlay.classList.remove("hidden");
+  setTimeout(() => els.accessGateCodeInput?.focus(), 60);
+
+  await new Promise((resolve) => {
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      const code = (els.accessGateCodeInput?.value || "").trim();
+      if (!code) return;
+      if (els.accessGateSubmitBtn) {
+        els.accessGateSubmitBtn.disabled = true;
+        els.accessGateSubmitBtn.textContent = "Verificando...";
+      }
+      if (els.accessGateError) {
+        els.accessGateError.classList.add("hidden");
+        els.accessGateError.textContent = "";
+      }
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || "Código incorrecto");
+        }
+        if (data.token) setAccessToken(data.token);
+        els.accessGateForm.removeEventListener("submit", onSubmit);
+        els.accessGateOverlay.classList.add("hidden");
+        resolve();
+      } catch (err) {
+        if (els.accessGateError) {
+          els.accessGateError.textContent = err.message || "Código incorrecto";
+          els.accessGateError.classList.remove("hidden");
+        }
+      } finally {
+        if (els.accessGateSubmitBtn) {
+          els.accessGateSubmitBtn.disabled = false;
+          els.accessGateSubmitBtn.textContent = "🔓 Entrar";
+        }
+      }
+    };
+    els.accessGateForm.addEventListener("submit", onSubmit);
+  });
 }
 
 let stickyStuckState = false;

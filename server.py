@@ -47,6 +47,9 @@ IPTV_SHARE_LOCK = threading.Lock()
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8080"))
 ALLOW_PRIVATE_PROXY = os.environ.get("ALLOW_PRIVATE_PROXY", "0") == "1"
+ACCESS_CODE = os.environ.get("ACCESS_CODE", "").strip()
+ACCESS_SECRET = os.environ.get("ACCESS_SECRET", "").strip()
+ACCESS_COOKIE_NAME = "playweb_access"
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -57,6 +60,54 @@ SSL_CTX = ssl._create_unverified_context()
 
 # Caché simple en memoria: { key: (timestamp, data) }
 CACHE = {}
+
+
+def _get_access_signing_key():
+    if ACCESS_SECRET:
+        return hashlib.sha256(f"playweb-secret:{ACCESS_SECRET}".encode("utf-8")).digest()
+    seed = f"playweb-access-v1:{ACCESS_CODE}:{os.environ.get('GITHUB_TOKEN', '')}:{os.environ.get('FIREBASE_DB_SECRET', '')}:{os.environ.get('UPSTASH_REDIS_REST_TOKEN', '')}"
+    return hashlib.sha256(seed.encode("utf-8")).digest()
+
+
+def _make_access_token(ttl_seconds=30 * 86400):
+    exp = int(time.time()) + int(ttl_seconds)
+    nonce = secrets.token_hex(8)
+    code_fp = hashlib.sha256(ACCESS_CODE.encode("utf-8")).hexdigest()[:12]
+    payload = f"{exp}.{nonce}.{code_fp}"
+    sig = hmac.new(_get_access_signing_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}", exp
+
+
+def _verify_access_token(token):
+    if not ACCESS_CODE:
+        return True
+    raw = str(token or "").strip()
+    parts = raw.split(".")
+    if len(parts) != 4:
+        return False
+    exp_str, nonce, code_fp, sig = parts
+    try:
+        exp = int(exp_str)
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    expected_fp = hashlib.sha256(ACCESS_CODE.encode("utf-8")).hexdigest()[:12]
+    if not hmac.compare_digest(code_fp, expected_fp):
+        return False
+    payload = f"{exp_str}.{nonce}.{code_fp}"
+    expected_sig = hmac.new(_get_access_signing_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected_sig)
+
+
+def _extract_cookie_value(cookie_header, name):
+    if not cookie_header:
+        return ""
+    for part in cookie_header.split(";"):
+        k, sep, v = part.strip().partition("=")
+        if sep and k.strip() == name:
+            return urllib.parse.unquote(v.strip())
+    return ""
 
 
 def cache_get(key, ttl_seconds):
@@ -865,7 +916,7 @@ def _delete_iptv_share(raw_id, owner_token="", skip_owner_check=False):
     return True
 
 
-def sanitize_playlist_item(raw):
+def sanitize_playlist_item(raw, default_added_by_name="", default_added_by_hash=""):
     if not isinstance(raw, dict):
         return None
     video_id = str(raw.get("videoId") or "").strip()[:64]
@@ -873,7 +924,9 @@ def sanitize_playlist_item(raw):
     title = str(raw.get("title") or raw.get("name") or "Sin título").strip()[:200]
     if not title:
         title = "Sin título"
-    return {
+    added_by_name = str(raw.get("addedByName") or default_added_by_name or "").strip()[:40]
+    added_by_hash = str(raw.get("addedByHash") or default_added_by_hash or "").strip()[:32]
+    out = {
         "id": item_id,
         "videoId": video_id,
         "title": title,
@@ -883,6 +936,11 @@ def sanitize_playlist_item(raw):
         "audioOnly": bool(raw.get("audioOnly", True)),
         "addedAt": int(raw.get("addedAt") or time.time()),
     }
+    if added_by_name:
+        out["addedByName"] = added_by_name
+    if added_by_hash:
+        out["addedByHash"] = added_by_hash
+    return out
 
 
 def sanitize_public_playlist(raw, owner_token, existing=None):
@@ -891,12 +949,48 @@ def sanitize_public_playlist(raw, owner_token, existing=None):
         raise ValueError("El nombre de la lista es obligatorio.")
     description = str(raw.get("description") or "").strip()[:300]
     vis_raw = str(raw.get("visibility") or (existing.get("visibility") if existing else "public") or "public").strip().lower()
-    visibility = "shared" if vis_raw == "shared" else "public"
+    if vis_raw == "shared":
+        visibility = "shared"
+    elif vis_raw == "unlisted":
+        visibility = "unlisted"
+    else:
+        visibility = "public"
+
+    if visibility == "shared":
+        allow_collab = True
+    elif visibility == "unlisted":
+        if "allowCollab" in raw:
+            allow_collab = bool(raw.get("allowCollab"))
+        elif existing is not None:
+            allow_collab = bool(existing.get("allowCollab", True))
+        else:
+            allow_collab = True
+    else:
+        allow_collab = False
+
+    owner_name = str(raw.get("ownerName") or (existing.get("ownerName") if existing else "") or "").strip()[:40]
+    existing_by_id = {}
+    existing_by_vid = {}
+    if existing and isinstance(existing.get("items"), list):
+        for old_it in existing["items"]:
+            if not isinstance(old_it, dict):
+                continue
+            if old_it.get("id"):
+                existing_by_id[old_it["id"]] = old_it
+            if old_it.get("videoId"):
+                existing_by_vid[old_it["videoId"]] = old_it
+
+    owner_hash = _hash_secret_id(owner_token)[:16]
     raw_items = raw.get("items")
     if isinstance(raw_items, list):
         items = []
         for it in raw_items[:500]:
-            cleaned = sanitize_playlist_item(it)
+            old_match = None
+            if isinstance(it, dict):
+                old_match = existing_by_id.get(it.get("id")) or existing_by_vid.get(it.get("videoId"))
+            def_name = (old_match or {}).get("addedByName") or owner_name
+            def_hash = (old_match or {}).get("addedByHash") or owner_hash
+            cleaned = sanitize_playlist_item(it, default_added_by_name=def_name, default_added_by_hash=def_hash)
             if cleaned:
                 items.append(cleaned)
     elif existing is not None:
@@ -908,33 +1002,71 @@ def sanitize_public_playlist(raw, owner_token, existing=None):
     pl_id = str(raw.get("id") or (existing.get("id") if existing else "") or uuid.uuid4().hex[:8]).strip()[:64]
     pl_id = re.sub(r"[^a-zA-Z0-9_-]", "", pl_id) or uuid.uuid4().hex[:8]
     created_at = int(existing.get("createdAt") if existing else (raw.get("createdAt") or now))
-    return {
+    out = {
         "id": pl_id,
         "name": name,
         "description": description,
         "visibility": visibility,
+        "allowCollab": allow_collab,
         "createdAt": created_at,
         "updatedAt": now,
         "items": items,
         "ownerToken": owner_token,
     }
+    if owner_name:
+        out["ownerName"] = owner_name
+    return out
 
 
 def serialize_public_playlist(pl, client_id=""):
-    visibility = "shared" if pl.get("visibility") == "shared" else "public"
+    vis_raw = pl.get("visibility")
+    if vis_raw == "shared":
+        visibility = "shared"
+    elif vis_raw == "unlisted":
+        visibility = "unlisted"
+    else:
+        visibility = "public"
+    allow_collab = True if visibility == "shared" else (bool(pl.get("allowCollab", True)) if visibility == "unlisted" else False)
     is_owner = bool(client_id and pl.get("ownerToken") == client_id)
+    client_hash = _hash_secret_id(client_id)[:16] if client_id else ""
+
+    safe_items = []
+    for it in (pl.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        item_hash = str(it.get("addedByHash") or "")
+        added_by_mine = bool(client_hash and item_hash and hmac.compare_digest(item_hash, client_hash))
+        safe_it = {
+            "id": it.get("id", ""),
+            "videoId": it.get("videoId", ""),
+            "title": it.get("title", "Sin título"),
+            "channel": it.get("channel", ""),
+            "duration": it.get("duration", ""),
+            "thumbnail": it.get("thumbnail", ""),
+            "audioOnly": bool(it.get("audioOnly", True)),
+            "addedAt": it.get("addedAt", 0),
+            "addedByMine": added_by_mine,
+            "canRemove": bool(is_owner or added_by_mine),
+        }
+        if it.get("addedByName"):
+            safe_it["addedByName"] = it["addedByName"]
+        safe_items.append(safe_it)
+
     return {
         "id": pl.get("id", ""),
         "name": pl.get("name", ""),
         "description": pl.get("description", ""),
+        "ownerName": pl.get("ownerName", ""),
         "visibility": visibility,
+        "allowCollab": allow_collab,
         "createdAt": pl.get("createdAt", 0),
         "updatedAt": pl.get("updatedAt", pl.get("createdAt", 0)),
-        "items": pl.get("items", []),
-        "isPublic": True,
+        "items": safe_items,
+        "isPublic": visibility in ("public", "shared"),
         "isShared": visibility == "shared",
+        "isUnlisted": visibility == "unlisted",
         "isOwner": is_owner,
-        "canAddItems": bool(is_owner or visibility == "shared"),
+        "canAddItems": bool(is_owner or allow_collab),
     }
 
 
@@ -2706,9 +2838,48 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
     def send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, Authorization, X-Client-Id, X-Sync-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, Authorization, X-Client-Id, X-Sync-Token, X-Access-Token")
 
-    def send_json(self, status, data):
+    def _get_client_ip(self):
+        return (self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
+
+    def _extract_access_token(self, qs=None):
+        hdr_tok = (self.headers.get("X-Access-Token") or "").strip()
+        if hdr_tok:
+            return hdr_tok
+        auth_hdr = (self.headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            return auth_hdr[7:].strip()
+        if qs:
+            q_tok = (qs.get("accessToken") or [""])[0].strip()
+            if q_tok:
+                return q_tok
+        cookie_tok = _extract_cookie_value(self.headers.get("Cookie") or "", ACCESS_COOKIE_NAME)
+        return cookie_tok
+
+    def _is_authorized(self, qs=None):
+        if not ACCESS_CODE:
+            return True
+        tok = self._extract_access_token(qs)
+        return _verify_access_token(tok)
+
+    def _is_https_request(self):
+        proto = (self.headers.get("X-Forwarded-Proto") or "").lower()
+        return proto == "https" or (self.headers.get("Origin") or "").lower().startswith("https://")
+
+    def _build_access_cookie(self, token, max_age):
+        parts = [
+            f"{ACCESS_COOKIE_NAME}={urllib.parse.quote(token, safe='')}",
+            "Path=/",
+            f"Max-Age={int(max_age)}",
+            "HttpOnly",
+            "SameSite=Lax",
+        ]
+        if self._is_https_request():
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def send_json(self, status, data, extra_headers=None):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_cors_headers()
@@ -2716,8 +2887,17 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.send_header("Pragma", "no-cache")
+        if extra_headers:
+            for k, v in extra_headers:
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_unauthorized(self):
+        return self.send_json(401, {
+            "error": "Acceso protegido. Introduce el código de invitación.",
+            "authRequired": True,
+        })
 
     def read_json_body(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -2740,6 +2920,12 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
         if path == "/api/health":
             self.send_response(200)
+            self.send_cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path.startswith("/api/") and not self._is_authorized(qs):
+            self.send_response(401)
             self.send_cors_headers()
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -2786,11 +2972,23 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             return self.send_json(200, {
                 "status": "ok",
                 "app": "PlayWeb",
+                "authRequired": bool(ACCESS_CODE),
+                "authenticated": self._is_authorized(qs),
                 "playlistsStorage": mode,
                 "playlistsStorageError": _PLAYLISTS_LAST_ERROR or None,
                 "playlistsVersion": _PLAYLISTS_VERSION,
                 "isEphemeral": mode == "local_file" and is_ephemeral_environment(),
             })
+
+        if path == "/api/auth/status":
+            return self.send_json(200, {
+                "ok": True,
+                "authRequired": bool(ACCESS_CODE),
+                "authenticated": self._is_authorized(qs),
+            })
+
+        if path.startswith("/api/") and not self._is_authorized(qs):
+            return self._send_unauthorized()
 
         if path == "/api/playlists/stream":
             self.send_response(200)
@@ -2825,15 +3023,40 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         if path == "/api/playlists/public":
             client_id = (self.headers.get("X-Client-Id") or (qs.get("clientId") or [""])[0]).strip()
             force = (qs.get("force") or ["0"])[0] == "1"
+            raw_ids = (qs.get("ids") or [""])[0]
+            allowed_unlisted_ids = {x.strip() for x in raw_ids.split(",") if x.strip()}
             mode = get_playlists_storage_mode()
             with PLAYLISTS_LOCK:
                 items = load_public_playlists(force_refresh=force)
+            visible = []
+            for p in items:
+                vis = p.get("visibility", "public")
+                if vis == "unlisted":
+                    is_own = bool(client_id and p.get("ownerToken") == client_id)
+                    if not is_own and p.get("id") not in allowed_unlisted_ids:
+                        continue
+                visible.append(serialize_public_playlist(p, client_id))
             return self.send_json(200, {
-                "playlists": [serialize_public_playlist(p, client_id) for p in items],
+                "playlists": visible,
                 "storageMode": mode,
                 "storageError": _PLAYLISTS_LAST_ERROR or None,
                 "playlistsVersion": _PLAYLISTS_VERSION,
                 "isEphemeral": mode == "local_file" and is_ephemeral_environment(),
+            })
+
+        if path.startswith("/api/playlists/public/"):
+            pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")
+            if not pl_id or "/" in pl_id:
+                return self.send_json(400, {"error": "ID de lista inválido."})
+            client_id = (self.headers.get("X-Client-Id") or (qs.get("clientId") or [""])[0]).strip()
+            with PLAYLISTS_LOCK:
+                items = load_public_playlists(force_refresh=False)
+            found = next((p for p in items if p.get("id") == pl_id), None)
+            if not found:
+                return self.send_json(404, {"error": "Lista no encontrada."})
+            return self.send_json(200, {
+                "ok": True,
+                "playlist": serialize_public_playlist(found, client_id),
             })
 
         if path == "/api/radios":
@@ -2943,6 +3166,39 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path == "/api/auth/login":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("auth_login", client_ip, max_requests=10, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiados intentos. Espera un minuto."})
+            if not ACCESS_CODE:
+                return self.send_json(200, {"ok": True, "authRequired": False, "authenticated": True})
+            try:
+                body = self.read_json_body()
+                code = str(body.get("code") or "").strip()
+                if not code or not hmac.compare_digest(code.encode("utf-8"), ACCESS_CODE.encode("utf-8")):
+                    return self.send_json(401, {"error": "Código de acceso incorrecto.", "authRequired": True})
+                token, exp = _make_access_token(30 * 86400)
+                cookie_hdr = self._build_access_cookie(token, 30 * 86400)
+                return self.send_json(
+                    200,
+                    {"ok": True, "authRequired": True, "authenticated": True, "token": token, "expiresAt": exp},
+                    extra_headers=[("Set-Cookie", cookie_hdr)],
+                )
+            except Exception as e:
+                return self.send_json(400, {"error": str(e)})
+
+        if path == "/api/auth/logout":
+            cookie_hdr = self._build_access_cookie("", 0)
+            return self.send_json(
+                200,
+                {"ok": True, "authenticated": not bool(ACCESS_CODE)},
+                extra_headers=[("Set-Cookie", cookie_hdr)],
+            )
+
+        if path.startswith("/api/") and not self._is_authorized(qs):
+            return self._send_unauthorized()
 
         if path == "/api/yt-prewarm":
             try:
@@ -2966,7 +3222,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(502, {"error": f"No se pudo importar la lista de YouTube: {e}"})
 
         if path == "/api/playlists/generate-ai":
-            client_ip = (self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
+            client_ip = self._get_client_ip()
             if not _check_rate_limit("ai_playlist", client_ip, max_requests=12, window_seconds=60):
                 return self.send_json(429, {"error": "Demasiadas peticiones de IA seguidas. Espera un minuto."})
             try:
@@ -2981,6 +3237,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(502, {"error": f"No se pudo generar la lista con IA: {e}"})
 
         if path == "/api/sync/claim":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("sync_claim", client_ip, max_requests=15, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas peticiones de vinculación. Espera un minuto."})
             try:
                 body = self.read_json_body()
                 old_token = str(body.get("oldClientId") or "").strip()[:128]
@@ -3142,8 +3401,14 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             try:
                 body = self.read_json_body()
                 client_id = str(body.get("ownerToken") or self.headers.get("X-Client-Id") or "").strip()[:128]
+                added_by_name = str(body.get("addedByName") or "").strip()[:40]
+                client_hash = _hash_secret_id(client_id)[:16] if client_id else ""
                 raw_item = body.get("item") if isinstance(body.get("item"), dict) else body
-                cleaned = sanitize_playlist_item(raw_item)
+                cleaned = sanitize_playlist_item(
+                    raw_item,
+                    default_added_by_name=added_by_name,
+                    default_added_by_hash=client_hash,
+                )
                 if not cleaned or not cleaned.get("title"):
                     return self.send_json(400, {"error": "Datos de canción inválidos."})
                 with PLAYLISTS_LOCK:
@@ -3153,8 +3418,10 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                         return self.send_json(404, {"error": "Lista no encontrada."})
                     pl = playlists[idx]
                     is_owner = bool(client_id and pl.get("ownerToken") == client_id)
-                    if pl.get("visibility") != "shared" and not is_owner:
-                        return self.send_json(403, {"error": "Solo las listas compartidas permiten añadir canciones a otros usuarios."})
+                    vis = pl.get("visibility", "public")
+                    can_collab = (vis == "shared") or (vis == "unlisted" and bool(pl.get("allowCollab", True)))
+                    if not is_owner and not can_collab:
+                        return self.send_json(403, {"error": "Esta lista no admite canciones de otros usuarios."})
                     items = pl.get("items")
                     if not isinstance(items, list):
                         items = []
@@ -3177,8 +3444,15 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
     def do_PUT(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/") and not self._is_authorized(qs):
+            return self._send_unauthorized()
 
         if path == "/api/sync/profile":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("sync_put", client_ip, max_requests=30, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas actualizaciones seguidas. Espera un minuto."})
             sync_token = (self.headers.get("X-Sync-Token") or "").strip()
             try:
                 body = self.read_json_body()
@@ -3226,6 +3500,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
 
+        if path.startswith("/api/") and not self._is_authorized(qs):
+            return self._send_unauthorized()
+
         if path == "/api/iptv/share":
             share_id = (qs.get("id") or [""])[0].strip()
             owner_token = str(self.headers.get("X-Client-Id") or (qs.get("ownerToken") or [""])[0]).strip()[:128]
@@ -3241,6 +3518,44 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo revocar el código IPTV: {e}"})
+
+        if path.startswith("/api/playlists/public/") and "/items/" in path:
+            tail = path[len("/api/playlists/public/"):]
+            parts = tail.split("/items/", 1)
+            pl_id = urllib.parse.unquote(parts[0]).strip("/")
+            item_id = urllib.parse.unquote(parts[1]).strip("/") if len(parts) > 1 else ""
+            if not pl_id or not item_id:
+                return self.send_json(400, {"error": "Identificador de lista o canción inválido."})
+            client_id = str(self.headers.get("X-Client-Id") or (qs.get("ownerToken") or [""])[0]).strip()[:128]
+            client_hash = _hash_secret_id(client_id)[:16] if client_id else ""
+            try:
+                with PLAYLISTS_LOCK:
+                    playlists = load_public_playlists(force_refresh=True)
+                    idx = next((i for i, p in enumerate(playlists) if p.get("id") == pl_id), None)
+                    if idx is None:
+                        return self.send_json(404, {"error": "Lista no encontrada."})
+                    pl = playlists[idx]
+                    is_owner = bool(client_id and pl.get("ownerToken") == client_id)
+                    items = pl.get("items") or []
+                    target_idx = next(
+                        (i for i, it in enumerate(items) if it.get("id") == item_id or it.get("videoId") == item_id),
+                        None,
+                    )
+                    if target_idx is None:
+                        return self.send_json(404, {"error": "Canción no encontrada en la lista."})
+                    target_item = items[target_idx]
+                    item_hash = str(target_item.get("addedByHash") or "")
+                    added_by_mine = bool(client_hash and item_hash and hmac.compare_digest(item_hash, client_hash))
+                    if not is_owner and not added_by_mine:
+                        return self.send_json(403, {"error": "Solo puedes quitar canciones añadidas por ti o si eres el autor."})
+                    items.pop(target_idx)
+                    pl["items"] = items
+                    pl["updatedAt"] = int(time.time())
+                    playlists[idx] = pl
+                    save_public_playlists(playlists)
+                return self.send_json(200, {"ok": True, "playlist": serialize_public_playlist(pl, client_id)})
+            except Exception as e:
+                return self.send_json(500, {"error": f"No se pudo quitar la canción: {e}"})
 
         if path.startswith("/api/playlists/public/"):
             pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")

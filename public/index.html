@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=13" />
+  <link rel="stylesheet" href="./styles.css?v=14" />
   <link rel="stylesheet" href="./mobile.css?v=7" />
 </head>
 <body>
@@ -112,6 +112,7 @@
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
             <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu">
               <button type="button" class="mobile-more-item" id="mobileSyncBtn">🔄 Sincronizar dispositivos</button>
+              <button type="button" class="mobile-more-item hidden" id="mobileAccessBtn">🔐 Acceso privado</button>
               <button type="button" class="mobile-more-item" id="mobileTvModeBtn">📺 Modo Smart TV</button>
               <button type="button" class="mobile-more-item" id="mobileBackupBtn">💾 Copia de seguridad</button>
             </div>
@@ -123,6 +124,7 @@
           </button>
           <button class="topbar-mode-btn" id="carModeBtnTop" title="Modo Coche (Controles grandes y pantalla activa)">🚗 <span>Coche</span></button>
           <button class="topbar-mode-btn" id="tvModeToggleTop" title="Modo Smart TV (Navegación con mando)">📺 <span>Modo TV</span></button>
+          <button class="icon-btn hidden" id="accessSessionBtnTop" title="Acceso privado / Invitar amigos">🔐</button>
           <button class="icon-btn" id="syncDevicesBtnTop" title="Sincronizar dispositivos (Clave / QR)">🔄</button>
           <button class="icon-btn" id="connectMobileBtnTop" title="Abrir en Móvil / Tablet (QR)">📱</button>
           <button class="icon-btn" id="backupBtnTop" title="Copia de seguridad (Exportar / Importar)">💾</button>
@@ -430,9 +432,10 @@
           <div class="view-header">
             <div>
               <h1>Listas de Reproducción</h1>
-              <p class="subtitle" id="playlistsSyncStatus">Privadas, públicas y compartidas</p>
+              <p class="subtitle" id="playlistsSyncStatus">Privadas, solo enlace, públicas y compartidas</p>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button class="btn btn-secondary" id="myNicknameBtn" title="Tu apodo al añadir canciones con amigos">👤 <span id="myNicknameLabel">Apodo</span></button>
               <button class="btn btn-secondary" id="refreshPlaylistsBtn" title="Sincronizar listas">↻</button>
               <button class="btn btn-ai" id="aiPlaylistBtn" title="Generar lista automáticamente con IA gratuita">✨ Crear con IA</button>
               <button class="btn btn-secondary" id="importYtBtn" title="Importar playlist de YouTube">📥 Importar YouTube</button>
@@ -472,6 +475,7 @@
                 <label>Visibilidad</label>
                 <div class="segmented visibility-segmented" id="aiPlaylistVisTabs">
                   <button type="button" class="seg-btn active" data-vis="private">🔒 Privada</button>
+                  <button type="button" class="seg-btn" data-vis="unlisted">🔗 Solo enlace</button>
                   <button type="button" class="seg-btn" data-vis="public">🌐 Pública</button>
                   <button type="button" class="seg-btn" data-vis="shared">🤝 Compartida</button>
                 </div>
@@ -498,6 +502,7 @@
                   <label>Visibilidad</label>
                   <div class="segmented visibility-segmented" id="importYtVisTabs">
                     <button type="button" class="seg-btn active" data-vis="private">🔒 Privada</button>
+                    <button type="button" class="seg-btn" data-vis="unlisted">🔗 Solo enlace</button>
                     <button type="button" class="seg-btn" data-vis="public">🌐 Pública</button>
                     <button type="button" class="seg-btn" data-vis="shared">🤝 Compartida</button>
                   </div>
@@ -526,10 +531,15 @@
                 <label>Visibilidad</label>
                 <div class="segmented visibility-segmented" id="newPlaylistVisTabs">
                   <button type="button" class="seg-btn active" data-vis="private">🔒 Privada</button>
+                  <button type="button" class="seg-btn" data-vis="unlisted">🔗 Solo enlace</button>
                   <button type="button" class="seg-btn" data-vis="public">🌐 Pública</button>
                   <button type="button" class="seg-btn" data-vis="shared">🤝 Compartida</button>
                 </div>
                 <small class="form-hint" id="newPlaylistVisHint">Solo visible en este dispositivo.</small>
+                <label class="inline-check-row hidden" id="newPlaylistCollabRow">
+                  <input type="checkbox" id="newPlaylistAllowCollab" checked />
+                  <span>🤝 Permitir que amigos con el enlace añadan canciones (Modo Fiesta)</span>
+                </label>
               </div>
               <div class="form-actions">
                 <button type="submit" class="btn btn-primary">Crear lista</button>
@@ -541,6 +551,7 @@
           <div class="segmented playlists-filter-bar" id="playlistsFilterTabs">
             <button class="seg-btn active" data-filter="all">Todas</button>
             <button class="seg-btn" data-filter="private">🔒 Privadas</button>
+            <button class="seg-btn" data-filter="unlisted">🔗 Solo enlace</button>
             <button class="seg-btn" data-filter="public">🌐 Públicas</button>
             <button class="seg-btn" data-filter="shared">🤝 Compartidas</button>
           </div>
@@ -757,7 +768,7 @@
         <button class="icon-btn" id="closeSyncDevicesModalBtn">✕</button>
       </div>
       <p class="subtitle" style="margin-bottom:12px;">
-        Comparte listas propias, favoritos y perfiles IPTV con una clave corta o QR.
+        Sincroniza listas, favoritos, borrados y opcionalmente IPTV entre tus dispositivos con cifrado E2EE.
       </p>
 
       <div class="card-panel" style="padding:14px;margin-bottom:14px;" id="syncActivePanel">
@@ -769,16 +780,69 @@
           <button type="button" class="btn btn-secondary hidden" id="copySyncKeyBtn">📋 Copiar</button>
           <button type="button" class="btn btn-danger hidden" id="unlinkSyncKeyBtn">Desvincular</button>
         </div>
+        <label class="inline-check-row" style="margin-top:12px;">
+          <input type="checkbox" id="syncIncludeIptvCheck" checked />
+          <span>📡 Sincronizar también credenciales IPTV en este dispositivo</span>
+        </label>
+        <small class="form-hint" style="display:block;margin-top:4px;">Desactívalo en dispositivos compartidos o Smart TVs de invitados para no descargar tus perfiles IPTV.</small>
       </div>
 
       <form id="joinSyncKeyForm" class="iptv-form" style="margin-top:0;">
         <div class="form-row">
           <label>Vincular clave de otro dispositivo:</label>
           <div style="display:flex;gap:8px;">
-            <input type="text" id="joinSyncKeyInput" placeholder="Ej. PW-7K9M-X42Q" style="flex:1;text-transform:uppercase;" required />
+            <input type="text" id="joinSyncKeyInput" placeholder="Ej. PW-7K9M-X42Q-8B3N" style="flex:1;text-transform:uppercase;" required />
             <button type="submit" class="btn btn-primary">Vincular</button>
           </div>
         </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL ACCESO PRIVADO E INVITACIÓN A AMIGOS (SOLO SI ACCESS_CODE ESTÁ ACTIVO) -->
+  <div class="modal-backdrop hidden" id="accessSessionModal">
+    <div class="modal-card connect-modal-card">
+      <div class="modal-header">
+        <h3>🔐 Acceso privado</h3>
+        <button class="icon-btn" id="closeAccessSessionModalBtn">✕</button>
+      </div>
+      <p class="subtitle" style="margin-bottom:12px;">
+        Esta instancia de PlayWeb está protegida con código de invitación.
+      </p>
+      <form id="inviteLinkGenForm" class="iptv-form" style="margin-top:0;margin-bottom:14px;">
+        <div class="form-row">
+          <label for="inviteCodeGenInput">Generar enlace o QR de invitación para un amigo</label>
+          <div style="display:flex;gap:8px;">
+            <input type="password" id="inviteCodeGenInput" placeholder="Introduce el código de acceso" style="flex:1;" autocomplete="off" />
+            <button type="submit" class="btn btn-primary">Crear QR</button>
+          </div>
+        </div>
+      </form>
+      <div class="hidden" id="inviteLinkResultBox" style="margin-bottom:14px;">
+        <div class="qr-box" id="inviteLinkQrContainer"></div>
+        <div class="connect-url-row">
+          <span class="connect-url-text" id="inviteLinkUrlText"></span>
+          <button type="button" class="btn btn-primary" id="copyInviteLinkBtn" style="padding:8px 12px;font-size:0.82rem;">Copiar</button>
+        </div>
+      </div>
+      <button type="button" class="btn btn-danger" id="accessLogoutBtn" style="width:100%;">🚪 Bloquear / Cerrar sesión en este dispositivo</button>
+    </div>
+  </div>
+
+  <!-- PANTALLA DE BLOQUEO SI ACCESS_CODE ESTÁ ACTIVO -->
+  <div class="access-gate-overlay hidden" id="accessGateOverlay" role="dialog" aria-modal="true" aria-label="Acceso privado a PlayWeb">
+    <div class="access-gate-card">
+      <div class="access-gate-logo">
+        <img src="./icons/logo-jlg.png" alt="Logo PlayWeb" />
+      </div>
+      <h2>PlayWeb Privado</h2>
+      <p class="subtitle">Introduce el código de invitación para acceder a radios, TV, listas e IPTV.</p>
+      <form id="accessGateForm" class="iptv-form" style="margin-top:16px;">
+        <div class="form-row">
+          <input type="password" id="accessGateCodeInput" placeholder="Código de invitación..." autocomplete="current-password" required />
+        </div>
+        <p class="access-gate-error hidden" id="accessGateError"></p>
+        <button type="submit" class="btn btn-primary" id="accessGateSubmitBtn" style="width:100%;margin-top:6px;">🔓 Entrar</button>
       </form>
     </div>
   </div>
@@ -862,6 +926,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=20"></script>
+  <script type="module" src="./js/app.js?v=21"></script>
 </body>
 </html>

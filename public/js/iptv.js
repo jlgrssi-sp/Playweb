@@ -6,7 +6,9 @@ import {
   deriveLookupId,
   encryptJsonWithSecret,
   decryptJsonWithSecret,
-} from "./sync.js?v=2";
+  recordSyncDeletion,
+  clearSyncDeletion,
+} from "./sync.js?v=3";
 
 const IPTV_PROFILES_KEY = "playweb_iptv_profiles_v1";
 const iptvEpgMap = new Map(); // stream_id -> { now, next }
@@ -422,8 +424,10 @@ export async function importIptvByCode(rawCode) {
       m3uText: src.m3uText || "",
       shareCode: clean,
       createdAt: match?.createdAt || Math.floor(Date.now() / 1000),
+      updatedAt: Math.floor(Date.now() / 1000),
     };
 
+    clearSyncDeletion("iptvProfiles", profile.id);
     profiles = [profile, ...profiles.filter((p) => p.id !== profile.id)];
     saveStoredProfiles(profiles);
     renderProfiles();
@@ -508,6 +512,7 @@ function renderProfiles() {
 
     if (actionEl.dataset.action === "delete") {
       if (!confirm(`¿Eliminar el perfil "${p.name}"?`)) return;
+      recordSyncDeletion("iptvProfiles", p.id);
       profiles = profiles.filter((item) => item.id !== p.id);
       saveStoredProfiles(profiles);
       if (activeProfile && activeProfile.id === p.id) activeProfile = null;
@@ -566,6 +571,7 @@ async function handleSaveAndConnect(e) {
       fullUrl: (payload.fullUrl || "").trim(),
       m3uText: payload.m3uText || "",
       createdAt: Math.floor(Date.now() / 1000),
+      updatedAt: Math.floor(Date.now() / 1000),
     };
 
     if (profile.mode === "full_url" && profile.fullUrl) {

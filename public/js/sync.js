@@ -235,13 +235,217 @@ export function getSyncKey() {
 export function generateSyncKey() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const pick = (n) => {
+    const rnd = randomBytes(n);
     let s = "";
     for (let i = 0; i < n; i++) {
-      s += chars[Math.floor(Math.random() * chars.length)];
+      s += chars[rnd[i] % chars.length];
     }
     return s;
   };
-  return `PW-${pick(4)}-${pick(4)}`;
+  return `PW-${pick(4)}-${pick(4)}-${pick(4)}`;
+}
+
+const ACCESS_TOKEN_STORAGE = "playweb_access_token_v1";
+const SYNC_INCLUDE_IPTV_KEY = "playweb_sync_include_iptv_v1";
+const DISPLAY_NAME_KEY = "playweb_display_name_v1";
+const JOINED_UNLISTED_KEY = "playweb_joined_unlisted_v1";
+const TOMBSTONES_KEY = "playweb_sync_tombstones_v1";
+const TOMBSTONE_MAX_AGE_SEC = 90 * 86400;
+
+export function getAccessToken() {
+  try {
+    return localStorage.getItem(ACCESS_TOKEN_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAccessToken(token) {
+  try {
+    if (token) localStorage.setItem(ACCESS_TOKEN_STORAGE, String(token));
+    else localStorage.removeItem(ACCESS_TOKEN_STORAGE);
+  } catch (_) {}
+}
+
+let fetchInterceptorInstalled = false;
+export function installAuthFetchInterceptor() {
+  if (fetchInterceptorInstalled || typeof window === "undefined" || typeof window.fetch !== "function") return;
+  fetchInterceptorInstalled = true;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = (input, init = {}) => {
+    const tok = getAccessToken();
+    if (!tok) return origFetch(input, init);
+    const urlStr = typeof input === "string" ? input : input instanceof Request ? input.url : "";
+    const isSameOriginApi =
+      urlStr.startsWith("/api/") ||
+      (urlStr.startsWith(window.location.origin + "/api/"));
+    if (!isSameOriginApi) return origFetch(input, init);
+    const nextInit = { ...init };
+    const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined) || {});
+    if (!headers.has("X-Access-Token")) {
+      headers.set("X-Access-Token", tok);
+    }
+    nextInit.headers = headers;
+    return origFetch(input, nextInit);
+  };
+}
+
+export function getSyncIncludeIptv() {
+  try {
+    const v = localStorage.getItem(SYNC_INCLUDE_IPTV_KEY);
+    return v !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setSyncIncludeIptv(enabled) {
+  try {
+    localStorage.setItem(SYNC_INCLUDE_IPTV_KEY, enabled ? "1" : "0");
+  } catch (_) {}
+}
+
+export function getDisplayName() {
+  try {
+    return (localStorage.getItem(DISPLAY_NAME_KEY) || "").trim().slice(0, 40);
+  } catch {
+    return "";
+  }
+}
+
+export function setDisplayName(name) {
+  const clean = String(name || "").trim().slice(0, 40);
+  try {
+    if (clean) localStorage.setItem(DISPLAY_NAME_KEY, clean);
+    else localStorage.removeItem(DISPLAY_NAME_KEY);
+  } catch (_) {}
+  return clean;
+}
+
+export function getJoinedUnlistedIds() {
+  try {
+    const raw = localStorage.getItem(JOINED_UNLISTED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string" && x) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setJoinedUnlistedIds(ids) {
+  try {
+    const unique = Array.from(new Set((Array.isArray(ids) ? ids : []).filter((x) => typeof x === "string" && x))).slice(0, 100);
+    localStorage.setItem(JOINED_UNLISTED_KEY, JSON.stringify(unique));
+  } catch (_) {}
+}
+
+export function addJoinedUnlistedId(id) {
+  const clean = String(id || "").trim();
+  if (!clean) return;
+  const cur = getJoinedUnlistedIds();
+  if (!cur.includes(clean)) {
+    setJoinedUnlistedIds([clean, ...cur]);
+  }
+}
+
+function pruneTombstonesObj(obj, nowSec) {
+  const out = {};
+  if (!obj || typeof obj !== "object") return out;
+  for (const [k, ts] of Object.entries(obj)) {
+    const n = Number(ts || 0);
+    if (k && n > 0 && nowSec - n <= TOMBSTONE_MAX_AGE_SEC) {
+      out[k] = n;
+    }
+  }
+  return out;
+}
+
+export function getSyncTombstones() {
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    const raw = localStorage.getItem(TOMBSTONES_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      favorites: pruneTombstonesObj(parsed.favorites, now),
+      privatePlaylists: pruneTombstonesObj(parsed.privatePlaylists, now),
+      iptvProfiles: pruneTombstonesObj(parsed.iptvProfiles, now),
+    };
+  } catch {
+    return { favorites: {}, privatePlaylists: {}, iptvProfiles: {} };
+  }
+}
+
+export function saveSyncTombstones(tombstones) {
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    const clean = {
+      favorites: pruneTombstonesObj(tombstones?.favorites, now),
+      privatePlaylists: pruneTombstonesObj(tombstones?.privatePlaylists, now),
+      iptvProfiles: pruneTombstonesObj(tombstones?.iptvProfiles, now),
+    };
+    localStorage.setItem(TOMBSTONES_KEY, JSON.stringify(clean));
+  } catch (_) {}
+}
+
+export function recordSyncDeletion(bucket, key) {
+  if (!bucket || !key) return;
+  const all = getSyncTombstones();
+  if (!all[bucket]) all[bucket] = {};
+  all[bucket][String(key)] = Math.floor(Date.now() / 1000);
+  saveSyncTombstones(all);
+}
+
+export function clearSyncDeletion(bucket, key) {
+  if (!bucket || !key) return;
+  const all = getSyncTombstones();
+  if (all[bucket] && Object.prototype.hasOwnProperty.call(all[bucket], String(key))) {
+    delete all[bucket][String(key)];
+    saveSyncTombstones(all);
+  }
+}
+
+export function mergeTombstoneMaps(localMap, cloudMap) {
+  const now = Math.floor(Date.now() / 1000);
+  const a = pruneTombstonesObj(localMap, now);
+  const b = pruneTombstonesObj(cloudMap, now);
+  const out = { ...a };
+  for (const [k, ts] of Object.entries(b)) {
+    if (!out[k] || ts > out[k]) out[k] = ts;
+  }
+  return out;
+}
+
+function getItemTimestamp(item) {
+  if (!item || typeof item !== "object") return 0;
+  return Number(item.updatedAt || item.addedAt || item.createdAt || 0);
+}
+
+export function mergeWithTombstones(primaryList, secondaryList, tombstonesMap, keyFn) {
+  const map = new Map();
+  for (const list of [primaryList, secondaryList]) {
+    for (const item of Array.isArray(list) ? list : []) {
+      const k = keyFn(item);
+      if (!k) continue;
+      if (!map.has(k)) {
+        map.set(k, item);
+      } else {
+        const existing = map.get(k);
+        if (getItemTimestamp(item) > getItemTimestamp(existing)) {
+          map.set(k, item);
+        }
+      }
+    }
+  }
+  const tombs = tombstonesMap || {};
+  const result = [];
+  for (const [k, item] of map.entries()) {
+    const delTs = Number(tombs[k] || 0);
+    if (delTs > 0 && delTs >= getItemTimestamp(item)) {
+      continue;
+    }
+    result.push(item);
+  }
+  return result;
 }
 
 export function getEffectiveOwnerToken() {
@@ -260,8 +464,8 @@ export function getSyncProfileToken() {
 
 export async function linkSyncKey(rawKey, { claimLocalOwnership = true } = {}) {
   const clean = normalizeSyncKey(rawKey);
-  if (clean.length < 6) {
-    throw new Error("La clave debe tener al menos 6 caracteres.");
+  if (clean.length < 8) {
+    throw new Error("La clave debe tener al menos 8 caracteres.");
   }
   const previousOwner = getEffectiveOwnerToken();
   const localRawId = getRawLocalClientId();

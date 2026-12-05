@@ -1914,6 +1914,12 @@ button, input, select, textarea {
   color: #fcd34d;
 }
 
+.vis-select.vis-unlisted {
+  background: rgba(139, 92, 246, 0.18);
+  border-color: rgba(139, 92, 246, 0.5);
+  color: #c4b5fd;
+}
+
 .vis-select option {
   background: #121622;
   color: #f1f5f9;
@@ -1950,6 +1956,12 @@ button, input, select, textarea {
   background: rgba(245, 158, 11, 0.18);
   color: #fcd34d;
   border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.pl-vis-badge.unlisted {
+  background: rgba(139, 92, 246, 0.18);
+  color: #c4b5fd;
+  border: 1px solid rgba(139, 92, 246, 0.45);
 }
 
 .pl-vis-badge.private {
@@ -2522,4 +2534,79 @@ body.car-mode-open {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Checkboxes en línea y pantalla de código de acceso */
+.inline-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.84rem;
+  color: var(--text-soft, #cbd5e1);
+  cursor: pointer;
+  user-select: none;
+}
+
+.inline-check-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent, #6366f1);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.access-gate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at top, rgba(99, 102, 241, 0.18), rgba(9, 11, 16, 0.98) 65%);
+  backdrop-filter: blur(18px);
+}
+
+.access-gate-overlay.hidden {
+  display: none;
+}
+
+.access-gate-card {
+  width: 100%;
+  max-width: 390px;
+  background: var(--bg-card, #121622);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: 20px;
+  padding: 28px 24px;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.access-gate-logo {
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 14px;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.35);
+}
+
+.access-gate-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.access-gate-card h2 {
+  margin: 0 0 6px;
+  font-size: 1.35rem;
+}
+
+.access-gate-error {
+  margin: 4px 0 8px;
+  color: #fca5a5;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
 
