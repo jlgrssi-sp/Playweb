@@ -3022,6 +3022,52 @@ html.tv-zoom-xl {
   box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.25) !important;
 }
 
+/* Estados activos / armados de botones de voz ("Picha") */
+.topbar-mode-btn.armed,
+.mobile-icon-pill.armed {
+  background: rgba(16, 185, 129, 0.26) !important;
+  border-color: #34d399 !important;
+  color: #ecfdf5 !important;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.45);
+}
+
+.mobile-icon-pill.active {
+  background: rgba(124, 58, 237, 0.28);
+  border-color: #a78bfa;
+  color: #fff;
+}
+
+.remote-voice-bar {
+  display: flex;
+  margin-bottom: 10px;
+}
+
+.remote-voice-pill {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.remote-voice-pill.active {
+  background: rgba(124, 58, 237, 0.22);
+  border-color: rgba(167, 139, 250, 0.7);
+  color: #fff;
+}
+
+.remote-voice-pill.armed {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: #34d399;
+  color: #ecfdf5;
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.4);
+}
+
 
 
 

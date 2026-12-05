@@ -1,5 +1,6 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
+import { createWakeWordController, isVoiceSupported } from "./voice.js?v=1";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 
@@ -59,6 +60,7 @@ export function initRemoteControl({
   toast,
   getSnapshot,
   onCommand,
+  onControllerToggle,
 } = {}) {
   const els = {
     hostBtnTop: document.getElementById("remoteHostBtnTop"),
@@ -76,6 +78,8 @@ export function initRemoteControl({
     ctrlCloseBtn: document.getElementById("remoteCtrlCloseBtn"),
     nowTitle: document.getElementById("remoteNowTitle"),
     nowSub: document.getElementById("remoteNowSub"),
+    voiceBar: document.getElementById("remoteVoiceBar"),
+    voiceBtn: document.getElementById("remoteVoiceBtn"),
     searchForm: document.getElementById("remoteSearchForm"),
     searchInput: document.getElementById("remoteSearchInput"),
     typeBtn: document.getElementById("remoteTypeBtn"),
@@ -494,12 +498,77 @@ export function initRemoteControl({
     } catch (_) {}
   }
 
+  let remoteVoiceCtrl = null;
+
+  function renderRemoteVoiceBtn(st) {
+    if (!els.voiceBtn) return;
+    els.voiceBtn.classList.toggle("active", st.listening && !st.armed);
+    els.voiceBtn.classList.toggle("armed", st.armed);
+    if (st.armed) {
+      els.voiceBtn.textContent = "👂 Di tu orden para la TV...";
+    } else if (st.listening && st.enabled) {
+      els.voiceBtn.textContent = '🎙 "Picha..." → TV';
+    } else if (st.blocked) {
+      els.voiceBtn.textContent = "🎤 Activar voz para TV";
+    } else {
+      els.voiceBtn.textContent = "🎤 Voz TV (off)";
+    }
+  }
+
+  if (els.voiceBtn && isVoiceSupported()) {
+    remoteVoiceCtrl = createWakeWordController({
+      storageKey: "playweb_remote_voice_auto_v1",
+      defaultAuto: true,
+      inCarMode: false,
+      toast,
+      onStateChange: renderRemoteVoiceBtn,
+      onOrder: async (parsed, spoken) => {
+        if (toast) toast(`🎤 → TV: "${spoken}"`);
+        if (parsed.type === "cmd") {
+          if (parsed.action === "help") {
+            if (toast) toast('🎙 Di "Picha": pausa, siguiente, sube volumen, silencio, TV, radios, favoritos o "pon + canal/canción"');
+            return;
+          }
+          const cmdMap = {
+            pause: "pause",
+            play: "play",
+            stop: "stop",
+            next: "next",
+            prev: "prev",
+            seek_fwd: "seek_fwd",
+            seek_back: "seek_back",
+            vol_up: "vol_up",
+            vol_down: "vol_down",
+            mute: "mute",
+            unmute: "unmute",
+            back: "back",
+            toggle_car: "toggle_car",
+            car_close: "back",
+            toggle_tv: "toggle_tv",
+          };
+          if (parsed.action === "switch_view") {
+            await sendCmd("switch_view", parsed.value);
+          } else if (cmdMap[parsed.action]) {
+            await sendCmd(cmdMap[parsed.action]);
+          }
+          setTimeout(refreshRemoteState, 320);
+          return;
+        }
+        await sendCmd("voice_play", parsed.query || spoken);
+        setTimeout(refreshRemoteState, 500);
+      },
+    });
+    els.voiceBtn.addEventListener("click", () => remoteVoiceCtrl?.toggle());
+  }
+
   function closeController() {
+    if (remoteVoiceCtrl) remoteVoiceCtrl.stop();
     if (ctrlPollTimer) {
       clearInterval(ctrlPollTimer);
       ctrlPollTimer = null;
     }
     if (els.ctrlOverlay) els.ctrlOverlay.classList.add("hidden");
+    onControllerToggle?.(false);
   }
 
   function switchRemoteTab(tab) {
@@ -512,6 +581,7 @@ export function initRemoteControl({
   }
 
   function openController(room, secret) {
+    onControllerToggle?.(true);
     ctrlCreds = { room, secret };
     ctrlDisconnectedToastShown = false;
     if (els.ctrlRoomLabel) els.ctrlRoomLabel.textContent = `Conectando · Sala ${room.slice(0, 6)}`;
@@ -520,6 +590,10 @@ export function initRemoteControl({
     refreshRemoteState();
     if (ctrlPollTimer) clearInterval(ctrlPollTimer);
     ctrlPollTimer = setInterval(refreshRemoteState, 2200);
+    if (els.voiceBar && isVoiceSupported() && remoteVoiceCtrl) {
+      els.voiceBar.classList.remove("hidden");
+      remoteVoiceCtrl.ensureArmedOrAutoStart({ silent: false });
+    }
   }
 
   function setupTouchpad() {

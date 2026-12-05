@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=17" />
+  <link rel="stylesheet" href="./styles.css?v=18" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -107,6 +107,7 @@
             <span>⭐</span>
             <span class="mobile-pill-badge hidden" id="mobileFavBadge">0</span>
           </button>
+          <button class="mobile-icon-pill hidden" id="voiceModeBtnMobile" aria-label='Voz "Picha"' title='Voz "Picha"'>🎤</button>
           <button class="mobile-icon-pill" id="carModeBtnMobile" aria-label="Modo Coche" title="Modo Coche">🚗</button>
           <div class="mobile-more-wrap">
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
@@ -123,6 +124,7 @@
           <button class="btn-pill" id="openNowPlayingBtn" style="display:none;">
             <span class="live-dot"></span> Reproduciendo
           </button>
+          <button class="topbar-mode-btn hidden" id="voiceModeBtnTop" title='Voz manos libres "Picha": di "Picha" + pausa, siguiente, volumen o un canal/canción'>🎤 <span>Voz</span></button>
           <button class="topbar-mode-btn" id="carModeBtnTop" title="Modo Coche (Controles grandes y pantalla activa)">🚗 <span>Coche</span></button>
           <button class="topbar-mode-btn" id="tvModeToggleTop" title="Modo Smart TV (Navegación con mando)">📺 <span>Modo TV</span></button>
           <button class="topbar-mode-btn tv-only-btn" id="tvZoomToggleBtn" title="Tamaño de texto para TV desde el sofá">🔍 <span>Zoom</span></button>
@@ -994,6 +996,10 @@
         <div class="remote-now-sub" id="remoteNowSub">Mueve el puntero táctil o usa los controles</div>
       </div>
 
+      <div class="remote-voice-bar hidden" id="remoteVoiceBar">
+        <button type="button" class="remote-voice-pill" id="remoteVoiceBtn" title='Controla la TV por voz diciendo "Picha" + tu orden'>🎙 "Picha..."</button>
+      </div>
+
       <form id="remoteSearchForm" class="remote-search-bar">
         <input type="text" id="remoteSearchInput" class="input-search" placeholder="Buscar en TV o escribir texto..." style="flex:1;max-width:none;min-width:0;" />
         <button type="submit" class="btn btn-primary" title="Buscar y reproducir en la pantalla">🔍</button>
@@ -1086,6 +1092,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=24"></script>
+  <script type="module" src="./js/app.js?v=25"></script>
 </body>
 </html>
