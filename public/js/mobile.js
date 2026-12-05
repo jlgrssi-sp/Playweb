@@ -329,13 +329,6 @@ export function initMobileExperience({ switchView, toast }) {
   }
   if (!isLocalhost) {
     document.body.classList.add("is-remote-client");
-    // Ocultar botones de apagar el servidor MacBook desde el móvil para evitar cierres accidentales
-    const sbShut = document.getElementById("shutdownBtnSidebar");
-    const topShut = document.getElementById("shutdownBtnTop");
-    if (sbShut) sbShut.style.display = "none";
-    if (topShut) topShut.style.display = "none";
-    const statusText = document.getElementById("serverStatusText");
-    if (statusText) statusText.textContent = "Conectado al MacBook";
   }
 
   // 3. Banner de instalación en pantalla de inicio para iOS Safari y Android Chrome
@@ -422,6 +415,32 @@ export function initMobileExperience({ switchView, toast }) {
     });
   });
 
+  // Menú compacto "Más opciones" en cabecera móvil
+  const moreBtn = document.getElementById("mobileMoreBtn");
+  const moreMenu = document.getElementById("mobileMoreMenu");
+  if (moreBtn && moreMenu) {
+    const closeMore = () => {
+      moreMenu.classList.add("hidden");
+      moreBtn.setAttribute("aria-expanded", "false");
+    };
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = moreMenu.classList.contains("hidden");
+      moreMenu.classList.toggle("hidden", !willOpen);
+      moreBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    moreMenu.addEventListener("click", (e) => {
+      if (e.target.closest(".mobile-more-item")) {
+        closeMore();
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (!moreMenu.classList.contains("hidden") && !e.target.closest(".mobile-more-wrap")) {
+        closeMore();
+      }
+    });
+  }
+
   // 5. Reproductor de Audio expandible (Mini-player <-> Pantalla Completa en móvil/tablet)
   const audioBar = document.getElementById("audioBar");
   const audioInfo = audioBar?.querySelector(".audio-info");
@@ -486,10 +505,9 @@ export function initMobileExperience({ switchView, toast }) {
     }, { passive: true });
   }
 
-  // 6. Modal "Conectar iPhone / Tablet" con QR (desde escritorio o menú)
+  // 6. Modal "Conectar iPhone / Tablet" con QR (desde escritorio)
   const connectModal = document.getElementById("connectMobileModal");
   const openConnectBtns = [
-    document.getElementById("connectMobileBtnSidebar"),
     document.getElementById("connectMobileBtnTop"),
   ].filter(Boolean);
   const closeConnectBtn = document.getElementById("closeConnectModalBtn");

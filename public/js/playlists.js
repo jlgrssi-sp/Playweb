@@ -1,6 +1,6 @@
 import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=7";
 import { getEffectiveOwnerToken } from "./sync.js?v=1";
-import { renderQrSvg } from "./mobile.js?v=2";
+import { renderQrSvg } from "./mobile.js?v=3";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const OWNED_PUBLIC_MIRROR_KEY = "playweb_owned_public_mirror_v1";
@@ -1283,8 +1283,9 @@ function renderPlaylistDetail(pl) {
         )}</p>
       </div>
       <div class="playlist-hero-actions">
-        <button class="btn btn-primary" id="plPlayAllBtn" ${items.length ? "" : "disabled"}>▶ Reproducir todo</button>
-        ${vis !== "private" ? `<button class="btn btn-secondary" id="plShareBtn" title="Enlace directo y código QR">📲 Compartir / QR</button>` : ""}
+        <button class="btn btn-primary" id="plPlayAllBtn" ${items.length ? "" : "disabled"}>▶ Reproducir</button>
+        ${canAdd ? `<button class="btn ${items.length ? "btn-secondary" : "btn-primary"}" id="plToggleAddBtn">➕ Añadir</button>` : ""}
+        ${vis !== "private" ? `<button class="btn btn-secondary" id="plShareBtn" title="Enlace directo y código QR">📲 Compartir</button>` : ""}
         ${
           canEdit
             ? `
@@ -1294,9 +1295,9 @@ function renderPlaylistDetail(pl) {
                 <button type="button" class="seg-btn ${vis === "shared" ? "active" : ""}" data-vis="shared">🤝 Compartida</button>
               </div>
               <button class="btn btn-secondary" id="plRenameBtn">✏️ Renombrar</button>
-              <button class="btn btn-danger" id="plDeleteBtn">🗑 Eliminar</button>
+              <button class="btn btn-danger" id="plDeleteBtn">🗑</button>
             `
-            : `<button class="btn btn-secondary" id="plCopyPrivateBtn">📋 Guardar copia privada</button>`
+            : `<button class="btn btn-secondary" id="plCopyPrivateBtn">📋 Guardar copia</button>`
         }
         <button class="btn btn-secondary" id="plBackBtn">← Todas</button>
       </div>
@@ -1330,13 +1331,13 @@ function renderPlaylistDetail(pl) {
     ${
       canAdd
         ? `
-          <div class="card-panel" style="margin-bottom:20px;padding:16px;">
+          <div class="card-panel ${items.length && !inlineSearchQuery && !inlineSearchResults.length ? "hidden" : ""}" id="plAddPanel" style="margin-bottom:18px;padding:16px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
               <div style="font-weight:700;font-size:0.95rem;">
-                ➕ Añadir canciones a "${ctx.escapeHtml(pl.name)}"
+                ➕ Añadir canciones
                 ${!canEdit && vis === "shared" ? `<span class="pl-vis-badge shared" style="margin-left:6px;">Colaborativa</span>` : ""}
               </div>
-              <button type="button" class="btn-mini" id="plToggleInlineYtImportBtn" style="flex:0 0 auto;">📥 Importar enlace YouTube</button>
+              <button type="button" class="btn-mini" id="plToggleInlineYtImportBtn" style="flex:0 0 auto;">📥 Importar YouTube</button>
             </div>
             <form id="plInlineYtImportForm" class="search-hero-bar hidden" style="margin-bottom:12px;">
               <input
@@ -1344,7 +1345,7 @@ function renderPlaylistDetail(pl) {
                 id="plInlineYtImportInput"
                 class="input-search"
                 style="max-width:none;flex:1;"
-                placeholder="Pega enlace de playlist de YouTube (https://www.youtube.com/playlist?list=...)..."
+                placeholder="Enlace de playlist de YouTube..."
               />
               <button type="submit" class="btn btn-secondary" id="plInlineYtImportSubmitBtn">Importar todo</button>
             </form>
@@ -1355,7 +1356,7 @@ function renderPlaylistDetail(pl) {
                 class="input-search"
                 style="max-width:none;flex:1;"
                 value="${ctx.escapeHtml(inlineSearchQuery)}"
-                placeholder="Busca una canción o artista para añadir aquí (ej. Alejandro Sanz, Queen, Estopa)..."
+                placeholder="Buscar canción o artista para añadir..."
               />
               <button type="submit" class="btn btn-primary">Buscar</button>
             </form>
@@ -1506,6 +1507,19 @@ function renderPlaylistDetail(pl) {
       const latestPl = playlists.find((p) => p.id === pl.id) || pl;
       const latestItems = latestPl.items || [];
       if (latestItems.length) playAudioTrack(latestItems[0], latestItems, 0, latestPl.id);
+    };
+  }
+
+  const toggleAddBtn = document.getElementById("plToggleAddBtn");
+  const addPanel = document.getElementById("plAddPanel");
+  const addSearchInput = document.getElementById("plInlineSearchInput");
+  if (toggleAddBtn && addPanel) {
+    toggleAddBtn.onclick = () => {
+      addPanel.classList.toggle("hidden");
+      if (!addPanel.classList.contains("hidden")) {
+        addPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (addSearchInput) addSearchInput.focus();
+      }
     };
   }
 

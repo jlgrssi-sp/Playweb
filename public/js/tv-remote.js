@@ -24,15 +24,15 @@ function applyTvModeClasses(enabled) {
     document.documentElement.classList.remove("is-smart-tv");
   }
   const btns = [
-    document.getElementById("tvModeToggleSidebar"),
     document.getElementById("tvModeToggleTop"),
+    document.getElementById("mobileTvModeBtn"),
   ];
   btns.forEach((btn) => {
     if (!btn) return;
     btn.classList.toggle("active", enabled);
     btn.setAttribute("aria-pressed", String(enabled));
-    if (btn.id === "tvModeToggleSidebar") {
-      btn.textContent = enabled ? "📺 Modo TV: Activado" : "📺 Modo Smart TV";
+    if (btn.id === "mobileTvModeBtn") {
+      btn.textContent = enabled ? "📺 Modo Smart TV: Activado" : "📺 Modo Smart TV";
     }
   });
   if (typeof window.__playwebSyncStickyOffsets === "function") {
@@ -236,6 +236,13 @@ function moveFocusInDirection(direction) {
 }
 
 function handleBackKey() {
+  // 0) Cerrar menú móvil si está abierto
+  const moreMenu = document.getElementById("mobileMoreMenu");
+  if (moreMenu && !moreMenu.classList.contains("hidden")) {
+    moreMenu.classList.add("hidden");
+    return true;
+  }
+
   // 1) Cerrar modal abierto
   const openModal = Array.from(document.querySelectorAll(".modal-backdrop")).find(
     (m) => !m.classList.contains("hidden")
@@ -292,9 +299,9 @@ export function initTvRemote({ toast } = {}) {
     }
   };
 
-  const sbBtn = document.getElementById("tvModeToggleSidebar");
+  const mobileBtn = document.getElementById("mobileTvModeBtn");
   const topBtn = document.getElementById("tvModeToggleTop");
-  if (sbBtn) sbBtn.addEventListener("click", toggle);
+  if (mobileBtn) mobileBtn.addEventListener("click", toggle);
   if (topBtn) topBtn.addEventListener("click", toggle);
 
   document.addEventListener("keydown", (e) => {

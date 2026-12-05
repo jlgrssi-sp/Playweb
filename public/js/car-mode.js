@@ -9,7 +9,7 @@ import {
   toggleAudioRepeat,
   retryCurrentRadio,
 } from "./player.js?v=7";
-import { getAllPlaylists } from "./playlists.js?v=12";
+import { getAllPlaylists } from "./playlists.js?v=14";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "radios"
@@ -89,8 +89,8 @@ export function syncCarModeUI() {
   const item = st.item;
 
   if (!item) {
-    els.title.textContent = "Elige una lista o emisora abajo";
-    els.sub.textContent = "Controles fijos arriba · desliza la lista debajo";
+    els.title.textContent = "Elige una lista o emisora";
+    els.sub.textContent = "Toca abajo para reproducir";
     els.cover.style.background = "linear-gradient(135deg, #6366f1, #ec4899)";
     els.cover.textContent = "🚗";
     els.playPauseBtn.classList.remove("is-loading");
@@ -298,7 +298,6 @@ export function initCarMode(appCtx) {
   ctx = appCtx;
 
   const openBtns = [
-    document.getElementById("carModeBtnSidebar"),
     document.getElementById("carModeBtnTop"),
     document.getElementById("carModeBtnMobile"),
     document.getElementById("carModeBtnHome"),

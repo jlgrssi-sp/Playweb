@@ -3,10 +3,10 @@ import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles } from "./iptv.js?v=8";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=13";
-import { initMobileExperience, renderQrSvg } from "./mobile.js?v=2";
-import { initTvRemote } from "./tv-remote.js?v=2";
-import { initCarMode } from "./car-mode.js?v=2";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=14";
+import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
+import { initTvRemote } from "./tv-remote.js?v=3";
+import { initCarMode } from "./car-mode.js?v=3";
 import {
   getSyncKey,
   generateSyncKey,
@@ -45,16 +45,16 @@ const els = {
   serverStatusDot: document.getElementById("serverStatusDot"),
   serverWakeBanner: document.getElementById("serverWakeBanner"),
   serverWakeText: document.getElementById("serverWakeText"),
-  backupBtnSidebar: document.getElementById("backupBtnSidebar"),
   backupBtnTop: document.getElementById("backupBtnTop"),
+  mobileBackupBtn: document.getElementById("mobileBackupBtn"),
   backupModal: document.getElementById("backupModal"),
   closeBackupModalBtn: document.getElementById("closeBackupModalBtn"),
   exportBackupBtn: document.getElementById("exportBackupBtn"),
   importBackupInput: document.getElementById("importBackupInput"),
 
   // Modal sincronizar dispositivos
-  syncBtnSidebar: document.getElementById("syncDevicesBtnSidebar"),
   syncBtnTop: document.getElementById("syncDevicesBtnTop"),
+  mobileSyncBtn: document.getElementById("mobileSyncBtn"),
   syncModal: document.getElementById("syncDevicesModal"),
   closeSyncModalBtn: document.getElementById("closeSyncDevicesModalBtn"),
   syncCurrentKeyLabel: document.getElementById("syncCurrentKeyLabel"),
@@ -393,8 +393,8 @@ function bootstrap() {
   function closeBackupModal() {
     if (els.backupModal) els.backupModal.classList.add("hidden");
   }
-  if (els.backupBtnSidebar) els.backupBtnSidebar.addEventListener("click", openBackupModal);
   if (els.backupBtnTop) els.backupBtnTop.addEventListener("click", openBackupModal);
+  if (els.mobileBackupBtn) els.mobileBackupBtn.addEventListener("click", openBackupModal);
   if (els.closeBackupModalBtn) els.closeBackupModalBtn.addEventListener("click", closeBackupModal);
   if (els.backupModal) {
     els.backupModal.addEventListener("click", (e) => {
@@ -485,8 +485,12 @@ function bootstrap() {
         els.syncKeyQrContainer.classList.add("hidden");
       }
     }
-    if (els.syncBtnSidebar) {
-      els.syncBtnSidebar.textContent = key ? `🔄 Sincronizado (${key})` : "🔄 Sincronizar dispositivos";
+    if (els.mobileSyncBtn) {
+      els.mobileSyncBtn.textContent = key ? `🔄 Sincronizado (${key})` : "🔄 Sincronizar dispositivos";
+    }
+    if (els.syncBtnTop) {
+      els.syncBtnTop.classList.toggle("toggle-active", Boolean(key));
+      els.syncBtnTop.title = key ? `Sincronizado (${key})` : "Sincronizar dispositivos (Clave / QR)";
     }
   }
 
@@ -498,8 +502,8 @@ function bootstrap() {
     if (els.syncModal) els.syncModal.classList.add("hidden");
   }
 
-  if (els.syncBtnSidebar) els.syncBtnSidebar.addEventListener("click", openSyncModal);
   if (els.syncBtnTop) els.syncBtnTop.addEventListener("click", openSyncModal);
+  if (els.mobileSyncBtn) els.mobileSyncBtn.addEventListener("click", openSyncModal);
   if (els.closeSyncModalBtn) els.closeSyncModalBtn.addEventListener("click", closeSyncModal);
   if (els.syncModal) {
     els.syncModal.addEventListener("click", (e) => {

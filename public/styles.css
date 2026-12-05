@@ -256,7 +256,36 @@ button, input, select, textarea {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.topbar-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.topbar-mode-btn:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--border-strong);
+}
+
+.topbar-mode-btn.active {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: var(--accent);
+  color: #c7d2fe;
 }
 
 .btn-pill {
@@ -294,45 +323,35 @@ button, input, select, textarea {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Hero */
-.hero {
-  background: radial-gradient(circle at top right, rgba(99, 102, 241, 0.34), transparent 52%),
-              radial-gradient(circle at bottom left, rgba(236, 72, 153, 0.22), transparent 50%),
+/* Home Welcome Strip */
+.home-welcome {
+  background: radial-gradient(circle at top right, rgba(99, 102, 241, 0.26), transparent 55%),
+              radial-gradient(circle at bottom left, rgba(236, 72, 153, 0.16), transparent 55%),
               var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: 22px;
-  padding: 36px 34px;
-  margin-bottom: 28px;
+  border-radius: 18px;
+  padding: 22px 26px;
+  margin-bottom: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
 
-.hero-badge {
-  display: inline-block;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #a5b4fc;
-  background: rgba(99, 102, 241, 0.18);
-  border: 1px solid rgba(99, 102, 241, 0.35);
-  padding: 4px 10px;
-  border-radius: 999px;
-  margin-bottom: 14px;
-}
-
-.hero h1 {
-  font-size: 2.15rem;
+.home-welcome h1 {
+  font-size: 1.65rem;
   font-weight: 800;
-  letter-spacing: -0.03em;
-  margin-bottom: 10px;
+  letter-spacing: -0.025em;
+  margin-bottom: 4px;
 }
 
-.hero p {
-  max-width: 720px;
+.home-welcome p {
   color: var(--text-muted);
-  line-height: 1.55;
-  margin-bottom: 22px;
+  font-size: 0.92rem;
 }
 
-.hero-actions {
+.home-welcome-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
@@ -476,39 +495,39 @@ button, input, select, textarea {
 /* Quick cards */
 .quick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
 }
 
 .quick-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 22px;
+  padding: 18px 20px;
   cursor: pointer;
   transition: all 0.18s ease;
 }
 
 .quick-card:hover {
-  transform: translateY(-3px);
+  transform: translateY(-2px);
   border-color: var(--border-strong);
   background: var(--bg-card-hover);
 }
 
 .quick-icon {
-  font-size: 2rem;
-  margin-bottom: 12px;
+  font-size: 1.85rem;
+  margin-bottom: 10px;
 }
 
 .quick-card h3 {
-  font-size: 1.05rem;
-  margin-bottom: 6px;
+  font-size: 1.02rem;
+  margin-bottom: 4px;
 }
 
 .quick-card p {
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   color: var(--text-muted);
-  line-height: 1.45;
+  line-height: 1.35;
 }
 
 /* Segmented controls & chips */
@@ -1994,6 +2013,10 @@ button, input, select, textarea {
 
 .tv-remote-mode {
   font-size: 18px;
+}
+
+.tv-remote-mode #connectMobileBtnTop {
+  display: none;
 }
 
 .tv-remote-mode .cards-grid {
