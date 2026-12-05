@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=4";
+import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=5";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const OWNED_PUBLIC_MIRROR_KEY = "playweb_owned_public_mirror_v1";
@@ -122,6 +122,8 @@ let inlineSearchResults = [];
 
 const els = {
   countBadge: document.getElementById("playlistCountBadge"),
+  syncStatus: document.getElementById("playlistsSyncStatus"),
+  refreshBtn: document.getElementById("refreshPlaylistsBtn"),
   newBtn: document.getElementById("newPlaylistBtn"),
   formPanel: document.getElementById("newPlaylistFormPanel"),
   form: document.getElementById("newPlaylistForm"),
@@ -173,13 +175,39 @@ function syncNewFormVisibilityUI() {
   }
 }
 
-async function apiFetchPublicPlaylists() {
-  const res = await fetch("/api/playlists/public", {
+let lastStorageMode = "";
+let lastStorageError = "";
+
+function updateSyncStatusUI(errorMsg = "") {
+  if (!els.syncStatus) return;
+  if (errorMsg) {
+    els.syncStatus.textContent = `⚠️ Error sincronizando listas con el servidor: ${errorMsg}`;
+    return;
+  }
+  const serverCount = publicPlaylists.length;
+  const modeLabel =
+    lastStorageMode === "github_gist"
+      ? "Nube (GitHub Gist)"
+      : lastStorageMode === "upstash"
+        ? "Nube (Upstash Redis)"
+        : "Servidor local (temporal en plan gratis)";
+  if (lastStorageError) {
+    els.syncStatus.textContent = `⚠️ ${modeLabel} · ${lastStorageError}`;
+    return;
+  }
+  els.syncStatus.textContent = `☁️ ${modeLabel} · ${serverCount} lista${serverCount === 1 ? "" : "s"} pública${serverCount === 1 ? "" : "s"}/compartida${serverCount === 1 ? "" : "s"} en el servidor`;
+}
+
+async function apiFetchPublicPlaylists(force = false) {
+  const qs = `?_t=${Date.now()}${force ? "&force=1" : ""}`;
+  const res = await fetch(`/api/playlists/public${qs}`, {
     cache: "no-store",
     headers: { "X-Client-Id": getClientId() },
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
+  lastStorageMode = data.storageMode || "";
+  lastStorageError = data.storageError || "";
   const list = Array.isArray(data.playlists) ? data.playlists : [];
   return list.map(normalizeServerPlaylist);
 }
@@ -252,6 +280,13 @@ export async function initPlaylists(appCtx) {
     els.formPanel.classList.remove("hidden");
     els.nameInput.focus();
   });
+
+  if (els.refreshBtn) {
+    els.refreshBtn.addEventListener("click", async () => {
+      await fetchPlaylists({ silent: false, force: true });
+      ctx.toast("Listas sincronizadas con el servidor");
+    });
+  }
 
   if (els.visTabs) {
     els.visTabs.addEventListener("click", (e) => {
@@ -393,14 +428,15 @@ function buildSongListHtml(pl) {
     .join("");
 }
 
-export async function fetchPlaylists({ silent = false, fromSync = false } = {}) {
+export async function fetchPlaylists({ silent = false, fromSync = false, force = false } = {}) {
   if (fromSync && isSyncingPlaylists) return false;
   isSyncingPlaylists = true;
   try {
     const prevSnapshot = JSON.stringify(playlists);
     privatePlaylists = loadStoredPlaylists();
+    let fetchErrMsg = "";
     try {
-      publicPlaylists = await apiFetchPublicPlaylists();
+      publicPlaylists = await apiFetchPublicPlaylists(force);
       // Actualizar espejo local con la versión más reciente del servidor (incluye canciones añadidas por otros en listas compartidas)
       const serverIds = new Set(publicPlaylists.map((p) => p.id));
       for (const pl of publicPlaylists) {
@@ -418,10 +454,12 @@ export async function fetchPlaylists({ silent = false, fromSync = false } = {}) 
         }
       }
     } catch (err) {
+      fetchErrMsg = err?.message || String(err);
       if (!silent) {
         console.warn("[Playlists] No se pudieron cargar listas públicas:", err);
       }
     }
+    updateSyncStatusUI(fetchErrMsg);
     rebuildCombinedPlaylists();
 
     // Sincronizar la cola de reproducción activa sin interrumpir la canción que suena

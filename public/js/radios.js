@@ -1,4 +1,4 @@
-import { playRadio } from "./player.js?v=4";
+import { playRadio } from "./player.js?v=5";
 
 let radioData = { groups: [], stations: [] };
 let directoryStations = [];

@@ -59,6 +59,11 @@ let preloadedVideoId = null;
 let preloadScheduleTimer = null;
 const prewarmedAt = new Map();
 
+function isSmartTvBrowser() {
+  const ua = navigator.userAgent || "";
+  return /Tizen|SMART-TV|SmartTV|SamsungBrowser.*TV|Web0S|webOS|NetCast|HbbTV|VIDAA|Hisense|BRAVIA|AppleTV|FireTV|CrKey/i.test(ua);
+}
+
 function isAppleTouchHls() {
   const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -377,6 +382,9 @@ function stopYtProgressPolling() {
 
 export function initPlayer(cbs) {
   callbacks = { ...callbacks, ...cbs };
+  if (isSmartTvBrowser()) {
+    document.documentElement.classList.add("is-smart-tv");
+  }
 
   // Eventos de barra de Audio (Radio + Música Solo Audio)
   els.audioPlayPauseBtn.addEventListener("click", () => {
@@ -1187,59 +1195,57 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
 
   const isHls = fmt === "m3u8" || lower.includes(".m3u8");
   const isTs = fmt === "ts" || (lower.endsWith(".ts") && !isHls);
+  const isSmartTv = isSmartTvBrowser();
   const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const supportsNativeHls = !!els.html5Video.canPlayType("application/vnd.apple.mpegurl");
 
   els.html5Video.onplaying = () => hideVideoStatus();
   els.html5Video.oncanplay = () => hideVideoStatus();
+  els.html5Video.onwaiting = () => {
+    if (currentVideoItem === loadingItem && els.html5Video.readyState < 3) {
+      showVideoStatus("Almacenando búfer...", false);
+    }
+  };
 
-  if (isHls && isAppleTouch && supportsNativeHls) {
+  // En iOS o Smart TVs (Samsung Tizen / LG webOS) con HLS nativo por hardware,
+  // usar el decodificador nativo evita sobrecarga de CPU y cortes.
+  if (isHls && (isAppleTouch || isSmartTv) && supportsNativeHls) {
     els.html5Video.src = playUrl;
     els.html5Video.onerror = () => {
-      tryNextVideoFallback(loadingItem, "No se pudo cargar esta señal HLS en iOS.");
+      if (isSmartTv) {
+        // Si el nativo de la TV falla con esta señal, probar HLS.js en modo TV fluido
+        startHlsJsVideo(playUrl, loadingItem, true);
+      } else {
+        tryNextVideoFallback(loadingItem, "No se pudo cargar esta señal HLS en iOS.");
+      }
     };
     els.html5Video.play().catch(() => {});
     return;
   }
 
   if (isHls) {
-    const Hls = await ensureHlsLib();
-    if (currentVideoItem !== loadingItem) return;
-    if (Hls && Hls.isSupported()) {
-      hlsVideoInstance = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        maxBufferLength: 30,
-      });
-      hlsVideoInstance.loadSource(playUrl);
-      hlsVideoInstance.attachMedia(els.html5Video);
-      hlsVideoInstance.on(Hls.Events.MANIFEST_PARSED, () => {
-        hideVideoStatus();
-        els.html5Video.play().catch(() => {});
-      });
-      hlsVideoInstance.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          const msg =
-            data.type === Hls.ErrorTypes.NETWORK_ERROR
-              ? "No se pudo cargar esta señal (puede estar geo-bloqueada o caída)."
-              : "Error reproduciendo el stream HLS.";
-          tryNextVideoFallback(loadingItem, msg);
-        }
-      });
-      return;
-    }
+    await startHlsJsVideo(playUrl, loadingItem, isSmartTv);
+    return;
   }
 
   if (isTs) {
     const mpegts = await ensureMpegtsLib();
     if (currentVideoItem !== loadingItem) return;
     if (mpegts && mpegts.isSupported()) {
-      mpegtsInstance = mpegts.createPlayer({
-        type: "mpegts",
-        isLive: currentVideoItem?.isLive !== false,
-        url: playUrl,
-      });
+      mpegtsInstance = mpegts.createPlayer(
+        {
+          type: "mpegts",
+          isLive: currentVideoItem?.isLive !== false,
+          url: playUrl,
+        },
+        {
+          enableWorker: !isSmartTv,
+          enableStashBuffer: true,
+          stashInitialSize: isSmartTv ? 512 * 1024 : 256 * 1024,
+          lazyLoad: false,
+        }
+      );
       mpegtsInstance.attachMediaElement(els.html5Video);
       mpegtsInstance.load();
       mpegtsInstance.play();
@@ -1258,6 +1264,68 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
     tryNextVideoFallback(loadingItem, "No se pudo reproducir este formato o la señal no responde.");
   };
   els.html5Video.play().catch(() => {});
+}
+
+async function startHlsJsVideo(playUrl, loadingItem, isSmartTv) {
+  const Hls = await ensureHlsLib();
+  if (currentVideoItem !== loadingItem) return;
+  if (!Hls || !Hls.isSupported()) {
+    els.html5Video.src = playUrl;
+    els.html5Video.onerror = () => {
+      tryNextVideoFallback(loadingItem, "Tu navegador no soporta esta señal HLS.");
+    };
+    els.html5Video.play().catch(() => {});
+    return;
+  }
+
+  if (hlsVideoInstance) {
+    hlsVideoInstance.destroy();
+    hlsVideoInstance = null;
+  }
+
+  let recoveredMediaOnce = false;
+  let recoveredNetworkOnce = false;
+
+  hlsVideoInstance = new Hls({
+    enableWorker: !isSmartTv,
+    lowLatencyMode: false,
+    liveSyncDurationCount: isSmartTv ? 4 : 3,
+    liveMaxLatencyDurationCount: 10,
+    maxBufferLength: isSmartTv ? 20 : 30,
+    maxMaxBufferLength: isSmartTv ? 40 : 60,
+    backBufferLength: isSmartTv ? 12 : 30,
+    capLevelToPlayerSize: true,
+    abrEwmaDefaultEstimate: isSmartTv ? 1200000 : 2500000,
+    maxBufferHole: 0.8,
+    nudgeOffset: 0.2,
+    nudgeMaxRetry: 5,
+    manifestLoadingTimeOut: 15000,
+    fragLoadingTimeOut: 20000,
+  });
+  hlsVideoInstance.loadSource(playUrl);
+  hlsVideoInstance.attachMedia(els.html5Video);
+  hlsVideoInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+    hideVideoStatus();
+    els.html5Video.play().catch(() => {});
+  });
+  hlsVideoInstance.on(Hls.Events.ERROR, (_, data) => {
+    if (!data.fatal || currentVideoItem !== loadingItem) return;
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaOnce) {
+      recoveredMediaOnce = true;
+      hlsVideoInstance.recoverMediaError();
+      return;
+    }
+    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetworkOnce && els.html5Video.currentTime > 1) {
+      recoveredNetworkOnce = true;
+      hlsVideoInstance.startLoad();
+      return;
+    }
+    const msg =
+      data.type === Hls.ErrorTypes.NETWORK_ERROR
+        ? "No se pudo cargar esta señal (puede estar geo-bloqueada o caída)."
+        : "Error reproduciendo el stream HLS.";
+    tryNextVideoFallback(loadingItem, msg);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1293,7 +1361,7 @@ export function playYouTube(video) {
   els.videoSubtitle.textContent = item.subtitle;
   els.videoLiveBadge.classList.toggle("hidden", !item.isLive);
 
-  const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1`;
+  const embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3`;
   els.youtubeContainer.innerHTML = `
     <iframe
       src="${embedUrl}"

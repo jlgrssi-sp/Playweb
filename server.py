@@ -124,13 +124,15 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
 UPSTASH_KEY = os.environ.get("UPSTASH_PLAYLISTS_KEY", "playweb:public_playlists").strip()
 
-GITHUB_GIST_ID = os.environ.get("GITHUB_GIST_ID", "").strip()
+_RAW_GIST_ID = os.environ.get("GITHUB_GIST_ID", "").strip().rstrip("/")
+GITHUB_GIST_ID = _RAW_GIST_ID.split("/")[-1].split("?")[0].split("#")[0] if _RAW_GIST_ID else ""
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 GITHUB_GIST_FILE = os.environ.get("GITHUB_GIST_FILE", "public_playlists.json").strip()
 
 _PLAYLISTS_MEM_CACHE = None
 _PLAYLISTS_MEM_TS = 0.0
 _PLAYLISTS_MEM_TTL = 3.0
+_PLAYLISTS_LAST_ERROR = ""
 
 
 def get_playlists_storage_mode():
@@ -238,7 +240,7 @@ def _save_playlists_gist(playlists):
 
 
 def load_public_playlists(force_refresh=False):
-    global _PLAYLISTS_MEM_CACHE, _PLAYLISTS_MEM_TS
+    global _PLAYLISTS_MEM_CACHE, _PLAYLISTS_MEM_TS, _PLAYLISTS_LAST_ERROR
     now = time.time()
     if not force_refresh and _PLAYLISTS_MEM_CACHE is not None and (now - _PLAYLISTS_MEM_TS) < _PLAYLISTS_MEM_TTL:
         return json.loads(json.dumps(_PLAYLISTS_MEM_CACHE))
@@ -253,8 +255,10 @@ def load_public_playlists(force_refresh=False):
             items = _load_playlists_local()
         _PLAYLISTS_MEM_CACHE = items
         _PLAYLISTS_MEM_TS = now
+        _PLAYLISTS_LAST_ERROR = ""
         return json.loads(json.dumps(items))
     except Exception as e:
+        _PLAYLISTS_LAST_ERROR = f"Lectura ({mode}): {e}"
         print(f"[Playlists] Error leyendo almacenamiento ({mode}): {e}")
         if _PLAYLISTS_MEM_CACHE is not None:
             return json.loads(json.dumps(_PLAYLISTS_MEM_CACHE))
@@ -262,17 +266,23 @@ def load_public_playlists(force_refresh=False):
 
 
 def save_public_playlists(playlists):
-    global _PLAYLISTS_MEM_CACHE, _PLAYLISTS_MEM_TS
+    global _PLAYLISTS_MEM_CACHE, _PLAYLISTS_MEM_TS, _PLAYLISTS_LAST_ERROR
     mode = get_playlists_storage_mode()
     # Guardar siempre copia local rápida además del backend en nube
     try:
         _save_playlists_local(playlists)
     except Exception:
         pass
-    if mode == "upstash":
-        _save_playlists_upstash(playlists)
-    elif mode == "github_gist":
-        _save_playlists_gist(playlists)
+    try:
+        if mode == "upstash":
+            _save_playlists_upstash(playlists)
+        elif mode == "github_gist":
+            _save_playlists_gist(playlists)
+        _PLAYLISTS_LAST_ERROR = ""
+    except Exception as e:
+        _PLAYLISTS_LAST_ERROR = f"Escritura ({mode}): {e}"
+        print(f"[Playlists] Error guardando en nube ({mode}): {e}")
+        raise
     _PLAYLISTS_MEM_CACHE = json.loads(json.dumps(playlists))
     _PLAYLISTS_MEM_TS = time.time()
 
@@ -1230,6 +1240,7 @@ def rewrite_m3u8(text, base_url):
 class PlayWebHandler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 20
+    disable_nagle_algorithm = True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=PUBLIC_DIR, **kwargs)
@@ -1271,7 +1282,8 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         self.send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1342,14 +1354,18 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 "status": "ok",
                 "app": "PlayWeb",
                 "playlistsStorage": get_playlists_storage_mode(),
+                "playlistsStorageError": _PLAYLISTS_LAST_ERROR or None,
             })
 
         if path == "/api/playlists/public":
             client_id = (self.headers.get("X-Client-Id") or (qs.get("clientId") or [""])[0]).strip()
+            force = (qs.get("force") or ["0"])[0] == "1"
             with PLAYLISTS_LOCK:
-                items = load_public_playlists()
+                items = load_public_playlists(force_refresh=force)
             return self.send_json(200, {
-                "playlists": [serialize_public_playlist(p, client_id) for p in items]
+                "playlists": [serialize_public_playlist(p, client_id) for p in items],
+                "storageMode": get_playlists_storage_mode(),
+                "storageError": _PLAYLISTS_LAST_ERROR or None,
             })
 
         if path == "/api/radios":
@@ -1487,7 +1503,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                     return self.send_json(400, {"error": "Falta identificador de cliente."})
                 raw_pl = body.get("playlist") if isinstance(body.get("playlist"), dict) else body
                 with PLAYLISTS_LOCK:
-                    playlists = load_public_playlists()
+                    playlists = load_public_playlists(force_refresh=True)
                     req_id = str(raw_pl.get("id") or "").strip()
                     existing_idx = next((i for i, p in enumerate(playlists) if p.get("id") == req_id), None)
                     if existing_idx is not None:
@@ -1524,7 +1540,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 if not cleaned or not cleaned.get("title"):
                     return self.send_json(400, {"error": "Datos de canción inválidos."})
                 with PLAYLISTS_LOCK:
-                    playlists = load_public_playlists()
+                    playlists = load_public_playlists(force_refresh=True)
                     idx = next((i for i, p in enumerate(playlists) if p.get("id") == pl_id), None)
                     if idx is None:
                         return self.send_json(404, {"error": "Lista no encontrada."})
@@ -1568,7 +1584,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 raw_pl = dict(raw_pl)
                 raw_pl["id"] = pl_id
                 with PLAYLISTS_LOCK:
-                    playlists = load_public_playlists()
+                    playlists = load_public_playlists(force_refresh=True)
                     idx = next((i for i, p in enumerate(playlists) if p.get("id") == pl_id), None)
                     if idx is None:
                         return self.send_json(404, {"error": "Lista pública no encontrada."})
@@ -1600,7 +1616,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": "Falta identificador de cliente."})
             try:
                 with PLAYLISTS_LOCK:
-                    playlists = load_public_playlists()
+                    playlists = load_public_playlists(force_refresh=True)
                     idx = next((i for i, p in enumerate(playlists) if p.get("id") == pl_id), None)
                     if idx is None:
                         return self.send_json(404, {"error": "Lista pública no encontrada."})
@@ -1693,7 +1709,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return
 
             while True:
-                chunk = resp.read(32768)
+                chunk = resp.read(65536)
                 if not chunk:
                     break
                 self.wfile.write(chunk)
