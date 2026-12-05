@@ -4,8 +4,8 @@ const CLIENT_ID_KEY = "playweb_client_id_v1";
 const SYNC_KEY_STORAGE = "playweb_sync_key_v1";
 
 // SHA-256 puro en JS (funciona tanto en HTTPS como en HTTP local/TV sin crypto.subtle)
-function sha256Hex(str) {
-  const bytes = new TextEncoder().encode(str);
+export function sha256Bytes(input) {
+  const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ""));
   const K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -55,7 +55,153 @@ function sha256Hex(str) {
     H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
     H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
   }
-  return Array.from(H).map((x) => x.toString(16).padStart(8, "0")).join("");
+  const out = new Uint8Array(32);
+  const ov = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) ov.setUint32(i * 4, H[i], false);
+  return out;
+}
+
+export function sha256Hex(str) {
+  return Array.from(sha256Bytes(str)).map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+function hmacSha256Bytes(keyBytes, dataBytes) {
+  const blockSize = 64;
+  let k = keyBytes;
+  if (k.length > blockSize) k = sha256Bytes(k);
+  const kPad = new Uint8Array(blockSize);
+  kPad.set(k);
+  const oPad = new Uint8Array(blockSize);
+  const iPad = new Uint8Array(blockSize);
+  for (let i = 0; i < blockSize; i++) {
+    oPad[i] = kPad[i] ^ 0x5c;
+    iPad[i] = kPad[i] ^ 0x36;
+  }
+  const inner = new Uint8Array(blockSize + dataBytes.length);
+  inner.set(iPad);
+  inner.set(dataBytes, blockSize);
+  const innerHash = sha256Bytes(inner);
+  const outer = new Uint8Array(blockSize + 32);
+  outer.set(oPad);
+  outer.set(innerHash, blockSize);
+  return sha256Bytes(outer);
+}
+
+function toBase64(bytes) {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function fromBase64(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function randomBytes(len) {
+  const buf = new Uint8Array(len);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < len; i++) buf[i] = Math.floor(Math.random() * 256);
+  }
+  return buf;
+}
+
+function ctrKeystreamTransform(encKey, iv, input) {
+  const out = new Uint8Array(input.length);
+  const blockInput = new Uint8Array(encKey.length + iv.length + 4);
+  blockInput.set(encKey, 0);
+  blockInput.set(iv, encKey.length);
+  const dv = new DataView(blockInput.buffer);
+  const blocks = Math.ceil(input.length / 32);
+  for (let counter = 0; counter < blocks; counter++) {
+    dv.setUint32(encKey.length + iv.length, counter, false);
+    const ks = sha256Bytes(blockInput);
+    const offset = counter * 32;
+    const n = Math.min(32, input.length - offset);
+    for (let j = 0; j < n; j++) {
+      out[offset + j] = input[offset + j] ^ ks[j];
+    }
+  }
+  return out;
+}
+
+export function deriveLookupId(namespace, secret) {
+  return sha256Hex(`${namespace}:${secret}`).slice(0, 32);
+}
+
+export async function encryptJsonWithSecret(obj, secret) {
+  const pt = new TextEncoder().encode(JSON.stringify(obj));
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const rawKey = sha256Bytes(`playweb-aes-v1:${secret}`);
+    const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["encrypt"]);
+    const iv = randomBytes(12);
+    const ctBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, pt);
+    return {
+      v: 1,
+      alg: "AES-GCM",
+      iv: toBase64(iv),
+      ct: toBase64(new Uint8Array(ctBuf)),
+    };
+  }
+  const iv = randomBytes(16);
+  const encKey = sha256Bytes(`playweb-ctr-enc-v1:${secret}`);
+  const macKey = sha256Bytes(`playweb-ctr-mac-v1:${secret}`);
+  const ct = ctrKeystreamTransform(encKey, iv, pt);
+  const macData = new Uint8Array(iv.length + ct.length);
+  macData.set(iv, 0);
+  macData.set(ct, iv.length);
+  const mac = hmacSha256Bytes(macKey, macData);
+  return {
+    v: 1,
+    alg: "HMAC-CTR",
+    iv: toBase64(iv),
+    ct: toBase64(ct),
+    mac: toBase64(mac),
+  };
+}
+
+export async function decryptJsonWithSecret(envelope, secret) {
+  if (!envelope || envelope.v !== 1 || !envelope.iv || !envelope.ct) {
+    throw new Error("Formato de cifrado no válido.");
+  }
+  const iv = fromBase64(envelope.iv);
+  const ct = fromBase64(envelope.ct);
+
+  if (envelope.alg === "AES-GCM") {
+    if (typeof crypto === "undefined" || !crypto.subtle) {
+      throw new Error("Este navegador requiere HTTPS para descifrar este código.");
+    }
+    const rawKey = sha256Bytes(`playweb-aes-v1:${secret}`);
+    const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
+    const ptBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+    return JSON.parse(new TextDecoder().decode(ptBuf));
+  }
+
+  if (envelope.alg === "HMAC-CTR") {
+    if (!envelope.mac) throw new Error("Falta etiqueta de integridad.");
+    const encKey = sha256Bytes(`playweb-ctr-enc-v1:${secret}`);
+    const macKey = sha256Bytes(`playweb-ctr-mac-v1:${secret}`);
+    const macData = new Uint8Array(iv.length + ct.length);
+    macData.set(iv, 0);
+    macData.set(ct, iv.length);
+    const expectedMac = hmacSha256Bytes(macKey, macData);
+    const givenMac = fromBase64(envelope.mac);
+    if (expectedMac.length !== givenMac.length) throw new Error("Código o datos incorrectos.");
+    let diff = 0;
+    for (let i = 0; i < expectedMac.length; i++) diff |= expectedMac[i] ^ givenMac[i];
+    if (diff !== 0) throw new Error("Código incorrecto o datos alterados.");
+    const pt = ctrKeystreamTransform(encKey, iv, ct);
+    return JSON.parse(new TextDecoder().decode(pt));
+  }
+
+  throw new Error("Algoritmo de cifrado desconocido.");
 }
 
 export function getRawLocalClientId() {
@@ -148,30 +294,43 @@ export function unlinkSyncKey() {
 
 export async function pullCloudSyncProfile() {
   const token = getSyncProfileToken();
-  if (!token) return null;
+  const key = getSyncKey();
+  if (!token || !key) return null;
   const res = await fetch(`/api/sync/profile?_t=${Date.now()}`, {
     cache: "no-store",
     headers: { "X-Sync-Token": token },
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
-  return data.profile || null;
+  const raw = data.profile;
+  if (!raw) return null;
+  if (raw.encrypted && raw.encrypted.ct) {
+    return await decryptJsonWithSecret(raw.encrypted, `playweb-sync-e2ee-v1:${key}`);
+  }
+  return raw;
 }
 
 export async function pushCloudSyncProfile(profile) {
   const token = getSyncProfileToken();
-  if (!token) return null;
+  const key = getSyncKey();
+  if (!token || !key) return null;
+  const encrypted = await encryptJsonWithSecret(profile, `playweb-sync-e2ee-v1:${key}`);
   const res = await fetch("/api/sync/profile", {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
       "X-Sync-Token": token,
     },
-    body: JSON.stringify({ profile }),
+    body: JSON.stringify({
+      profile: {
+        encrypted,
+        updatedAt: Math.floor(Date.now() / 1000),
+      },
+    }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  return data.profile || null;
+  await res.json();
+  return profile;
 }
 
 export function mergeByKey(primaryList, secondaryList, keyFn) {

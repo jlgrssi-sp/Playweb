@@ -1,7 +1,7 @@
 import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=7";
 import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
-import { initIptv, refreshIptvProfiles } from "./iptv.js?v=8";
+import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=10";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=16";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
@@ -15,7 +15,7 @@ import {
   pullCloudSyncProfile,
   pushCloudSyncProfile,
   mergeByKey,
-} from "./sync.js?v=1";
+} from "./sync.js?v=2";
 
 let mobileCtrl = null;
 let carModeCtrl = null;
@@ -677,10 +677,18 @@ function initStickyHeaderLayout() {
 
 async function handleUrlDeepLinks(updateSyncModalUI) {
   const params = new URLSearchParams(window.location.search);
+  const hashStr = (window.location.hash || "").replace(/^#/, "");
+  const hashParams = new URLSearchParams(hashStr);
   const syncParam = params.get("sync");
   const playlistParam = params.get("playlist");
+  const iptvCodeParam = hashParams.get("iptvCode") || params.get("iptvCode");
   const viewParam = params.get("view");
   const modeParam = params.get("mode");
+
+  if (hashParams.has("iptvCode") && window.history?.replaceState) {
+    // Limpiar el secreto de la barra de direcciones tras leerlo
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
 
   if (syncParam) {
     try {
@@ -698,7 +706,10 @@ async function handleUrlDeepLinks(updateSyncModalUI) {
     carModeCtrl.open();
   }
 
-  if (playlistParam) {
+  if (iptvCodeParam) {
+    switchView("iptv");
+    await openIptvByShareCode(iptvCodeParam);
+  } else if (playlistParam) {
     switchView("playlists");
     await openPlaylistById(playlistParam);
   } else if (viewParam && document.getElementById(`view-${viewParam}`)) {

@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=10" />
+  <link rel="stylesheet" href="./styles.css?v=11" />
   <link rel="stylesheet" href="./mobile.css?v=6" />
 </head>
 <body>
@@ -268,6 +268,19 @@
           <div class="iptv-setup" id="iptvSetupPanel">
             <div class="iptv-profiles-bar" id="iptvProfilesList"></div>
 
+            <form class="card-panel iptv-code-card" id="iptvCodeImportForm">
+              <div class="iptv-code-row">
+                <div class="iptv-code-label">
+                  <strong>🔑 ¿Te pasaron un código IPTV?</strong>
+                  <span>Introdúcelo para configurar la conexión al instante</span>
+                </div>
+                <div class="iptv-code-inputs">
+                  <input type="text" id="iptvJoinCodeInput" placeholder="Ej. IPTV-4K9M-X72P-Q3R8" autocomplete="off" style="text-transform:uppercase;" required />
+                  <button type="submit" class="btn btn-primary" id="iptvJoinCodeBtn">Conectar</button>
+                </div>
+              </div>
+            </form>
+
             <div class="card-panel" id="iptvFormPanel">
               <div class="segmented" id="iptvModeTabs">
                 <button class="seg-btn active" data-mode="xtream">Xtream</button>
@@ -340,6 +353,7 @@
                 <div class="iptv-account-meta" id="iptvAccountMeta"></div>
               </div>
               <div class="iptv-account-actions">
+                <button class="btn btn-secondary" id="iptvShareActiveBtn" title="Generar código para otro dispositivo">📲 Compartir código</button>
                 <button class="btn btn-secondary" id="iptvSwitchProfileBtn">Cambiar cuenta</button>
               </div>
             </div>
@@ -725,6 +739,39 @@
     </div>
   </div>
 
+  <!-- MODAL COMPARTIR CONEXIÓN IPTV (CIFRADO E2EE + CÓDIGO + QR) -->
+  <div class="modal-backdrop hidden" id="iptvShareModal">
+    <div class="modal-card connect-modal-card">
+      <div class="modal-header">
+        <h3 id="iptvShareModalTitle">📡 Compartir IPTV</h3>
+        <button class="icon-btn" id="closeIptvShareModalBtn">✕</button>
+      </div>
+      <p class="subtitle" style="margin-bottom:10px;">
+        🔒 <strong>Cifrado extremo a extremo:</strong> el servidor solo guarda datos cifrados, nunca tus credenciales.
+      </p>
+      <div class="iptv-code-display" id="iptvShareCodeDisplay">Generando...</div>
+      <div class="form-row" style="text-align:left;margin-bottom:10px;">
+        <label for="iptvShareTtlSelect">Caducidad del código</label>
+        <select id="iptvShareTtlSelect" class="vis-select" style="width:100%;padding:8px 10px;">
+          <option value="86400">24 horas</option>
+          <option value="604800" selected>7 días</option>
+          <option value="2592000">30 días</option>
+          <option value="0">Sin caducidad</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+        <button type="button" class="btn btn-primary" id="copyIptvShareCodeBtn" style="flex:1;">📋 Copiar código</button>
+        <button type="button" class="btn btn-secondary" id="regenIptvShareCodeBtn">↻ Nuevo</button>
+        <button type="button" class="btn btn-danger" id="revokeIptvShareBtn" title="Invalidar código en el servidor">🗑 Revocar</button>
+      </div>
+      <div class="qr-box" id="iptvShareQrContainer"></div>
+      <div class="connect-url-row">
+        <span class="connect-url-text" id="iptvShareUrlText">Generando enlace...</span>
+        <button type="button" class="btn btn-primary" id="copyIptvShareUrlBtn" style="padding:8px 12px;font-size:0.82rem;">Copiar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODO COCHE (PANTALLA COMPLETA BOTONES GRANDES + WAKE LOCK) -->
   <div class="car-mode-overlay hidden" id="carModeOverlay" role="dialog" aria-label="Modo Coche">
     <div class="car-mode-top-fixed">
@@ -771,6 +818,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=16"></script>
+  <script type="module" src="./js/app.js?v=18"></script>
 </body>
 </html>

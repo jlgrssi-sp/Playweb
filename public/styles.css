@@ -875,6 +875,68 @@ button, input, select, textarea {
   margin-bottom: 18px;
 }
 
+.iptv-code-card {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+}
+
+.iptv-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.iptv-code-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.9rem;
+}
+
+.iptv-code-label span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.iptv-code-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 280px;
+  max-width: 420px;
+}
+
+.iptv-code-inputs input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  font-size: 0.92rem;
+  outline: none;
+}
+
+.iptv-code-inputs input:focus {
+  border-color: var(--accent);
+}
+
+.iptv-code-display {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  user-select: all;
+}
+
 .profile-card {
   background: var(--bg-card);
   border: 1px solid var(--border);

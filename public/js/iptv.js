@@ -1,5 +1,12 @@
 import { playVideo } from "./player.js?v=7";
 import { renderEpgHtml } from "./tv.js?v=8";
+import { renderQrSvg } from "./mobile.js?v=3";
+import {
+  getEffectiveOwnerToken,
+  deriveLookupId,
+  encryptJsonWithSecret,
+  decryptJsonWithSecret,
+} from "./sync.js?v=2";
 
 const IPTV_PROFILES_KEY = "playweb_iptv_profiles_v1";
 const iptvEpgMap = new Map(); // stream_id -> { now, next }
@@ -82,13 +89,35 @@ const els = {
   workspace: document.getElementById("iptvWorkspace"),
   activeName: document.getElementById("iptvActiveName"),
   accountMeta: document.getElementById("iptvAccountMeta"),
+  shareActiveBtn: document.getElementById("iptvShareActiveBtn"),
   switchProfileBtn: document.getElementById("iptvSwitchProfileBtn"),
   sectionTabs: document.getElementById("iptvSectionTabs"),
   searchInput: document.getElementById("iptvSearchInput"),
   catsList: document.getElementById("iptvCategoriesList"),
   itemsGrid: document.getElementById("iptvItemsGrid"),
   seriesDetail: document.getElementById("iptvSeriesDetail"),
+
+  codeImportForm: document.getElementById("iptvCodeImportForm"),
+  joinCodeInput: document.getElementById("iptvJoinCodeInput"),
+  joinCodeBtn: document.getElementById("iptvJoinCodeBtn"),
+
+  shareModal: document.getElementById("iptvShareModal"),
+  shareModalTitle: document.getElementById("iptvShareModalTitle"),
+  closeShareModalBtn: document.getElementById("closeIptvShareModalBtn"),
+  shareCodeDisplay: document.getElementById("iptvShareCodeDisplay"),
+  shareTtlSelect: document.getElementById("iptvShareTtlSelect"),
+  copyShareCodeBtn: document.getElementById("copyIptvShareCodeBtn"),
+  regenShareCodeBtn: document.getElementById("regenIptvShareCodeBtn"),
+  revokeShareBtn: document.getElementById("revokeIptvShareBtn"),
+  shareQrContainer: document.getElementById("iptvShareQrContainer"),
+  shareUrlText: document.getElementById("iptvShareUrlText"),
+  copyShareUrlBtn: document.getElementById("copyIptvShareUrlBtn"),
 };
+
+let pendingShareCodeToClaim = "";
+let currentModalProfile = null;
+let currentShareCode = "";
+let currentShareUrl = "";
 
 export async function initIptv(appCtx) {
   ctx = appCtx;
@@ -157,6 +186,268 @@ export async function initIptv(appCtx) {
   });
 
   await loadProfiles();
+
+  if (els.shareActiveBtn) {
+    els.shareActiveBtn.addEventListener("click", () => {
+      if (activeProfile) openShareIptvModal(activeProfile);
+    });
+  }
+
+  if (els.codeImportForm && els.joinCodeInput) {
+    els.codeImportForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const raw = els.joinCodeInput.value.trim();
+      if (!raw) return;
+      const ok = await importIptvByCode(raw);
+      if (ok) els.joinCodeInput.value = "";
+    });
+  }
+
+  if (els.closeShareModalBtn && els.shareModal) {
+    els.closeShareModalBtn.addEventListener("click", () => els.shareModal.classList.add("hidden"));
+    els.shareModal.addEventListener("click", (e) => {
+      if (e.target === els.shareModal) els.shareModal.classList.add("hidden");
+    });
+  }
+
+  if (els.copyShareCodeBtn) {
+    els.copyShareCodeBtn.addEventListener("click", async () => {
+      if (!currentShareCode) return;
+      try {
+        await navigator.clipboard.writeText(currentShareCode);
+        ctx.toast(`Código ${currentShareCode} copiado`);
+      } catch {
+        ctx.toast(currentShareCode);
+      }
+    });
+  }
+
+  if (els.copyShareUrlBtn) {
+    els.copyShareUrlBtn.addEventListener("click", async () => {
+      if (!currentShareUrl) return;
+      try {
+        await navigator.clipboard.writeText(currentShareUrl);
+        ctx.toast("Enlace IPTV copiado");
+      } catch {
+        ctx.toast(currentShareUrl);
+      }
+    });
+  }
+
+  if (els.regenShareCodeBtn) {
+    els.regenShareCodeBtn.addEventListener("click", () => {
+      if (currentModalProfile) openShareIptvModal(currentModalProfile, { regenerate: true });
+    });
+  }
+
+  if (els.shareTtlSelect) {
+    els.shareTtlSelect.addEventListener("change", () => {
+      if (currentModalProfile && !els.shareModal?.classList.contains("hidden")) {
+        openShareIptvModal(currentModalProfile, { regenerate: false });
+      }
+    });
+  }
+
+  if (els.revokeShareBtn) {
+    els.revokeShareBtn.addEventListener("click", () => {
+      if (currentModalProfile && currentShareCode) {
+        revokeIptvShare(currentModalProfile, currentShareCode);
+      }
+    });
+  }
+
+  if (pendingShareCodeToClaim) {
+    const code = pendingShareCodeToClaim;
+    pendingShareCodeToClaim = "";
+    await importIptvByCode(code);
+  }
+}
+
+function generateE2eeIptvCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const randBytes = new Uint8Array(12);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    crypto.getRandomValues(randBytes);
+  } else {
+    for (let i = 0; i < 12; i++) randBytes[i] = Math.floor(Math.random() * 256);
+  }
+  const pick = (offset) => {
+    let s = "";
+    for (let i = 0; i < 4; i++) s += chars[randBytes[offset + i] % chars.length];
+    return s;
+  };
+  return `IPTV-${pick(0)}-${pick(4)}-${pick(8)}`;
+}
+
+async function revokeIptvShare(profile, code) {
+  const shareId = deriveLookupId("playweb-iptv-id-v1", code);
+  try {
+    const res = await fetch(
+      `/api/iptv/share?id=${encodeURIComponent(shareId)}&ownerToken=${encodeURIComponent(getEffectiveOwnerToken())}`,
+      {
+        method: "DELETE",
+        headers: { "X-Client-Id": getEffectiveOwnerToken() },
+      }
+    );
+    if (!res.ok && res.status !== 404) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error(d.error || `HTTP ${res.status}`);
+    }
+    delete profile.shareCode;
+    profiles = profiles.map((p) => {
+      if (p.id !== profile.id) return p;
+      const copy = { ...p };
+      delete copy.shareCode;
+      return copy;
+    });
+    saveStoredProfiles(profiles);
+    if (activeProfile && activeProfile.id === profile.id) {
+      delete activeProfile.shareCode;
+    }
+    currentShareCode = "";
+    currentShareUrl = "";
+    if (els.shareModal) els.shareModal.classList.add("hidden");
+    ctx.toast("🗑 Código IPTV revocado en el servidor");
+  } catch (err) {
+    ctx.toast(`No se pudo revocar: ${err.message}`);
+  }
+}
+
+async function openShareIptvModal(profile, { regenerate = false } = {}) {
+  if (!profile || !els.shareModal) return;
+  currentModalProfile = profile;
+  currentShareCode = "";
+  currentShareUrl = "";
+  if (els.shareModalTitle) els.shareModalTitle.textContent = `📡 Compartir "${profile.name}"`;
+  if (els.shareCodeDisplay) els.shareCodeDisplay.textContent = "Cifrando...";
+  if (els.shareUrlText) els.shareUrlText.textContent = "Generando enlace seguro...";
+  if (els.shareQrContainer) els.shareQrContainer.innerHTML = "";
+  els.shareModal.classList.remove("hidden");
+
+  try {
+    const code = !regenerate && profile.shareCode && profile.shareCode.replace(/-/g, "").length >= 16
+      ? profile.shareCode
+      : generateE2eeIptvCode();
+    const shareId = deriveLookupId("playweb-iptv-id-v1", code);
+    const plainPayload = {
+      name: profile.name,
+      mode: profile.mode,
+      serverUrl: profile.serverUrl || "",
+      username: profile.username || "",
+      password: profile.password || "",
+      fullUrl: profile.fullUrl || "",
+      m3uText: profile.m3uText || "",
+    };
+    const encrypted = await encryptJsonWithSecret(plainPayload, `playweb-iptv-key-v1:${code}`);
+    const ttlSeconds = parseInt(els.shareTtlSelect?.value ?? "604800", 10);
+
+    const res = await fetch("/api/iptv/share", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Client-Id": getEffectiveOwnerToken(),
+      },
+      body: JSON.stringify({
+        id: shareId,
+        ownerToken: getEffectiveOwnerToken(),
+        ttlSeconds: Number.isFinite(ttlSeconds) ? ttlSeconds : 604800,
+        encrypted,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    currentShareCode = code;
+    profile.shareCode = code;
+    profiles = profiles.map((p) => (p.id === profile.id ? { ...p, shareCode: code } : p));
+    saveStoredProfiles(profiles);
+    if (activeProfile && activeProfile.id === profile.id) {
+      activeProfile.shareCode = code;
+    }
+
+    // Secreto en #fragment: el navegador nunca lo envía al servidor en las peticiones HTTP
+    currentShareUrl = `${window.location.origin}${window.location.pathname}?view=iptv#iptvCode=${encodeURIComponent(code)}`;
+    if (els.shareCodeDisplay) els.shareCodeDisplay.textContent = code;
+    if (els.shareUrlText) els.shareUrlText.textContent = currentShareUrl;
+    if (els.shareQrContainer) {
+      try {
+        els.shareQrContainer.innerHTML = renderQrSvg(currentShareUrl, 200);
+      } catch {
+        els.shareQrContainer.innerHTML = "";
+      }
+    }
+  } catch (err) {
+    if (els.shareCodeDisplay) els.shareCodeDisplay.textContent = "Error";
+    if (els.shareUrlText) els.shareUrlText.textContent = err.message || "No se pudo cifrar/compartir";
+    ctx.toast(`Error compartiendo IPTV: ${err.message}`);
+  }
+}
+
+export async function importIptvByCode(rawCode) {
+  const clean = String(rawCode || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (clean.replace(/-/g, "").length < 8) {
+    ctx?.toast?.("Introduce un código IPTV válido.");
+    return false;
+  }
+  if (els.joinCodeBtn) {
+    els.joinCodeBtn.disabled = true;
+    els.joinCodeBtn.textContent = "Descifrando...";
+  }
+  try {
+    if (!profiles.length) profiles = loadStoredProfiles();
+    const shareId = deriveLookupId("playweb-iptv-id-v1", clean);
+    const res = await fetch(`/api/iptv/share?id=${encodeURIComponent(shareId)}&_t=${Date.now()}`, {
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !data.encrypted) {
+      throw new Error(data.error || "Código IPTV no encontrado, caducado o revocado.");
+    }
+
+    const src = await decryptJsonWithSecret(data.encrypted, `playweb-iptv-key-v1:${clean}`);
+    const match = profiles.find((p) =>
+      p.shareCode === clean ||
+      (src.mode === "xtream" && p.mode === "xtream" && p.serverUrl === src.serverUrl && p.username === src.username) ||
+      (src.mode === "m3u_url" && p.mode === "m3u_url" && p.fullUrl === src.fullUrl)
+    );
+
+    const profile = {
+      id: match ? match.id : (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10)),
+      name: src.name || "IPTV Compartida",
+      mode: src.mode || "xtream",
+      serverUrl: (src.serverUrl || "").trim().replace(/\/+$/, ""),
+      username: src.username || "",
+      password: src.password || "",
+      fullUrl: src.fullUrl || "",
+      m3uText: src.m3uText || "",
+      shareCode: clean,
+      createdAt: match?.createdAt || Math.floor(Date.now() / 1000),
+    };
+
+    profiles = [profile, ...profiles.filter((p) => p.id !== profile.id)];
+    saveStoredProfiles(profiles);
+    renderProfiles();
+    ctx.toast(`🔒 IPTV "${profile.name}" descifrada y configurada`);
+    await connectProfile(profile);
+    return true;
+  } catch (err) {
+    ctx?.toast?.(err.message || "Código incorrecto o caducado");
+    return false;
+  } finally {
+    if (els.joinCodeBtn) {
+      els.joinCodeBtn.disabled = false;
+      els.joinCodeBtn.textContent = "Conectar";
+    }
+  }
+}
+
+export async function openIptvByShareCode(rawCode) {
+  if (!rawCode) return false;
+  if (!ctx) {
+    pendingShareCodeToClaim = rawCode;
+    return false;
+  }
+  return importIptvByCode(rawCode);
 }
 
 function setFormMode(mode) {
@@ -199,6 +490,7 @@ function renderProfiles() {
             <div class="profile-card-meta">${ctx.escapeHtml(modeLabel)}</div>
           </div>
           <button class="btn btn-primary" data-action="open" style="padding:7px 12px;font-size:0.8rem;">Abrir</button>
+          <button class="icon-btn" data-action="share" title="Compartir mediante código">📲</button>
           <button class="icon-btn" data-action="delete" title="Eliminar perfil">🗑</button>
         </div>
       `;
@@ -221,6 +513,11 @@ function renderProfiles() {
       if (activeProfile && activeProfile.id === p.id) activeProfile = null;
       renderProfiles();
       ctx.toast("Perfil IPTV eliminado");
+      return;
+    }
+
+    if (actionEl.dataset.action === "share") {
+      await openShareIptvModal(p);
       return;
     }
 

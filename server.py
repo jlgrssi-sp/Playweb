@@ -8,12 +8,15 @@ IPTV Smarters (Xtream Codes + M3U) y Buscador de YouTube.
 
 import base64
 import gzip
+import hashlib
+import hmac
 import io
 import ipaddress
 import json
 import math
 import os
 import re
+import secrets
 import socket
 import ssl
 import struct
@@ -35,8 +38,10 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 PUBLIC_DATA_DIR = os.environ.get("DATA_DIR") or DATA_DIR
 PUBLIC_PLAYLISTS_FILE = os.path.join(PUBLIC_DATA_DIR, "public_playlists.json")
 SYNC_PROFILES_FILE = os.path.join(PUBLIC_DATA_DIR, "sync_profiles.json")
+IPTV_SHARES_FILE = os.path.join(PUBLIC_DATA_DIR, "iptv_shares.json")
 PLAYLISTS_LOCK = threading.Lock()
 SYNC_LOCK = threading.Lock()
+IPTV_SHARE_LOCK = threading.Lock()
 
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -421,6 +426,12 @@ def _sanitize_sync_token(token):
 def _sanitize_sync_profile(raw):
     if not isinstance(raw, dict):
         raw = {}
+    if isinstance(raw.get("encrypted"), dict):
+        enc = _sanitize_encrypted_envelope(raw["encrypted"])
+        return {
+            "encrypted": enc,
+            "updatedAt": int(raw.get("updatedAt") or time.time()),
+        }
     favs = raw.get("favorites")
     priv = raw.get("privatePlaylists")
     iptv = raw.get("iptvProfiles")
@@ -566,6 +577,291 @@ def _save_sync_profile(sync_token, profile_raw):
         return profile
 
     return profile
+
+
+# ---------------------------------------------------------------------------
+# Compartir configuración IPTV cifrada extremo a extremo (Zero-Knowledge)
+# ---------------------------------------------------------------------------
+
+GITHUB_IPTV_FILE = "iptv_shares.json"
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_LIMIT_BUCKETS = {}
+
+
+def _check_rate_limit(scope, client_ip, max_requests=25, window_seconds=60):
+    now = time.time()
+    key = f"{scope}:{client_ip or 'unknown'}"
+    with _RATE_LIMIT_LOCK:
+        hits = [ts for ts in _RATE_LIMIT_BUCKETS.get(key, []) if (now - ts) < window_seconds]
+        if len(hits) >= max_requests:
+            _RATE_LIMIT_BUCKETS[key] = hits
+            return False
+        hits.append(now)
+        _RATE_LIMIT_BUCKETS[key] = hits
+        if len(_RATE_LIMIT_BUCKETS) > 1000:
+            stale = [k for k, v in _RATE_LIMIT_BUCKETS.items() if not v or (now - v[-1]) >= window_seconds]
+            for k in stale:
+                _RATE_LIMIT_BUCKETS.pop(k, None)
+    return True
+
+
+def _hash_secret_id(raw):
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    return hashlib.sha256(val.encode("utf-8")).hexdigest()[:32]
+
+
+def _normalize_iptv_share_id(raw):
+    clean = re.sub(r"[^a-fA-F0-9]", "", str(raw or "").strip().lower())
+    if len(clean) < 16 or len(clean) > 64:
+        raise ValueError("Identificador de enlace IPTV inválido.")
+    return clean
+
+
+def _sanitize_encrypted_envelope(enc):
+    if not isinstance(enc, dict):
+        raise ValueError("Falta el paquete cifrado.")
+    if int(enc.get("v") or 0) != 1:
+        raise ValueError("Versión de cifrado no soportada.")
+    alg = str(enc.get("alg") or "").strip()
+    if alg not in ("AES-GCM", "HMAC-CTR"):
+        raise ValueError("Algoritmo de cifrado no permitido.")
+    iv = str(enc.get("iv") or "").strip()
+    ct = str(enc.get("ct") or "").strip()
+    if not iv or not ct or len(iv) > 128 or len(ct) > 2_200_000:
+        raise ValueError("Datos cifrados inválidos o demasiado grandes.")
+    out = {"v": 1, "alg": alg, "iv": iv, "ct": ct}
+    if alg == "HMAC-CTR":
+        mac = str(enc.get("mac") or "").strip()
+        if not mac or len(mac) > 128:
+            raise ValueError("Falta etiqueta de integridad HMAC.")
+        out["mac"] = mac
+    return out
+
+
+def _purge_expired_iptv_shares(all_shares):
+    if not isinstance(all_shares, dict):
+        return {}, False
+    now = int(time.time())
+    changed = False
+    cleaned = {}
+    for k, v in all_shares.items():
+        if not isinstance(v, dict):
+            changed = True
+            continue
+        exp = int(v.get("expiresAt") or 0)
+        if exp > 0 and exp < now:
+            changed = True
+            continue
+        cleaned[k] = v
+    return cleaned, changed
+
+
+def _load_all_iptv_shares_gist():
+    gist_id = _ensure_github_gist_id()
+    req = urllib.request.Request(
+        f"https://api.github.com/gists/{urllib.parse.quote(gist_id, safe='')}",
+        headers=_github_headers(),
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    fobj = (data.get("files") or {}).get(GITHUB_IPTV_FILE)
+    if not fobj or not fobj.get("content"):
+        return {}
+    parsed = json.loads(fobj["content"])
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _save_all_iptv_shares_gist(all_shares):
+    gist_id = _ensure_github_gist_id()
+    patch_payload = json.dumps({
+        "files": {
+            GITHUB_IPTV_FILE: {
+                "content": json.dumps(all_shares, ensure_ascii=False, indent=2),
+            }
+        }
+    }).encode("utf-8")
+    patch_req = urllib.request.Request(
+        f"https://api.github.com/gists/{urllib.parse.quote(gist_id, safe='')}",
+        data=patch_payload,
+        headers=_github_headers(with_json=True),
+        method="PATCH",
+    )
+    with urllib.request.urlopen(patch_req, timeout=10, context=SSL_CTX) as resp:
+        resp.read()
+
+
+def _load_iptv_share(raw_id):
+    share_id = _normalize_iptv_share_id(raw_id)
+    mode = get_playlists_storage_mode()
+    entry = None
+
+    if mode == "firebase":
+        base = f"{FIREBASE_DB_URL}/playweb_iptv_shares/{urllib.parse.quote(share_id, safe='')}.json"
+        url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+        if raw and raw != "null":
+            entry = json.loads(raw)
+    elif mode == "upstash":
+        key = f"playweb:iptv_share:{share_id}"
+        req = urllib.request.Request(
+            f"{UPSTASH_URL}/get/{urllib.parse.quote(key, safe='')}",
+            headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        raw_val = data.get("result")
+        if raw_val:
+            entry = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+    elif mode == "github_gist":
+        all_shares, changed = _purge_expired_iptv_shares(_load_all_iptv_shares_gist())
+        if changed:
+            try:
+                _save_all_iptv_shares_gist(all_shares)
+            except Exception:
+                pass
+        entry = all_shares.get(share_id)
+    else:
+        all_local, _ = _purge_expired_iptv_shares(load_json_file(IPTV_SHARES_FILE, {}))
+        entry = all_local.get(share_id)
+
+    if not isinstance(entry, dict) or not isinstance(entry.get("encrypted"), dict):
+        return None
+    exp = int(entry.get("expiresAt") or 0)
+    if exp > 0 and exp < int(time.time()):
+        try:
+            _delete_iptv_share(share_id, owner_token="", skip_owner_check=True)
+        except Exception:
+            pass
+        return None
+    return entry
+
+
+def _save_iptv_share(share_id_raw, encrypted_raw, owner_token="", ttl_seconds=604800):
+    share_id = _normalize_iptv_share_id(share_id_raw)
+    encrypted = _sanitize_encrypted_envelope(encrypted_raw)
+    owner_hash = _hash_secret_id(owner_token)
+    mode = get_playlists_storage_mode()
+
+    existing = _load_iptv_share(share_id)
+    if existing and existing.get("ownerHash") and owner_hash and not hmac.compare_digest(existing["ownerHash"], owner_hash):
+        raise PermissionError("Conflicto con un código existente; genera un código nuevo.")
+
+    ttl = int(ttl_seconds or 0)
+    if ttl < 0:
+        ttl = 0
+    if ttl > 90 * 86400:
+        ttl = 90 * 86400
+    now = int(time.time())
+    expires_at = (now + ttl) if ttl > 0 else 0
+
+    entry = {
+        "id": share_id,
+        "ownerHash": owner_hash,
+        "updatedAt": now,
+        "expiresAt": expires_at,
+        "encrypted": encrypted,
+    }
+
+    try:
+        all_local, _ = _purge_expired_iptv_shares(load_json_file(IPTV_SHARES_FILE, {}))
+        all_local[share_id] = entry
+        os.makedirs(PUBLIC_DATA_DIR, exist_ok=True)
+        tmp_path = IPTV_SHARES_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(all_local, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, IPTV_SHARES_FILE)
+    except Exception:
+        pass
+
+    if mode == "firebase":
+        base = f"{FIREBASE_DB_URL}/playweb_iptv_shares/{urllib.parse.quote(share_id, safe='')}.json"
+        url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(entry, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            resp.read()
+        return entry
+
+    if mode == "upstash":
+        key = f"playweb:iptv_share:{share_id}"
+        if expires_at > 0:
+            payload = json.dumps(["SET", key, json.dumps(entry, ensure_ascii=False), "EX", str(ttl)]).encode("utf-8")
+        else:
+            payload = json.dumps(["SET", key, json.dumps(entry, ensure_ascii=False)]).encode("utf-8")
+        req = urllib.request.Request(
+            UPSTASH_URL,
+            data=payload,
+            headers={"Authorization": f"Bearer {UPSTASH_TOKEN}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            resp.read()
+        return entry
+
+    if mode == "github_gist":
+        all_shares, _ = _purge_expired_iptv_shares(_load_all_iptv_shares_gist())
+        all_shares[share_id] = entry
+        _save_all_iptv_shares_gist(all_shares)
+        return entry
+
+    return entry
+
+
+def _delete_iptv_share(raw_id, owner_token="", skip_owner_check=False):
+    share_id = _normalize_iptv_share_id(raw_id)
+    owner_hash = _hash_secret_id(owner_token)
+    if not skip_owner_check:
+        existing = _load_iptv_share(share_id)
+        if not existing:
+            return False
+        if existing.get("ownerHash") and (not owner_hash or not hmac.compare_digest(existing["ownerHash"], owner_hash)):
+            raise PermissionError("Solo el autor puede revocar este código IPTV.")
+    mode = get_playlists_storage_mode()
+
+    try:
+        all_local = load_json_file(IPTV_SHARES_FILE, {})
+        if isinstance(all_local, dict) and share_id in all_local:
+            all_local.pop(share_id, None)
+            tmp_path = IPTV_SHARES_FILE + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(all_local, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, IPTV_SHARES_FILE)
+    except Exception:
+        pass
+
+    if mode == "firebase":
+        base = f"{FIREBASE_DB_URL}/playweb_iptv_shares/{urllib.parse.quote(share_id, safe='')}.json"
+        url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
+        req = urllib.request.Request(url, method="DELETE")
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            resp.read()
+    elif mode == "upstash":
+        key = f"playweb:iptv_share:{share_id}"
+        payload = json.dumps(["DEL", key]).encode("utf-8")
+        req = urllib.request.Request(
+            UPSTASH_URL,
+            data=payload,
+            headers={"Authorization": f"Bearer {UPSTASH_TOKEN}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            resp.read()
+    elif mode == "github_gist":
+        all_shares = _load_all_iptv_shares_gist()
+        if share_id in all_shares:
+            all_shares.pop(share_id, None)
+            _save_all_iptv_shares_gist(all_shares)
+    return True
 
 
 def sanitize_playlist_item(raw):
@@ -2023,6 +2319,8 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             and "/api/yt-prewarm" not in msg
             and "GET /api/playlists/public" not in msg
             and "GET /api/playlists/stream" not in msg
+            and "/api/iptv/share" not in msg
+            and "/api/sync/profile" not in msg
         ):
             print(f"[HTTP] {self.address_string()} - {msg}")
 
@@ -2187,7 +2485,31 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return self.send_json(502, {"error": str(e), "byId": {}, "byName": {}})
 
+        if path == "/api/iptv/share":
+            client_ip = (self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
+            if not _check_rate_limit("iptv_share_get", client_ip, max_requests=25, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiados intentos. Espera un minuto."})
+            share_id = (qs.get("id") or [""])[0].strip()
+            try:
+                with IPTV_SHARE_LOCK:
+                    entry = _load_iptv_share(share_id)
+                if not entry or not isinstance(entry.get("encrypted"), dict):
+                    return self.send_json(404, {"error": "Código IPTV no encontrado, revocado o caducado."})
+                return self.send_json(200, {
+                    "ok": True,
+                    "id": entry["id"],
+                    "expiresAt": entry.get("expiresAt", 0),
+                    "encrypted": entry["encrypted"],
+                })
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo cargar el código IPTV: {e}"})
+
         if path == "/api/sync/profile":
+            client_ip = (self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
+            if not _check_rate_limit("sync_get", client_ip, max_requests=30, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiados intentos de sincronización. Espera un minuto."})
             sync_token = (self.headers.get("X-Sync-Token") or (qs.get("token") or [""])[0]).strip()
             try:
                 with SYNC_LOCK:
@@ -2285,6 +2607,37 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(200, {"ok": True, "claimed": claimed})
             except Exception as e:
                 return self.send_json(500, {"error": f"No se pudieron vincular las listas: {e}"})
+
+        if path == "/api/iptv/share":
+            try:
+                body = self.read_json_body()
+                # Rechazar cualquier dato IPTV sin cifrar
+                forbidden_plain = ("serverUrl", "username", "password", "fullUrl", "m3uText", "profile")
+                if any(k in body for k in forbidden_plain):
+                    return self.send_json(400, {"error": "Los datos IPTV deben cifrarse en el navegador antes de enviarse."})
+                owner_token = str(body.get("ownerToken") or self.headers.get("X-Client-Id") or "").strip()[:128]
+                share_id = str(body.get("id") or "").strip()
+                ttl_seconds = body.get("ttlSeconds", 604800)
+                encrypted = body.get("encrypted")
+                with IPTV_SHARE_LOCK:
+                    saved = _save_iptv_share(
+                        share_id,
+                        encrypted,
+                        owner_token=owner_token,
+                        ttl_seconds=ttl_seconds,
+                    )
+                return self.send_json(200, {
+                    "ok": True,
+                    "id": saved["id"],
+                    "expiresAt": saved.get("expiresAt", 0),
+                    "storageMode": get_playlists_storage_mode(),
+                })
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo compartir el perfil IPTV cifrado: {e}"})
 
         if path == "/api/iptv/epg":
             try:
@@ -2478,6 +2831,22 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+
+        if path == "/api/iptv/share":
+            share_id = (qs.get("id") or [""])[0].strip()
+            owner_token = str(self.headers.get("X-Client-Id") or (qs.get("ownerToken") or [""])[0]).strip()[:128]
+            try:
+                with IPTV_SHARE_LOCK:
+                    deleted = _delete_iptv_share(share_id, owner_token=owner_token)
+                if not deleted:
+                    return self.send_json(404, {"error": "Código IPTV no encontrado."})
+                return self.send_json(200, {"ok": True})
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo revocar el código IPTV: {e}"})
 
         if path.startswith("/api/playlists/public/"):
             pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")
