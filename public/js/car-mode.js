@@ -23,6 +23,47 @@ let cachedStations = [];
 let wakeLockSentinel = null;
 let isOpen = false;
 let voiceRecognition = null;
+let voiceAutoEnabled = true;
+let voiceAutoBlocked = false;
+let voiceArmedUntil = 0;
+let voiceArmTimer = null;
+let voiceRestartTimer = null;
+let voiceControlHooks = null;
+
+const CAR_VOICE_AUTO_KEY = "playweb_car_voice_auto_v1";
+const SpeechRecClass = typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+
+function loadVoiceAutoPref() {
+  try {
+    return localStorage.getItem(CAR_VOICE_AUTO_KEY) !== "0";
+  } catch (_) {
+    return true;
+  }
+}
+
+function saveVoiceAutoPref(enabled) {
+  voiceAutoEnabled = Boolean(enabled);
+  try {
+    localStorage.setItem(CAR_VOICE_AUTO_KEY, voiceAutoEnabled ? "1" : "0");
+  } catch (_) {}
+}
+
+function updateVoiceButtonUI() {
+  if (!els.voiceBtn) return;
+  const armed = Date.now() < voiceArmedUntil;
+  const listening = Boolean(voiceRecognition);
+  els.voiceBtn.classList.toggle("active", listening && !armed);
+  els.voiceBtn.classList.toggle("armed", armed);
+  if (armed) {
+    els.voiceBtn.textContent = "👂 Di tu orden...";
+  } else if (listening && voiceAutoEnabled) {
+    els.voiceBtn.textContent = '🎙 "Picha..."';
+  } else if (voiceAutoBlocked) {
+    els.voiceBtn.textContent = "🎤 Activar voz";
+  } else {
+    els.voiceBtn.textContent = "🎤 Voz (off)";
+  }
+}
 
 const els = {
   overlay: document.getElementById("carModeOverlay"),
@@ -98,7 +139,9 @@ export function syncCarModeUI() {
 
   if (!item) {
     els.title.textContent = "Elige una lista o emisora";
-    els.sub.textContent = "Toca abajo para reproducir";
+    els.sub.textContent = SpeechRecClass && voiceAutoEnabled
+      ? 'Di "Picha" + tu orden o toca abajo'
+      : "Toca abajo para reproducir";
     els.cover.style.background = "linear-gradient(135deg, #6366f1, #ec4899)";
     els.cover.textContent = "🚗";
     els.playPauseBtn.classList.remove("is-loading");
@@ -322,15 +365,23 @@ async function renderCarGrid() {
 export function openCarMode() {
   if (!els.overlay) return;
   isOpen = true;
+  voiceAutoEnabled = loadVoiceAutoPref();
   els.overlay.classList.remove("hidden");
   document.body.classList.add("car-mode-open");
   acquireWakeLock();
   syncCarModeUI();
+  if (SpeechRecClass && voiceAutoEnabled && voiceControlHooks) {
+    voiceAutoBlocked = false;
+    voiceControlHooks.start({ armNow: false });
+  }
+  updateVoiceButtonUI();
 }
 
 export function closeCarMode() {
   if (!els.overlay) return;
   isOpen = false;
+  voiceArmedUntil = 0;
+  if (voiceControlHooks) voiceControlHooks.stop();
   els.overlay.classList.add("hidden");
   document.body.classList.remove("car-mode-open");
   releaseWakeLock();
@@ -523,98 +574,260 @@ export function initCarMode(appCtx) {
       closeCarMode();
       return true;
     }
+    if (/^(desactiva voz|apaga voz|apaga micro|silencia micro|desactiva micro)$/.test(norm)) {
+      saveVoiceAutoPref(false);
+      if (voiceControlHooks) voiceControlHooks.stop();
+      ctx.toast('🔇 Escucha "Picha" desactivada');
+      return true;
+    }
     return false;
   };
 
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (els.voiceBtn && SpeechRec) {
-    els.voiceBtn.classList.remove("hidden");
-    els.voiceBtn.addEventListener("click", () => {
-      if (voiceRecognition) {
-        try { voiceRecognition.stop(); } catch (_) {}
-        voiceRecognition = null;
-        els.voiceBtn.textContent = "🎤 Voz";
-        els.voiceBtn.classList.remove("active");
+  let wakeAudioCtx = null;
+  const playWakeChime = () => {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!wakeAudioCtx || wakeAudioCtx.state === "closed") wakeAudioCtx = new AC();
+      if (wakeAudioCtx.state === "suspended") wakeAudioCtx.resume().catch(() => {});
+      const now = wakeAudioCtx.currentTime;
+      [587.33, 880].forEach((freq, idx) => {
+        const osc = wakeAudioCtx.createOscillator();
+        const gain = wakeAudioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.075);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.075);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.075 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.075 + 0.11);
+        osc.connect(gain);
+        gain.connect(wakeAudioCtx.destination);
+        osc.start(now + idx * 0.075);
+        osc.stop(now + idx * 0.075 + 0.12);
+      });
+    } catch (_) {}
+  };
+
+  const armVoiceWindow = (durationMs = 8000) => {
+    voiceArmedUntil = Date.now() + durationMs;
+    if (voiceArmTimer) clearTimeout(voiceArmTimer);
+    updateVoiceButtonUI();
+    voiceArmTimer = setTimeout(() => {
+      voiceArmedUntil = 0;
+      updateVoiceButtonUI();
+    }, durationMs + 50);
+  };
+
+  const executeSpokenOrder = async (normOrder, rawDisplay = "") => {
+    if (!normOrder) return;
+    ctx.toast(`🎤 "${rawDisplay || normOrder}"`);
+
+    // 1. Comandos de control del reproductor y navegación
+    if (await handleVoiceCommand(normOrder)) return;
+
+    // 2. Limpiar verbos iniciales ("pon ...", "busca ...", "escucha ...")
+    const strippedNorm = normOrder
+      .replace(/^(por favor )?(ponme|pon|poner|reproduce|reproducir|busca|buscar|escucha|escuchar|quiero escuchar|quiero oir|abre) /, "")
+      .trim();
+    const searchQuery = strippedNorm || normOrder;
+
+    // 3. Buscar primero en emisoras locales, listas o favoritos
+    await ensureRadiosLoaded();
+    const radioMatch = cachedStations.find((s) => normalizeVoice(s.name).includes(searchQuery));
+    if (radioMatch) {
+      playRadio({ ...radioMatch, favKey: `radio:${radioMatch.id || radioMatch.stream}`, kind: "radio" });
+      syncCarModeUI();
+      return;
+    }
+    const plMatch = getAllPlaylists().find(
+      (p) => normalizeVoice(p.name).includes(searchQuery) && p.items?.length
+    );
+    if (plMatch) {
+      playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
+      syncCarModeUI();
+      return;
+    }
+    const favMatch = (ctx.getFavorites ? ctx.getFavorites() : []).find(
+      (f) => (f.kind === "radio" || f.kind === "music" || f.kind === "youtube") && normalizeVoice(f.name).includes(searchQuery)
+    );
+    if (favMatch) {
+      if (favMatch.kind === "radio") playRadio(favMatch);
+      else if (favMatch.videoId) playAudioTrack({ videoId: favMatch.videoId, title: favMatch.name, channel: favMatch.channel || favMatch.subtitle });
+      syncCarModeUI();
+      return;
+    }
+
+    // 4. Buscar canción en YouTube y reproducir el mejor resultado en Solo Audio
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}&mode=music`);
+      const data = await res.json();
+      const first = (data.results || [])[0];
+      if (first) {
+        playAudioTrack(first, data.results.slice(0, 10), 0);
+        syncCarModeUI();
+      } else {
+        ctx.toast(`No encontré "${searchQuery}"`);
+      }
+    } catch {
+      ctx.toast("Error buscando por voz");
+    }
+  };
+
+  const WAKE_WORD_RE = /\b(?:oye\s+|eh\s+|vale\s+)?(?:picha|pisha)\b/i;
+
+  const processVoiceUtterance = async (rawTranscript) => {
+    const spoken = String(rawTranscript || "").trim();
+    if (!spoken) return;
+    const norm = normalizeVoice(spoken);
+    if (!norm) return;
+
+    const isArmed = Date.now() <= voiceArmedUntil;
+    const wakeMatch = norm.match(WAKE_WORD_RE);
+
+    if (isArmed) {
+      voiceArmedUntil = 0;
+      if (voiceArmTimer) clearTimeout(voiceArmTimer);
+      updateVoiceButtonUI();
+      const cleaned = wakeMatch
+        ? norm.slice(wakeMatch.index + wakeMatch[0].length).trim()
+        : norm;
+      if (!cleaned) {
+        armVoiceWindow(8000);
         return;
       }
-      const rec = new SpeechRec();
-      voiceRecognition = rec;
-      rec.lang = "es-ES";
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      els.voiceBtn.textContent = "🎙 Escuchando...";
-      els.voiceBtn.classList.add("active");
-      ctx.toast('🎙 Di un comando ("pausa", "siguiente", "sube volumen") o pide una emisora/canción');
-      rec.onresult = async (ev) => {
-        const spoken = (ev.results?.[0]?.[0]?.transcript || "").trim();
-        if (!spoken) return;
-        ctx.toast(`🎤 "${spoken}"`);
-        const norm = normalizeVoice(spoken);
+      await executeSpokenOrder(cleaned, spoken);
+      return;
+    }
 
-        // 1. Comandos de control del reproductor y navegación
-        if (await handleVoiceCommand(norm)) return;
+    if (!wakeMatch) return;
 
-        // 2. Limpiar verbos iniciales ("pon ...", "busca ...", "escucha ...")
-        const strippedNorm = norm
-          .replace(/^(por favor )?(ponme|pon|poner|reproduce|reproducir|busca|buscar|escucha|escuchar|quiero escuchar|quiero oir|abre) /, "")
-          .trim();
-        const searchQuery = strippedNorm || norm;
+    const afterWake = norm.slice(wakeMatch.index + wakeMatch[0].length).trim();
+    if (!afterWake) {
+      playWakeChime();
+      armVoiceWindow(8000);
+      ctx.toast("👂 Te escucho... di tu orden o emisora");
+      return;
+    }
 
-        // 3. Buscar primero en emisoras locales, listas o favoritos
-        await ensureRadiosLoaded();
-        const radioMatch = cachedStations.find((s) => normalizeVoice(s.name).includes(searchQuery));
-        if (radioMatch) {
-          playRadio({ ...radioMatch, favKey: `radio:${radioMatch.id || radioMatch.stream}`, kind: "radio" });
-          syncCarModeUI();
-          return;
+    playWakeChime();
+    await executeSpokenOrder(afterWake, afterWake);
+  };
+
+  const stopCarVoiceListener = () => {
+    if (voiceRestartTimer) {
+      clearTimeout(voiceRestartTimer);
+      voiceRestartTimer = null;
+    }
+    if (voiceArmTimer) {
+      clearTimeout(voiceArmTimer);
+      voiceArmTimer = null;
+    }
+    voiceArmedUntil = 0;
+    const prev = voiceRecognition;
+    voiceRecognition = null;
+    if (prev) {
+      try { prev.onend = null; } catch (_) {}
+      try { prev.stop(); } catch (_) {}
+    }
+    updateVoiceButtonUI();
+  };
+
+  const startCarVoiceListener = ({ armNow = false } = {}) => {
+    if (!SpeechRecClass || !isOpen) return;
+    if (voiceRestartTimer) {
+      clearTimeout(voiceRestartTimer);
+      voiceRestartTimer = null;
+    }
+    if (voiceRecognition) {
+      if (armNow) {
+        playWakeChime();
+        armVoiceWindow(8000);
+        ctx.toast('👂 Te escucho... o di "Picha" en cualquier momento');
+      }
+      updateVoiceButtonUI();
+      return;
+    }
+
+    const rec = new SpeechRecClass();
+    voiceRecognition = rec;
+    rec.lang = "es-ES";
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    let handledIdx = 0;
+
+    rec.onresult = (ev) => {
+      if (voiceRecognition !== rec) return;
+      for (let i = Math.max(ev.resultIndex || 0, handledIdx); i < ev.results.length; i++) {
+        const res = ev.results[i];
+        if (res && res.isFinal) {
+          handledIdx = i + 1;
+          processVoiceUtterance(res[0]?.transcript || "");
         }
-        const plMatch = getAllPlaylists().find(
-          (p) => normalizeVoice(p.name).includes(searchQuery) && p.items?.length
-        );
-        if (plMatch) {
-          playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
-          syncCarModeUI();
-          return;
-        }
-        const favMatch = (ctx.getFavorites ? ctx.getFavorites() : []).find(
-          (f) => (f.kind === "radio" || f.kind === "music" || f.kind === "youtube") && normalizeVoice(f.name).includes(searchQuery)
-        );
-        if (favMatch) {
-          if (favMatch.kind === "radio") playRadio(favMatch);
-          else if (favMatch.videoId) playAudioTrack({ videoId: favMatch.videoId, title: favMatch.name, channel: favMatch.channel || favMatch.subtitle });
-          syncCarModeUI();
-          return;
-        }
+      }
+    };
 
-        // 4. Buscar canción en YouTube y reproducir el mejor resultado en Solo Audio
-        try {
-          const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}&mode=music`);
-          const data = await res.json();
-          const first = (data.results || [])[0];
-          if (first) {
-            playAudioTrack(first, data.results.slice(0, 10), 0);
-            syncCarModeUI();
-          } else {
-            ctx.toast(`No encontré "${searchQuery}"`);
+    rec.onerror = (ev) => {
+      if (voiceRecognition !== rec) return;
+      const err = ev?.error || "";
+      if (err === "no-speech" || err === "aborted") return;
+      if (err === "not-allowed" || err === "service-not-allowed" || err === "audio-capture") {
+        voiceAutoBlocked = true;
+        stopCarVoiceListener();
+        ctx.toast('🎙 Permite el micrófono para usar "Picha" en Modo Coche');
+      }
+    };
+
+    rec.onend = () => {
+      if (voiceRecognition !== rec) return;
+      voiceRecognition = null;
+      updateVoiceButtonUI();
+      if (isOpen && voiceAutoEnabled && !voiceAutoBlocked) {
+        voiceRestartTimer = setTimeout(() => {
+          if (isOpen && voiceAutoEnabled && !voiceAutoBlocked) {
+            startCarVoiceListener({ armNow: false });
           }
-        } catch {
-          ctx.toast("Error buscando por voz");
-        }
-      };
-      rec.onerror = () => {
-        ctx.toast("No se pudo reconocer la voz");
-      };
-      rec.onend = () => {
-        voiceRecognition = null;
-        els.voiceBtn.textContent = "🎤 Voz";
-        els.voiceBtn.classList.remove("active");
-      };
-      try {
-        rec.start();
-      } catch {
-        voiceRecognition = null;
-        els.voiceBtn.textContent = "🎤 Voz";
-        els.voiceBtn.classList.remove("active");
+        }, 350);
+      }
+    };
+
+    try {
+      rec.start();
+      if (armNow) {
+        playWakeChime();
+        armVoiceWindow(8000);
+        ctx.toast('👂 Te escucho... o di "Picha" en cualquier momento');
+      } else {
+        ctx.toast('🎙 Modo Coche alerta: di "Picha" + orden');
+      }
+    } catch {
+      voiceRecognition = null;
+    }
+    updateVoiceButtonUI();
+  };
+
+  voiceControlHooks = {
+    start: startCarVoiceListener,
+    stop: stopCarVoiceListener,
+  };
+
+  if (els.voiceBtn && SpeechRecClass) {
+    els.voiceBtn.classList.remove("hidden");
+    voiceAutoEnabled = loadVoiceAutoPref();
+    updateVoiceButtonUI();
+    els.voiceBtn.addEventListener("click", () => {
+      if (voiceAutoBlocked) {
+        voiceAutoBlocked = false;
+        saveVoiceAutoPref(true);
+        startCarVoiceListener({ armNow: true });
+        return;
+      }
+      if (voiceAutoEnabled) {
+        saveVoiceAutoPref(false);
+        stopCarVoiceListener();
+        ctx.toast('🔇 Escucha "Picha" pausada (toca para reactivar)');
+      } else {
+        saveVoiceAutoPref(true);
+        startCarVoiceListener({ armNow: true });
       }
     });
   }
@@ -715,6 +928,9 @@ export function initCarMode(appCtx) {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && isOpen) {
       acquireWakeLock();
+      if (SpeechRecClass && voiceAutoEnabled && !voiceAutoBlocked && voiceControlHooks) {
+        voiceControlHooks.start({ armNow: false });
+      }
     }
   });
 

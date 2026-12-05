@@ -2382,6 +2382,13 @@ body.car-mode-open {
   color: #fff;
 }
 
+.car-pill-btn.armed {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: #34d399;
+  color: #ecfdf5;
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.45);
+}
+
 .car-source-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
