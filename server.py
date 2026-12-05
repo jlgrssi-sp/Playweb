@@ -1373,11 +1373,17 @@ def _extract_yt_playlist_id(raw_url):
 
 def _find_playlist_videos(node, out):
     if isinstance(node, dict):
+        if "lockupViewModel" in node:
+            out.append(("lockup", node["lockupViewModel"]))
+            return
         if "playlistVideoRenderer" in node:
-            out.append(node["playlistVideoRenderer"])
+            out.append(("classic", node["playlistVideoRenderer"]))
             return
         if "playlistPanelVideoRenderer" in node:
-            out.append(node["playlistPanelVideoRenderer"])
+            out.append(("classic", node["playlistPanelVideoRenderer"]))
+            return
+        if "musicResponsiveListItemRenderer" in node:
+            out.append(("music", node["musicResponsiveListItemRenderer"]))
             return
         for v in node.values():
             _find_playlist_videos(v, out)
@@ -1392,17 +1398,97 @@ def _extract_playlist_title(yt_data):
     if t:
         return t
     header = yt_data.get("header") or {}
-    for key in ("playlistHeaderRenderer", "pageHeaderRenderer"):
+    for key in ("playlistHeaderRenderer", "pageHeaderRenderer", "musicDetailHeaderRenderer", "musicEditablePlaylistDetailHeaderRenderer"):
         h = header.get(key) or {}
         if key == "playlistHeaderRenderer":
             t = extract_text(h.get("title"))
             if t:
                 return t
+        elif key == "pageHeaderRenderer":
+            ph_vm = ((h.get("content") or {}).get("pageHeaderViewModel") or {})
+            t = str(((ph_vm.get("title") or {}).get("dynamicTextViewModel") or {}).get("text", {}).get("content") or "").strip()
+            if not t:
+                t = extract_text((h.get("pageTitle") and {"simpleText": h.get("pageTitle")}) or {})
+            if t:
+                return t
         else:
-            t = extract_text((h.get("pageTitle") and {"simpleText": h.get("pageTitle")}) or {})
+            t = extract_text(h.get("title")) or extract_text(((h.get("header") or {}).get("musicDetailHeaderRenderer") or {}).get("title"))
             if t:
                 return t
     return ""
+
+
+def _parse_lockup_item(vm, fallback_idx):
+    vid = str(vm.get("contentId") or "").strip()
+    ctype = str(vm.get("contentType") or "")
+    if not vid or (ctype and ctype != "LOCKUP_CONTENT_TYPE_VIDEO"):
+        return None
+    lmeta = ((vm.get("metadata") or {}).get("lockupMetadataViewModel") or {})
+    title = str((lmeta.get("title") or {}).get("content") or "").strip() or f"Pista {fallback_idx}"
+
+    channel = ""
+    rows = ((lmeta.get("metadata") or {}).get("contentMetadataViewModel") or {}).get("metadataRows") or []
+    if rows:
+        parts = rows[0].get("metadataParts") or []
+        if parts:
+            channel = str((parts[0].get("text") or {}).get("content") or "").strip()
+
+    tvm = ((vm.get("contentImage") or {}).get("thumbnailViewModel") or {})
+    sources = ((tvm.get("image") or {}).get("sources") or [])
+    thumb = str(sources[-1].get("url") or "").strip() if sources else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+
+    duration = ""
+    for ov in (tvm.get("overlays") or []):
+        badges = ((ov.get("thumbnailBottomOverlayViewModel") or {}).get("badges") or [])
+        for b in badges:
+            txt = str(((b.get("thumbnailBadgeViewModel") or {}).get("text") or "")).strip()
+            if txt and ":" in txt:
+                duration = txt
+                break
+        if duration:
+            break
+
+    return {
+        "videoId": vid,
+        "title": title,
+        "channel": channel or "YouTube",
+        "duration": duration,
+        "thumbnail": thumb,
+    }
+
+
+def _parse_music_item(mr, fallback_idx):
+    vid = str(((mr.get("playlistItemData") or {}).get("videoId") or "")).strip()
+    if not vid:
+        play_btn = (((mr.get("overlay") or {}).get("musicItemThumbnailOverlayRenderer") or {}).get("content") or {}).get("musicPlayButtonRenderer") or {}
+        vid = str((((play_btn.get("playNavigationEndpoint") or {}).get("watchEndpoint") or {}).get("videoId") or "")).strip()
+    if not vid:
+        return None
+
+    flex = mr.get("flexColumns") or []
+    title = ""
+    channel = ""
+    if len(flex) >= 1:
+        title = extract_text((flex[0].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text"))
+    if len(flex) >= 2:
+        channel = extract_text((flex[1].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text"))
+        if " • " in channel:
+            channel = channel.split(" • ")[0].strip()
+
+    duration = ""
+    fixed = mr.get("fixedColumns") or []
+    if fixed:
+        duration = extract_text((fixed[0].get("musicResponsiveListItemFixedColumnRenderer") or {}).get("text"))
+
+    thumbs = ((((mr.get("thumbnail") or {}).get("musicThumbnailRenderer") or {}).get("thumbnail") or {}).get("thumbnails") or [])
+    thumb = str(thumbs[-1].get("url") or "").strip() if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    return {
+        "videoId": vid,
+        "title": title or f"Pista {fallback_idx}",
+        "channel": channel or "YouTube Music",
+        "duration": duration,
+        "thumbnail": thumb,
+    }
 
 
 def _parse_yt_playlist_data(yt_data):
@@ -1411,28 +1497,41 @@ def _parse_yt_playlist_data(yt_data):
     items = []
     seen = set()
     now_ts = int(time.time())
-    for vr in renderers:
-        vid = (vr.get("videoId") or "").strip()
+    for kind, vr in renderers:
+        parsed = None
+        if kind == "lockup":
+            parsed = _parse_lockup_item(vr, len(items) + 1)
+        elif kind == "music":
+            parsed = _parse_music_item(vr, len(items) + 1)
+        else:
+            vid = (vr.get("videoId") or "").strip()
+            if vid:
+                thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
+                parsed = {
+                    "videoId": vid,
+                    "title": extract_text(vr.get("title")) or f"Pista {len(items) + 1}",
+                    "channel": (
+                        extract_text(vr.get("shortBylineText"))
+                        or extract_text(vr.get("longBylineText"))
+                        or extract_text(vr.get("ownerText"))
+                        or "YouTube"
+                    ),
+                    "duration": extract_text(vr.get("lengthText")),
+                    "thumbnail": thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                }
+        if not parsed:
+            continue
+        vid = parsed["videoId"]
         if not vid or vid in seen:
             continue
         seen.add(vid)
-        title = extract_text(vr.get("title")) or f"Pista {len(items) + 1}"
-        channel = (
-            extract_text(vr.get("shortBylineText"))
-            or extract_text(vr.get("longBylineText"))
-            or extract_text(vr.get("ownerText"))
-            or "YouTube"
-        )
-        duration = extract_text(vr.get("lengthText"))
-        thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
-        thumb = thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
         items.append({
             "id": vid,
             "videoId": vid,
-            "title": title[:200],
-            "channel": channel[:140],
-            "duration": duration[:32],
-            "thumbnail": thumb[:500],
+            "title": parsed["title"][:200],
+            "channel": parsed["channel"][:140],
+            "duration": parsed["duration"][:32],
+            "thumbnail": parsed["thumbnail"][:500],
             "audioOnly": True,
             "addedAt": now_ts,
         })
@@ -1447,46 +1546,65 @@ def import_youtube_playlist(raw_url):
     if not list_id:
         raise ValueError("Enlace o ID de playlist de YouTube no válido. Debe incluir '?list=...'.")
 
-    cache_key = f"yt_pl:{list_id}"
+    cache_key = f"yt_pl_v2:{list_id}"
     cached = cache_get(cache_key, 300)
     if cached:
         return cached
 
     pl_title = ""
     items = []
+    browse_id = list_id if list_id.startswith("VL") else f"VL{list_id}"
 
-    # 1) API Innertube browse (VL + list_id)
-    try:
-        body = json.dumps({
-            "browseId": list_id if list_id.startswith("VL") else f"VL{list_id}",
-            "context": {
-                "client": {
-                    "clientName": "WEB",
-                    "clientVersion": "2.20250301.00.00",
-                    "hl": "es",
-                    "gl": "ES",
-                }
-            },
-        }).encode("utf-8")
-        req = urllib.request.Request(
+    # 1) API Innertube browse (YouTube WEB y respaldo YouTube Music WEB_REMIX)
+    browse_targets = [
+        (
             "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "User-Agent": USER_AGENT,
-                "Accept-Language": "es-ES,es;q=0.9",
-                "X-YouTube-Client-Name": "1",
-                "X-YouTube-Client-Version": "2.20250301.00.00",
-                "Origin": "https://www.youtube.com",
-                "Referer": "https://www.youtube.com/",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=12, context=SSL_CTX) as resp:
-            yt_data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        pl_title, items = _parse_yt_playlist_data(yt_data)
-    except Exception as e:
-        print(f"[YouTube] Aviso Innertube playlist {list_id}: {e}")
+            {"clientName": "WEB", "clientVersion": "2.20250301.00.00", "hl": "es", "gl": "ES"},
+            USER_AGENT,
+            "1",
+            "2.20250301.00.00",
+            "https://www.youtube.com",
+        ),
+        (
+            "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            {"clientName": "WEB_REMIX", "clientVersion": "1.20250303.01.00", "hl": "es", "gl": "ES"},
+            USER_AGENT,
+            "67",
+            "1.20250303.01.00",
+            "https://music.youtube.com",
+        ),
+    ]
+
+    for api_url, client_ctx, ua, cid, cver, origin in browse_targets:
+        try:
+            body = json.dumps({
+                "browseId": browse_id,
+                "context": {"client": client_ctx},
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                api_url,
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": ua,
+                    "Accept-Language": "es-ES,es;q=0.9",
+                    "Cookie": "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVzIAEaBgiA_LyaBg",
+                    "X-YouTube-Client-Name": cid,
+                    "X-YouTube-Client-Version": cver,
+                    "Origin": origin,
+                    "Referer": origin + "/",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12, context=SSL_CTX) as resp:
+                yt_data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            t_found, it_found = _parse_yt_playlist_data(yt_data)
+            if it_found:
+                pl_title = t_found
+                items = it_found
+                break
+        except Exception as e:
+            print(f"[YouTube] Aviso Innertube playlist {list_id} ({client_ctx['clientName']}): {e}")
 
     # 2) Respaldo HTML playlist?list=
     if not items:
