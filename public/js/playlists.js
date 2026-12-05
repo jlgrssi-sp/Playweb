@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=5";
+import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=6";
 import { getEffectiveOwnerToken } from "./sync.js?v=1";
 import { renderQrSvg } from "./mobile.js?v=2";
 
@@ -1092,6 +1092,10 @@ function renderModalList() {
     await addTrackToPlaylist(row.dataset.id, pendingTrackForModal);
     closeAddToPlaylistModal();
   };
+}
+
+export function getAllPlaylists() {
+  return playlists.slice();
 }
 
 export function renderPlaylists() {

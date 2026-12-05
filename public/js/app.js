@@ -1,11 +1,12 @@
-import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=5";
-import { initRadios, renderRadios } from "./radios.js?v=5";
-import { initTv, renderTv } from "./tv.js?v=6";
-import { initIptv, refreshIptvProfiles } from "./iptv.js?v=6";
-import { initSearch, performSearch, renderResults } from "./search.js?v=10";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=10";
+import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=6";
+import { initRadios, renderRadios } from "./radios.js?v=6";
+import { initTv, renderTv } from "./tv.js?v=7";
+import { initIptv, refreshIptvProfiles } from "./iptv.js?v=7";
+import { initSearch, performSearch, renderResults } from "./search.js?v=11";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=11";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=2";
 import { initTvRemote } from "./tv-remote.js?v=1";
+import { initCarMode } from "./car-mode.js?v=1";
 import {
   getSyncKey,
   generateSyncKey,
@@ -17,6 +18,7 @@ import {
 } from "./sync.js?v=1";
 
 let mobileCtrl = null;
+let carModeCtrl = null;
 
 const FAV_KEY = "playweb_favorites_v1";
 const RECENT_KEY = "playweb_recents_v1";
@@ -342,6 +344,7 @@ const appCtx = {
   escapeHtml,
   toast,
   isFavorite,
+  getFavorites: () => favorites.slice(),
   toggleFavorite,
   addRecent,
   getActiveFavKey: () => getActiveItem()?.favKey || null,
@@ -563,11 +566,13 @@ function bootstrap() {
       renderTv();
       renderResults();
       renderPlaylists();
+      if (carModeCtrl) carModeCtrl.sync();
     },
   });
 
   mobileCtrl = initMobileExperience({ switchView, toast });
   initTvRemote({ toast });
+  carModeCtrl = initCarMode(appCtx);
 
   // Sincronizar badge móvil de listas de reproducción
   const plBadge = document.getElementById("playlistCountBadge");
@@ -597,6 +602,7 @@ async function handleUrlDeepLinks(updateSyncModalUI) {
   const syncParam = params.get("sync");
   const playlistParam = params.get("playlist");
   const viewParam = params.get("view");
+  const modeParam = params.get("mode");
 
   if (syncParam) {
     try {
@@ -608,6 +614,10 @@ async function handleUrlDeepLinks(updateSyncModalUI) {
     } catch (_) {}
   } else if (getSyncKey()) {
     pullAndMergeSyncProfile({ pushMerged: true });
+  }
+
+  if (modeParam === "car" && carModeCtrl) {
+    carModeCtrl.open();
   }
 
   if (playlistParam) {

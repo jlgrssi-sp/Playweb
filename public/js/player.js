@@ -492,6 +492,7 @@ export function initPlayer(cbs) {
       if (currentAudioMode === "radio") {
         els.audioPlayPauseBtn.textContent = "⏸";
         els.audioEq.classList.remove("paused");
+        callbacks.onPlaybackChange(currentAudioItem);
       } else if (currentAudioMode === "music" && musicEngine === "html5") {
         consecutiveMusicErrors = 0;
         els.audioPlayPauseBtn.textContent = "⏸";
@@ -500,6 +501,7 @@ export function initPlayer(cbs) {
           els.audioSubtitle.textContent = currentAudioItem.subtitle;
         }
         schedulePreloadNextTrack(400);
+        callbacks.onPlaybackChange(currentAudioItem);
       }
     });
 
@@ -508,6 +510,7 @@ export function initPlayer(cbs) {
       if (currentAudioMode === "radio" || (currentAudioMode === "music" && musicEngine === "html5")) {
         els.audioPlayPauseBtn.textContent = "▶";
         els.audioEq.classList.add("paused");
+        callbacks.onPlaybackChange(currentAudioItem);
       }
     });
 
@@ -1378,4 +1381,47 @@ export function playYouTube(video) {
 
 export function getActiveItem() {
   return currentVideoItem || currentAudioItem;
+}
+
+export function getAudioPlaybackState() {
+  let isPaused = true;
+  if (currentAudioMode === "music" && musicEngine === "youtube" && ytAudioPlayer && ytAudioReady) {
+    try {
+      isPaused = ytAudioPlayer.getPlayerState() !== 1;
+    } catch (_) {}
+  } else if (currentAudioItem && currentAudioMode) {
+    isPaused = Boolean(els.html5Audio?.paused);
+  }
+  return {
+    item: currentAudioItem,
+    mode: currentAudioMode,
+    isPaused,
+    shuffle: ytShuffle,
+    repeat: ytRepeat,
+    queueLength: ytAudioQueue.length,
+  };
+}
+
+export function toggleAudioPlayPause() {
+  els.audioPlayPauseBtn?.click();
+}
+
+export function nextAudioTrack() {
+  if (currentAudioMode === "music") playNextAudioTrack(false);
+}
+
+export function prevAudioTrack() {
+  if (currentAudioMode === "music") playPrevAudioTrack();
+}
+
+export function toggleAudioShuffle() {
+  els.audioShuffleBtn?.click();
+}
+
+export function toggleAudioRepeat() {
+  els.audioRepeatBtn?.click();
+}
+
+export function retryCurrentRadio() {
+  els.audioRetryBtn?.click();
 }

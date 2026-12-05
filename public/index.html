@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
   <link rel="stylesheet" href="./mobile.css?v=3" />
 </head>
 <body>
@@ -72,6 +72,9 @@
           <span class="status-dot" id="serverStatusDot"></span>
           <span id="serverStatusText">PlayWeb en línea</span>
         </div>
+        <button class="btn btn-secondary btn-shutdown-full" id="carModeBtnSidebar" style="margin-bottom:8px;" title="Interfaz de botones grandes para el coche">
+          🚗 Modo Coche
+        </button>
         <button class="btn btn-secondary btn-shutdown-full" id="syncDevicesBtnSidebar" style="margin-bottom:8px;" title="Vincular otro dispositivo con una clave sin registro">
           🔄 Sincronizar dispositivos
         </button>
@@ -113,6 +116,7 @@
           <button type="submit" class="btn-search-go">Buscar</button>
         </form>
         <div class="mobile-quick-actions">
+          <button class="mobile-icon-pill" id="carModeBtnMobile" aria-label="Modo Coche" title="Modo Coche">🚗</button>
           <button class="mobile-icon-pill" id="mobileSearchTrigger" aria-label="Buscar" title="Buscar">🔍</button>
           <button class="mobile-icon-pill" data-mobile-goto="playlists" aria-label="Mis Listas" title="Mis Listas">
             <span>🎶</span>
@@ -127,6 +131,7 @@
           <button class="btn-pill" id="openNowPlayingBtn" style="display:none;">
             <span class="live-dot"></span> Reproduciendo
           </button>
+          <button class="icon-btn" id="carModeBtnTop" title="Modo Coche (Controles grandes y pantalla activa)">🚗</button>
           <button class="icon-btn" id="syncDevicesBtnTop" title="Sincronizar dispositivos (Clave / QR)">🔄</button>
           <button class="icon-btn" id="tvModeToggleTop" title="Activar / Desactivar Modo Smart TV (Mando)">📺</button>
           <button class="icon-btn" id="connectMobileBtnTop" title="Abrir en Móvil / Tablet (QR)">📱</button>
@@ -163,6 +168,7 @@
                 <button class="btn btn-secondary" data-goto="tv">📺 Ver TV en Directo</button>
                 <button class="btn btn-secondary" data-goto="iptv">📡 Abrir IPTV Smarters</button>
                 <button class="btn btn-secondary" data-goto="search">🎵 Buscar Música / Vídeo</button>
+                <button class="btn btn-secondary" id="carModeBtnHome">🚗 Modo Coche</button>
               </div>
             </div>
           </div>
@@ -736,9 +742,48 @@
     </div>
   </div>
 
+  <!-- MODO COCHE (PANTALLA COMPLETA BOTONES GRANDES + WAKE LOCK) -->
+  <div class="car-mode-overlay hidden" id="carModeOverlay" role="dialog" aria-label="Modo Coche">
+    <header class="car-mode-header">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="car-mode-brand">🚗 Modo Coche</span>
+        <span class="car-wake-badge" id="carModeWakeBadge">☀ Pantalla activa</span>
+      </div>
+      <button type="button" class="btn btn-danger car-exit-btn" id="carModeCloseBtn">✕ Salir</button>
+    </header>
+
+    <section class="car-now-card">
+      <div class="car-now-cover" id="carNowCover">🚗</div>
+      <div class="car-now-meta">
+        <div class="car-now-title" id="carNowTitle">Elige una lista o emisora abajo</div>
+        <div class="car-now-sub" id="carNowSub">Controles grandes y pantalla siempre encendida</div>
+      </div>
+    </section>
+
+    <section class="car-controls">
+      <button type="button" class="car-ctrl-btn" id="carPrevBtn" aria-label="Anterior">⏮</button>
+      <button type="button" class="car-ctrl-btn car-play-btn" id="carPlayPauseBtn" aria-label="Reproducir o pausar">▶</button>
+      <button type="button" class="car-ctrl-btn" id="carNextBtn" aria-label="Siguiente">⏭</button>
+    </section>
+
+    <div class="car-extra-controls">
+      <button type="button" class="car-pill-btn hidden" id="carShuffleBtn">🔀 Aleatorio</button>
+      <button type="button" class="car-pill-btn hidden" id="carRepeatBtn">🔁 Repetir</button>
+      <button type="button" class="car-pill-btn hidden" id="carRetryRadioBtn">↻ Reconectar emisora</button>
+    </div>
+
+    <div class="car-source-tabs" id="carSourceTabs">
+      <button type="button" class="car-tab-btn active" data-tab="playlists">🎶 Mis Listas</button>
+      <button type="button" class="car-tab-btn" data-tab="favorites">⭐ Favoritos</button>
+      <button type="button" class="car-tab-btn" data-tab="radios">📻 Radios</button>
+    </div>
+
+    <div class="car-items-grid" id="carItemsGrid"></div>
+  </div>
+
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=10"></script>
+  <script type="module" src="./js/app.js?v=11"></script>
 </body>
 </html>
