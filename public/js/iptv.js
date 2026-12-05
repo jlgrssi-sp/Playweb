@@ -1,5 +1,5 @@
-import { playVideo } from "./player.js?v=6";
-import { renderEpgHtml } from "./tv.js?v=7";
+import { playVideo } from "./player.js?v=7";
+import { renderEpgHtml } from "./tv.js?v=8";
 
 const IPTV_PROFILES_KEY = "playweb_iptv_profiles_v1";
 const iptvEpgMap = new Map(); // stream_id -> { now, next }

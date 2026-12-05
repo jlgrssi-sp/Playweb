@@ -8,11 +8,12 @@ import {
   toggleAudioShuffle,
   toggleAudioRepeat,
   retryCurrentRadio,
-} from "./player.js?v=6";
-import { getAllPlaylists } from "./playlists.js?v=11";
+} from "./player.js?v=7";
+import { getAllPlaylists } from "./playlists.js?v=12";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "radios"
+let selectedCarPlaylistId = null;
 let cachedStations = [];
 let wakeLockSentinel = null;
 let isOpen = false;
@@ -31,6 +32,7 @@ const els = {
   repeatBtn: document.getElementById("carRepeatBtn"),
   retryRadioBtn: document.getElementById("carRetryRadioBtn"),
   tabs: document.getElementById("carSourceTabs"),
+  subHeader: document.getElementById("carPlaylistSubHeader"),
   grid: document.getElementById("carItemsGrid"),
 };
 
@@ -88,9 +90,10 @@ export function syncCarModeUI() {
 
   if (!item) {
     els.title.textContent = "Elige una lista o emisora abajo";
-    els.sub.textContent = "Controles grandes y pantalla siempre encendida";
+    els.sub.textContent = "Controles fijos arriba · desliza la lista debajo";
     els.cover.style.background = "linear-gradient(135deg, #6366f1, #ec4899)";
     els.cover.textContent = "🚗";
+    els.playPauseBtn.classList.remove("is-loading");
     els.playPauseBtn.textContent = "▶";
     els.prevBtn.disabled = true;
     els.nextBtn.disabled = true;
@@ -99,7 +102,14 @@ export function syncCarModeUI() {
     els.retryRadioBtn.classList.add("hidden");
   } else {
     els.title.textContent = item.name || "Reproduciendo";
-    els.sub.textContent = item.subtitle || (st.mode === "radio" ? "Radio en directo" : "Solo Audio");
+    if (st.status === "loading") {
+      els.sub.textContent = st.mode === "radio" ? "Conectando emisora..." : "Cargando audio...";
+    } else if (st.status === "paused") {
+      els.sub.textContent = `En pausa · ${item.subtitle || ""}`;
+    } else {
+      els.sub.textContent = item.subtitle || (st.mode === "radio" ? "Radio en directo" : "Solo Audio");
+    }
+
     const img = item.thumbnail || item.logo || "";
     if (img) {
       els.cover.style.background = item.color || "#0f172a";
@@ -108,7 +118,10 @@ export function syncCarModeUI() {
       els.cover.style.background = item.color || "linear-gradient(135deg, #6366f1, #ec4899)";
       els.cover.textContent = st.mode === "radio" ? "📻" : "🎵";
     }
-    els.playPauseBtn.textContent = st.isPaused ? "▶" : "⏸";
+
+    els.playPauseBtn.classList.toggle("is-loading", st.status === "loading");
+    els.playPauseBtn.textContent =
+      st.status === "loading" ? "⏳" : st.status === "playing" ? "⏸" : "▶";
 
     const isMusic = st.mode === "music";
     els.prevBtn.disabled = !isMusic;
@@ -126,26 +139,85 @@ export function syncCarModeUI() {
 async function renderCarGrid() {
   if (!isOpen || !els.grid || !ctx) return;
 
+  if (currentTab !== "playlists" || !selectedCarPlaylistId) {
+    if (els.subHeader) els.subHeader.classList.add("hidden");
+  }
+
   if (currentTab === "playlists") {
     const list = getAllPlaylists();
+
+    // Si hay una lista abierta dentro de Modo Coche, mostrar sus canciones
+    if (selectedCarPlaylistId) {
+      const pl = list.find((p) => p.id === selectedCarPlaylistId);
+      if (pl) {
+        const items = pl.items || [];
+        const activeKey = ctx.getActiveFavKey();
+        if (els.subHeader) {
+          els.subHeader.classList.remove("hidden");
+          els.subHeader.innerHTML = `
+            <button type="button" class="car-sub-btn" id="carBackToPlaylistsBtn">← Listas</button>
+            <div class="car-sub-title">🎶 ${ctx.escapeHtml(pl.name)} (${items.length})</div>
+            <button type="button" class="car-sub-btn primary" id="carPlayWholePlBtn" ${items.length ? "" : "disabled"}>▶ Toda</button>
+          `;
+          document.getElementById("carBackToPlaylistsBtn").onclick = () => {
+            selectedCarPlaylistId = null;
+            renderCarGrid();
+          };
+          document.getElementById("carPlayWholePlBtn").onclick = () => {
+            if (items.length) {
+              playAudioTrack(items[0], items, 0, pl.id);
+              syncCarModeUI();
+            }
+          };
+        }
+
+        if (!items.length) {
+          els.grid.innerHTML = `<div class="empty-state"><h3>Esta lista está vacía</h3><p>Añade canciones desde Vídeos y Música o vuelve a otra lista.</p></div>`;
+          return;
+        }
+
+        els.grid.innerHTML = items
+          .map((t, idx) => {
+            const isPlaying = activeKey === `music:${t.videoId}`;
+            return `
+              <button type="button" class="car-tile ${isPlaying ? "active" : ""}" data-kind="pl-track" data-pl-id="${ctx.escapeHtml(pl.id)}" data-idx="${idx}">
+                <div class="car-tile-icon" style="background:#1e293b;">
+                  ${t.thumbnail ? `<img src="${ctx.escapeHtml(t.thumbnail)}" alt="" loading="lazy" onerror="this.remove()" />` : "🎵"}
+                </div>
+                <div class="car-tile-text">
+                  <div class="car-tile-title">${isPlaying ? "▶ " : `${idx + 1}. `}${ctx.escapeHtml(t.title)}</div>
+                  <div class="car-tile-sub">${ctx.escapeHtml(t.channel || "Música")}${t.duration ? ` · ${ctx.escapeHtml(t.duration)}` : ""}</div>
+                </div>
+              </button>
+            `;
+          })
+          .join("");
+        return;
+      }
+      selectedCarPlaylistId = null;
+      if (els.subHeader) els.subHeader.classList.add("hidden");
+    }
+
     if (!list.length) {
       els.grid.innerHTML = `<div class="empty-state"><h3>Sin listas todavía</h3><p>Crea o importa una lista en Mis Listas o cambia a <strong>Radios</strong>.</p></div>`;
       return;
     }
+
     els.grid.innerHTML = list
       .map((pl) => {
         const items = pl.items || [];
         const cover = items[0]?.thumbnail || "";
         return `
-          <button type="button" class="car-tile" data-kind="playlist" data-id="${ctx.escapeHtml(pl.id)}">
+          <div class="car-tile car-pl-card" data-kind="playlist-open" data-id="${ctx.escapeHtml(pl.id)}">
             <div class="car-tile-icon" style="background:linear-gradient(135deg,#6366f1,#ec4899);">
               ${cover ? `<img src="${ctx.escapeHtml(cover)}" alt="" onerror="this.remove()" />` : "🎶"}
             </div>
             <div class="car-tile-text">
               <div class="car-tile-title">${ctx.escapeHtml(pl.name)}</div>
-              <div class="car-tile-sub">${items.length} canción${items.length === 1 ? "" : "es"}</div>
+              <div class="car-tile-sub">${items.length} canción${items.length === 1 ? "" : "es"} · Toca para abrir</div>
             </div>
-          </button>
+            <button type="button" class="car-quick-play" data-kind="playlist-play" data-id="${ctx.escapeHtml(pl.id)}" title="Reproducir lista">▶</button>
+          </div>
         `;
       })
       .join("");
@@ -252,6 +324,7 @@ export function initCarMode(appCtx) {
       const btn = e.target.closest("[data-tab]");
       if (!btn) return;
       currentTab = btn.dataset.tab || "playlists";
+      selectedCarPlaylistId = null;
       els.tabs.querySelectorAll(".car-tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
       renderCarGrid();
     });
@@ -259,17 +332,35 @@ export function initCarMode(appCtx) {
 
   if (els.grid) {
     els.grid.addEventListener("click", (e) => {
-      const tile = e.target.closest(".car-tile");
-      if (!tile) return;
-      const kind = tile.dataset.kind;
-
-      if (kind === "playlist") {
-        const pl = getAllPlaylists().find((p) => p.id === tile.dataset.id);
+      const quickPlay = e.target.closest('[data-kind="playlist-play"]');
+      if (quickPlay) {
+        e.stopPropagation();
+        const pl = getAllPlaylists().find((p) => p.id === quickPlay.dataset.id);
         if (!pl || !pl.items || !pl.items.length) {
           ctx.toast("Esta lista está vacía");
           return;
         }
         playAudioTrack(pl.items[0], pl.items, 0, pl.id);
+        syncCarModeUI();
+        return;
+      }
+
+      const tile = e.target.closest("[data-kind]");
+      if (!tile) return;
+      const kind = tile.dataset.kind;
+
+      if (kind === "playlist-open") {
+        selectedCarPlaylistId = tile.dataset.id;
+        renderCarGrid();
+        if (els.grid) els.grid.scrollTop = 0;
+        return;
+      }
+
+      if (kind === "pl-track") {
+        const pl = getAllPlaylists().find((p) => p.id === tile.dataset.plId);
+        const idx = parseInt(tile.dataset.idx, 10);
+        if (!pl || !pl.items || !pl.items[idx]) return;
+        playAudioTrack(pl.items[idx], pl.items, idx, pl.id);
         syncCarModeUI();
         return;
       }

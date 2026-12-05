@@ -199,6 +199,7 @@ function schedulePreloadNextTrack(delayMs = 1200) {
 }
 
 let currentAudioMode = null; // "radio" | "music" | null
+let audioPlaybackStatus = "idle"; // "idle" | "loading" | "playing" | "paused"
 let musicEngine = "html5"; // "html5" (audio directo /api/yt-audio) | "youtube" (IFrame fallback)
 let consecutiveMusicErrors = 0;
 let currentAudioItem = null;
@@ -207,6 +208,43 @@ let currentVideoOptions = [];
 let currentVideoOptionIdx = 0;
 let useProxyForVideo = true;
 let audioAttemptFallback = false;
+
+function setAudioPlaybackStatus(status, customSubtitle = null) {
+  audioPlaybackStatus = status;
+  if (els.audioPlayPauseBtn) {
+    els.audioPlayPauseBtn.classList.toggle("is-loading", status === "loading");
+    if (status === "loading") {
+      els.audioPlayPauseBtn.textContent = "⏳";
+      els.audioPlayPauseBtn.title = "Cargando... (pulsa para pausar)";
+    } else if (status === "playing") {
+      els.audioPlayPauseBtn.textContent = "⏸";
+      els.audioPlayPauseBtn.title = "Pausar";
+    } else {
+      els.audioPlayPauseBtn.textContent = "▶";
+      els.audioPlayPauseBtn.title = "Reanudar";
+    }
+  }
+  if (els.audioEq) {
+    els.audioEq.classList.toggle("paused", status !== "playing");
+  }
+  if (els.audioSubtitle && currentAudioItem) {
+    if (customSubtitle !== null) {
+      els.audioSubtitle.textContent = customSubtitle;
+    } else if (status === "loading") {
+      els.audioSubtitle.textContent = currentAudioMode === "radio" ? "Conectando emisora..." : "Cargando audio...";
+    } else if (status === "paused") {
+      els.audioSubtitle.textContent = `En pausa · ${currentAudioItem.subtitle}`;
+    } else if (status === "playing") {
+      els.audioSubtitle.textContent = currentAudioItem.subtitle;
+    }
+  }
+  if ("mediaSession" in navigator && currentAudioItem) {
+    try {
+      navigator.mediaSession.playbackState = status === "playing" ? "playing" : "paused";
+    } catch (_) {}
+  }
+  callbacks.onPlaybackChange(currentAudioItem);
+}
 
 let callbacks = {
   isFavorite: () => false,
@@ -323,18 +361,19 @@ async function ensureYtAudioPlayer() {
           if (currentAudioMode !== "music" || musicEngine !== "youtube") return;
           const st = event.data;
           if (st === YT.PlayerState.PLAYING) {
-            consecutiveMusicErrors = 0;
-            els.audioPlayPauseBtn.textContent = "⏸";
-            els.audioEq.classList.remove("paused");
-            if (currentAudioItem) {
-              els.audioSubtitle.textContent = currentAudioItem.subtitle;
+            if (audioPlaybackStatus === "paused") {
+              try { ytAudioPlayer.pauseVideo(); } catch (_) {}
+              return;
             }
+            consecutiveMusicErrors = 0;
+            setAudioPlaybackStatus("playing");
             startYtProgressPolling();
           } else if (st === YT.PlayerState.PAUSED) {
-            els.audioPlayPauseBtn.textContent = "▶";
-            els.audioEq.classList.add("paused");
+            setAudioPlaybackStatus("paused");
           } else if (st === YT.PlayerState.BUFFERING) {
-            els.audioSubtitle.textContent = "Cargando audio...";
+            if (audioPlaybackStatus !== "paused") {
+              setAudioPlaybackStatus("loading");
+            }
           } else if (st === YT.PlayerState.ENDED) {
             playNextAudioTrack(true);
           }
@@ -346,9 +385,7 @@ async function ensureYtAudioPlayer() {
             callbacks.toast("No se pudo reproducir esta pista; probando la siguiente...");
             playNextAudioTrack(true);
           } else {
-            els.audioSubtitle.textContent = "Pista no disponible para reproducción externa";
-            els.audioPlayPauseBtn.textContent = "▶";
-            els.audioEq.classList.add("paused");
+            setAudioPlaybackStatus("paused", "Pista no disponible para reproducción externa");
           }
         },
       },
@@ -389,16 +426,29 @@ export function initPlayer(cbs) {
   // Eventos de barra de Audio (Radio + Música Solo Audio)
   els.audioPlayPauseBtn.addEventListener("click", () => {
     if (!currentAudioItem) return;
+    const shouldPause = audioPlaybackStatus === "playing" || audioPlaybackStatus === "loading";
+
     if (currentAudioMode === "music" && musicEngine === "youtube" && ytAudioPlayer && ytAudioReady) {
-      const st = ytAudioPlayer.getPlayerState();
-      if (st === 1) ytAudioPlayer.pauseVideo();
-      else ytAudioPlayer.playVideo();
+      if (shouldPause) {
+        setAudioPlaybackStatus("paused");
+        try { ytAudioPlayer.pauseVideo(); } catch (_) {}
+      } else {
+        setAudioPlaybackStatus("loading");
+        try { ytAudioPlayer.playVideo(); } catch (_) {}
+      }
       return;
     }
-    if (els.html5Audio.paused) {
-      els.html5Audio.play().catch(() => {});
+
+    if (shouldPause) {
+      setAudioPlaybackStatus("paused");
+      try { els.html5Audio.pause(); } catch (_) {}
     } else {
-      els.html5Audio.pause();
+      setAudioPlaybackStatus("loading");
+      els.html5Audio.play().catch(() => {
+        if (audioPlaybackStatus !== "paused") {
+          setAudioPlaybackStatus("paused");
+        }
+      });
     }
   });
 
@@ -487,30 +537,52 @@ export function initPlayer(cbs) {
   preloadAudioEl.volume = parseFloat(els.audioVolume.value);
 
   const attachAudioListeners = (audioEl) => {
-    audioEl.addEventListener("play", () => {
+    audioEl.addEventListener("waiting", () => {
+      if (audioEl !== els.html5Audio || audioPlaybackStatus === "paused") return;
+      if (currentAudioMode === "radio" || (currentAudioMode === "music" && musicEngine === "html5")) {
+        setAudioPlaybackStatus("loading");
+      }
+    });
+
+    audioEl.addEventListener("playing", () => {
       if (audioEl !== els.html5Audio) return;
+      if (audioPlaybackStatus === "paused") {
+        try { audioEl.pause(); } catch (_) {}
+        return;
+      }
       if (currentAudioMode === "radio") {
-        els.audioPlayPauseBtn.textContent = "⏸";
-        els.audioEq.classList.remove("paused");
-        callbacks.onPlaybackChange(currentAudioItem);
+        setAudioPlaybackStatus("playing");
       } else if (currentAudioMode === "music" && musicEngine === "html5") {
         consecutiveMusicErrors = 0;
-        els.audioPlayPauseBtn.textContent = "⏸";
-        els.audioEq.classList.remove("paused");
-        if (currentAudioItem) {
-          els.audioSubtitle.textContent = currentAudioItem.subtitle;
-        }
+        setAudioPlaybackStatus("playing");
         schedulePreloadNextTrack(400);
-        callbacks.onPlaybackChange(currentAudioItem);
+      }
+    });
+
+    audioEl.addEventListener("play", () => {
+      if (audioEl !== els.html5Audio) return;
+      if (audioPlaybackStatus === "paused") {
+        try { audioEl.pause(); } catch (_) {}
+        return;
+      }
+      // Si ya tiene datos suficientes (readyState >= 3), pasar directo a playing; si no, mostrar loading hasta 'playing'
+      if (audioEl.readyState >= 3) {
+        if (currentAudioMode === "radio") {
+          setAudioPlaybackStatus("playing");
+        } else if (currentAudioMode === "music" && musicEngine === "html5") {
+          consecutiveMusicErrors = 0;
+          setAudioPlaybackStatus("playing");
+          schedulePreloadNextTrack(400);
+        }
+      } else if (audioPlaybackStatus !== "playing") {
+        setAudioPlaybackStatus("loading");
       }
     });
 
     audioEl.addEventListener("pause", () => {
       if (audioEl !== els.html5Audio) return;
       if (currentAudioMode === "radio" || (currentAudioMode === "music" && musicEngine === "html5")) {
-        els.audioPlayPauseBtn.textContent = "▶";
-        els.audioEq.classList.add("paused");
-        callbacks.onPlaybackChange(currentAudioItem);
+        setAudioPlaybackStatus("paused");
       }
     });
 
@@ -552,8 +624,7 @@ export function initPlayer(cbs) {
           audioAttemptFallback = true;
           startRadioStream(currentAudioItem, true);
         } else {
-          els.audioSubtitle.textContent = "Señal no disponible — pulsa ↻ para reintentar";
-          els.audioEq.classList.add("paused");
+          setAudioPlaybackStatus("paused", "Señal no disponible — pulsa ↻ para reintentar");
         }
         return;
       }
@@ -680,6 +751,7 @@ export function stopAudio() {
   clearMediaSession();
   activePlaylistId = null;
   plannedNextShuffleIndex = -1;
+  audioPlaybackStatus = "idle";
   resetPreloadDeck();
   callbacks.onPlaybackChange(null);
 }
@@ -720,7 +792,7 @@ export function playRadio(station) {
   els.audioBar.classList.remove("hidden");
   document.body.classList.add("has-active-audio");
   els.audioTitle.textContent = item.name;
-  els.audioSubtitle.textContent = "Conectando...";
+  setAudioPlaybackStatus("loading");
   if (item.logo) {
     els.audioCover.innerHTML = `<img src="${item.logo}" alt="" onerror="this.parentElement.textContent='📻'"/>`;
   } else {
@@ -731,8 +803,14 @@ export function playRadio(station) {
   updateFavButton(els.audioFavBtn, callbacks.isFavorite(item.favKey));
   updateMediaSession(item, {
     isPlaying: true,
-    onPlay: () => els.html5Audio.play().catch(() => {}),
-    onPause: () => els.html5Audio.pause(),
+    onPlay: () => {
+      setAudioPlaybackStatus("loading");
+      els.html5Audio.play().catch(() => {});
+    },
+    onPause: () => {
+      setAudioPlaybackStatus("paused");
+      els.html5Audio.pause();
+    },
   });
   callbacks.addRecent(item);
   callbacks.onPlaybackChange(item);
@@ -750,7 +828,7 @@ async function startRadioStream(item, useFallback) {
   const isHls = rawUrl.toLowerCase().includes(".m3u8");
   const finalUrl = isHls || useFallback ? proxyUrl(rawUrl) : rawUrl;
 
-  els.audioSubtitle.textContent = item.subtitle;
+  setAudioPlaybackStatus("loading");
 
   const canNativeHls = !!els.html5Audio.canPlayType("application/vnd.apple.mpegurl");
   if (isHls && !canNativeHls) {
@@ -863,9 +941,7 @@ async function startYtAudioTrack(track) {
   els.audioBar.classList.remove("hidden");
   document.body.classList.add("has-active-audio");
   els.audioTitle.textContent = item.name;
-  els.audioSubtitle.textContent = "Cargando audio...";
-  els.audioPlayPauseBtn.textContent = "⏸";
-  els.audioEq.classList.remove("paused");
+  setAudioPlaybackStatus("loading");
   els.audioCurrentTime.textContent = "0:00";
   els.audioDuration.textContent = item.duration || "0:00";
   els.audioSeek.value = "0";
@@ -881,10 +957,12 @@ async function startYtAudioTrack(track) {
   updateMediaSession(item, {
     isPlaying: true,
     onPlay: () => {
+      setAudioPlaybackStatus("loading");
       if (musicEngine === "html5") els.html5Audio.play().catch(() => {});
       else if (ytAudioPlayer && ytAudioReady) ytAudioPlayer.playVideo();
     },
     onPause: () => {
+      setAudioPlaybackStatus("paused");
       if (musicEngine === "html5") els.html5Audio.pause();
       else if (ytAudioPlayer && ytAudioReady) ytAudioPlayer.pauseVideo();
     },
@@ -944,10 +1022,12 @@ async function startYtAudioTrack(track) {
   const directAudioUrl = getDirectAudioUrl(item.videoId);
   els.html5Audio.src = directAudioUrl;
   els.html5Audio.volume = parseFloat(els.audioVolume.value);
-  els.html5Audio.play().catch(() => {
+  els.html5Audio.play().catch((err) => {
     // Si falla el arranque inmediato en HTML5, el evento 'error' o este catch pasan a YouTube IFrame
     if (currentAudioItem === item && musicEngine === "html5" && els.html5Audio.error) {
       startYtIframeFallback(item);
+    } else if (err && err.name === "NotAllowedError") {
+      setAudioPlaybackStatus("paused", `Pulsa ▶ para reproducir · ${item.subtitle}`);
     }
   });
   schedulePreloadNextTrack(1500);
@@ -961,7 +1041,7 @@ async function startYtIframeFallback(item) {
     els.html5Audio.removeAttribute("src");
   } catch (_) {}
 
-  els.audioSubtitle.textContent = "Conectando reproductor alternativo...";
+  setAudioPlaybackStatus("loading", "Conectando reproductor alternativo...");
   try {
     const player = await ensureYtAudioPlayer();
     if (currentAudioItem !== item || currentAudioMode !== "music") return;
@@ -969,9 +1049,7 @@ async function startYtIframeFallback(item) {
     player.setVolume(Math.round(parseFloat(els.audioVolume.value) * 100));
     player.playVideo();
   } catch (err) {
-    els.audioSubtitle.textContent = "Pista no disponible en modo solo audio";
-    els.audioPlayPauseBtn.textContent = "▶";
-    els.audioEq.classList.add("paused");
+    setAudioPlaybackStatus("paused", "Pista no disponible en modo solo audio");
   }
 }
 
@@ -1384,18 +1462,12 @@ export function getActiveItem() {
 }
 
 export function getAudioPlaybackState() {
-  let isPaused = true;
-  if (currentAudioMode === "music" && musicEngine === "youtube" && ytAudioPlayer && ytAudioReady) {
-    try {
-      isPaused = ytAudioPlayer.getPlayerState() !== 1;
-    } catch (_) {}
-  } else if (currentAudioItem && currentAudioMode) {
-    isPaused = Boolean(els.html5Audio?.paused);
-  }
   return {
     item: currentAudioItem,
     mode: currentAudioMode,
-    isPaused,
+    status: audioPlaybackStatus,
+    isLoading: audioPlaybackStatus === "loading",
+    isPaused: audioPlaybackStatus === "paused" || audioPlaybackStatus === "idle",
     shuffle: ytShuffle,
     repeat: ytRepeat,
     queueLength: ytAudioQueue.length,

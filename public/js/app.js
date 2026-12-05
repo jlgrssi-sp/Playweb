@@ -1,12 +1,12 @@
-import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=6";
-import { initRadios, renderRadios } from "./radios.js?v=6";
-import { initTv, renderTv } from "./tv.js?v=7";
-import { initIptv, refreshIptvProfiles } from "./iptv.js?v=7";
-import { initSearch, performSearch, renderResults } from "./search.js?v=11";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=11";
+import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=7";
+import { initRadios, renderRadios } from "./radios.js?v=7";
+import { initTv, renderTv } from "./tv.js?v=8";
+import { initIptv, refreshIptvProfiles } from "./iptv.js?v=8";
+import { initSearch, performSearch, renderResults } from "./search.js?v=12";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=12";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=2";
 import { initTvRemote } from "./tv-remote.js?v=1";
-import { initCarMode } from "./car-mode.js?v=1";
+import { initCarMode } from "./car-mode.js?v=2";
 import {
   getSyncKey,
   generateSyncKey,

@@ -1964,14 +1964,32 @@ body.car-mode-open {
 .car-mode-overlay {
   position: fixed;
   inset: 0;
+  height: 100dvh;
   z-index: 120;
   background: #05070c;
   color: #f8fafc;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  overflow-y: auto;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  overflow: hidden;
+}
+
+.car-mode-top-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.icon-btn.play-btn.is-loading,
+.car-play-btn.is-loading {
+  animation: pulseLoad 1s ease-in-out infinite;
+}
+
+@keyframes pulseLoad {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
 }
 
 .car-mode-header {
@@ -2148,8 +2166,69 @@ body.car-mode-open {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 10px;
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   align-content: start;
+  padding-bottom: 10px;
+}
+
+.car-sub-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  background: #0e1320;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.car-sub-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.96rem;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.car-sub-btn {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #182238;
+  color: #f8fafc;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.car-sub-btn.primary {
+  background: #6366f1;
+  border-color: #6366f1;
+}
+
+.car-pl-card {
+  cursor: pointer;
+}
+
+.car-quick-play {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  border: 0;
+  background: #6366f1;
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
 }
 
 .car-tile {
