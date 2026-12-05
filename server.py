@@ -213,6 +213,58 @@ def _notify_playlists_changed():
         _PLAYLISTS_EVENTS_COND.notify_all()
 
 
+# ---------------------------------------------------------------------------
+# Salas de mando a distancia (Móvil -> PC / Smart TV) en memoria
+# ---------------------------------------------------------------------------
+
+_REMOTE_ROOMS_LOCK = threading.Lock()
+_REMOTE_ROOMS = {}
+_REMOTE_ROOM_TTL = 12 * 3600
+
+
+def _sanitize_remote_id(val, min_len=6, max_len=48):
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(val or "").strip())
+    if len(clean) < min_len:
+        raise ValueError("Identificador de sala remota inválido.")
+    return clean[:max_len]
+
+
+def _cleanup_stale_remote_rooms(now):
+    stale = [rid for rid, r in _REMOTE_ROOMS.items() if now - r.get("updatedAt", 0) > _REMOTE_ROOM_TTL]
+    for rid in stale:
+        _REMOTE_ROOMS.pop(rid, None)
+    if len(_REMOTE_ROOMS) > 500:
+        oldest = sorted(_REMOTE_ROOMS.items(), key=lambda kv: kv[1].get("updatedAt", 0))[:100]
+        for rid, _ in oldest:
+            _REMOTE_ROOMS.pop(rid, None)
+
+
+def _ensure_remote_room(room_id_raw, secret_raw, create=False):
+    room_id = _sanitize_remote_id(room_id_raw, 4, 32)
+    secret = _sanitize_remote_id(secret_raw, 8, 64)
+    now = time.time()
+    with _REMOTE_ROOMS_LOCK:
+        _cleanup_stale_remote_rooms(now)
+        room = _REMOTE_ROOMS.get(room_id)
+        if not room:
+            if not create:
+                return None
+            room = {
+                "secret": secret,
+                "cond": threading.Condition(),
+                "seq": 0,
+                "commands": [],
+                "state": {},
+                "updatedAt": now,
+            }
+            _REMOTE_ROOMS[room_id] = room
+            return room
+        if not hmac.compare_digest(room["secret"], secret):
+            raise PermissionError("Código secreto de sala remota incorrecto.")
+        room["updatedAt"] = now
+        return room
+
+
 def is_ephemeral_environment():
     return bool(
         os.environ.get("RENDER")
@@ -2990,6 +3042,61 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         if path.startswith("/api/") and not self._is_authorized(qs):
             return self._send_unauthorized()
 
+        if path == "/api/remote/stream":
+            room_id = (qs.get("room") or [""])[0]
+            secret = (qs.get("secret") or [""])[0]
+            try:
+                room = _ensure_remote_room(room_id, secret, create=True)
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            self.send_response(200)
+            self.send_cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            cond = room["cond"]
+            last_seq = room["seq"]
+            try:
+                hello = f"event: remote_ready\ndata: {json.dumps({'room': room_id})}\n\n".encode("utf-8")
+                self.wfile.write(hello)
+                self.wfile.flush()
+                while True:
+                    pending = []
+                    with cond:
+                        if last_seq == room["seq"]:
+                            cond.wait(timeout=20.0)
+                        if room["seq"] > last_seq:
+                            pending = [c for c in room["commands"] if c["seq"] > last_seq]
+                            last_seq = room["seq"]
+                        room["updatedAt"] = time.time()
+                    if pending:
+                        for cmd in pending:
+                            msg = f"event: remote_cmd\ndata: {json.dumps(cmd, ensure_ascii=False)}\n\n".encode("utf-8")
+                            self.wfile.write(msg)
+                    else:
+                        self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                pass
+            return
+
+        if path == "/api/remote/state":
+            room_id = (qs.get("room") or [""])[0]
+            secret = (qs.get("secret") or [""])[0]
+            try:
+                room = _ensure_remote_room(room_id, secret, create=False)
+                if not room:
+                    return self.send_json(404, {"error": "Pantalla no conectada o sala caducada."})
+                return self.send_json(200, {"ok": True, "state": room.get("state") or {}})
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+
         if path == "/api/playlists/stream":
             self.send_response(200)
             self.send_cors_headers()
@@ -3199,6 +3306,65 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
 
         if path.startswith("/api/") and not self._is_authorized(qs):
             return self._send_unauthorized()
+
+        if path == "/api/remote/command":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("remote_cmd", client_ip, max_requests=80, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiados comandos seguidos."})
+            try:
+                body = self.read_json_body()
+                room = _ensure_remote_room(body.get("room"), body.get("secret"), create=False)
+                if not room:
+                    return self.send_json(404, {"error": "La pantalla destino no está conectada ahora."})
+                action = str(body.get("action") or "").strip()[:40]
+                if not action:
+                    return self.send_json(400, {"error": "Acción remota requerida."})
+                value = body.get("value")
+                if isinstance(value, str):
+                    value = value[:300]
+                elif isinstance(value, (int, float, bool)) or value is None:
+                    pass
+                else:
+                    value = str(value)[:300]
+                cond = room["cond"]
+                with cond:
+                    room["seq"] += 1
+                    cmd = {"seq": room["seq"], "action": action, "value": value, "ts": int(time.time())}
+                    room["commands"].append(cmd)
+                    if len(room["commands"]) > 30:
+                        room["commands"] = room["commands"][-30:]
+                    room["updatedAt"] = time.time()
+                    cond.notify_all()
+                return self.send_json(200, {"ok": True, "seq": cmd["seq"]})
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": str(e)})
+
+        if path == "/api/remote/state":
+            try:
+                body = self.read_json_body()
+                room = _ensure_remote_room(body.get("room"), body.get("secret"), create=True)
+                raw_state = body.get("state") if isinstance(body.get("state"), dict) else {}
+                clean_state = {
+                    "title": str(raw_state.get("title") or "")[:140],
+                    "subtitle": str(raw_state.get("subtitle") or "")[:140],
+                    "mode": str(raw_state.get("mode") or "")[:24],
+                    "status": str(raw_state.get("status") or "idle")[:24],
+                    "volume": float(raw_state.get("volume", 0.9)) if isinstance(raw_state.get("volume"), (int, float)) else 0.9,
+                    "updatedAt": int(time.time()),
+                }
+                room["state"] = clean_state
+                room["updatedAt"] = time.time()
+                return self.send_json(200, {"ok": True})
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": str(e)})
 
         if path == "/api/yt-prewarm":
             try:

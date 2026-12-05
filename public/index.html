@@ -16,8 +16,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=14" />
-  <link rel="stylesheet" href="./mobile.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=15" />
+  <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -112,6 +112,7 @@
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
             <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu">
               <button type="button" class="mobile-more-item" id="mobileSyncBtn">🔄 Sincronizar dispositivos</button>
+              <button type="button" class="mobile-more-item" id="mobileRemoteHostBtn">🎛️ Mando móvil → Pantalla</button>
               <button type="button" class="mobile-more-item hidden" id="mobileAccessBtn">🔐 Acceso privado</button>
               <button type="button" class="mobile-more-item" id="mobileTvModeBtn">📺 Modo Smart TV</button>
               <button type="button" class="mobile-more-item" id="mobileBackupBtn">💾 Copia de seguridad</button>
@@ -124,6 +125,8 @@
           </button>
           <button class="topbar-mode-btn" id="carModeBtnTop" title="Modo Coche (Controles grandes y pantalla activa)">🚗 <span>Coche</span></button>
           <button class="topbar-mode-btn" id="tvModeToggleTop" title="Modo Smart TV (Navegación con mando)">📺 <span>Modo TV</span></button>
+          <button class="topbar-mode-btn tv-only-btn" id="tvZoomToggleBtn" title="Tamaño de texto para TV desde el sofá">🔍 <span>Zoom</span></button>
+          <button class="icon-btn" id="remoteHostBtnTop" title="Controlar esta pantalla desde el móvil (QR)">🎛️</button>
           <button class="icon-btn hidden" id="accessSessionBtnTop" title="Acceso privado / Invitar amigos">🔐</button>
           <button class="icon-btn" id="syncDevicesBtnTop" title="Sincronizar dispositivos (Clave / QR)">🔄</button>
           <button class="icon-btn" id="connectMobileBtnTop" title="Abrir en Móvil / Tablet (QR)">📱</button>
@@ -588,6 +591,8 @@
         </div>
         <div class="video-controls-top">
           <select id="videoSourceSelect" class="source-select hidden" title="Cambiar señal"></select>
+          <button class="icon-btn hidden" id="videoPipBtn" title="Ventana flotante (Picture-in-Picture)">⧉</button>
+          <button class="icon-btn hidden" id="videoCastBtn" title="Enviar a TV (AirPlay / Cast)">📡</button>
           <button class="icon-btn hidden" id="videoAddPlaylistBtn" title="Añadir a una lista de reproducción">🎶+</button>
           <button class="icon-btn" id="videoFavBtn" title="Favorito">☆</button>
           <button class="icon-btn" id="videoMinimizeBtn" title="Minimizar / Expandir">🗕</button>
@@ -596,7 +601,7 @@
       </div>
 
       <div class="video-viewport" id="videoViewport">
-        <video id="html5Video" controls playsinline autoplay></video>
+        <video id="html5Video" controls playsinline autoplay x-webkit-airplay="allow"></video>
         <div id="youtubeContainer" class="youtube-container hidden"></div>
         <div class="video-status-overlay hidden" id="videoStatusOverlay">
           <div class="spinner"></div>
@@ -638,6 +643,8 @@
         <button class="icon-btn play-btn" id="audioPlayPauseBtn" title="Pausar / Reanudar">⏸</button>
         <button class="icon-btn hidden" id="audioNextBtn" title="Siguiente">⏭</button>
         <button class="icon-btn hidden" id="audioRepeatBtn" title="Repetir lista">🔁</button>
+        <button class="icon-btn hidden" id="audioQueueBtn" title="Cola de reproducción">📜</button>
+        <button class="icon-btn sleep-btn" id="audioSleepBtn" title="Temporizador de apagado">⏲</button>
         <button class="icon-btn" id="audioRetryBtn" title="Cambiar señal / Reconectar">↻</button>
         <button class="icon-btn hidden" id="audioAddPlaylistBtn" title="Añadir a una lista de reproducción">🎶+</button>
         <button class="icon-btn" id="audioFavBtn" title="Favorito">☆</button>
@@ -653,6 +660,31 @@
       <span class="vol-icon">🔊</span>
       <input type="range" id="audioVolume" min="0" max="1" step="0.02" value="0.9" />
       <button class="icon-btn" id="audioCloseBtn" title="Detener">✕</button>
+    </div>
+
+    <!-- Menú Temporizador de Apagado -->
+    <div class="audio-popover hidden" id="audioSleepMenu">
+      <div class="audio-popover-head">
+        <strong>⏲ Apagado automático</strong>
+        <button type="button" class="icon-btn" id="closeSleepMenuBtn" style="width:28px;height:28px;font-size:0.8rem;">✕</button>
+      </div>
+      <div class="sleep-options-grid" id="sleepOptionsGrid">
+        <button type="button" class="btn-mini" data-sleep="0">Desactivado</button>
+        <button type="button" class="btn-mini" data-sleep="15">15 min</button>
+        <button type="button" class="btn-mini" data-sleep="30">30 min</button>
+        <button type="button" class="btn-mini" data-sleep="45">45 min</button>
+        <button type="button" class="btn-mini" data-sleep="60">60 min</button>
+        <button type="button" class="btn-mini" data-sleep="end">Fin pista</button>
+      </div>
+    </div>
+
+    <!-- Cajón Cola de Reproducción ("A continuación") -->
+    <div class="audio-queue-drawer hidden" id="audioQueueDrawer">
+      <div class="audio-popover-head">
+        <strong>📜 Cola de reproducción (<span id="audioQueueCount">0</span>)</strong>
+        <button type="button" class="icon-btn" id="closeAudioQueueBtn" style="width:28px;height:28px;font-size:0.8rem;">✕</button>
+      </div>
+      <div class="audio-queue-list" id="audioQueueList"></div>
     </div>
   </div>
 
@@ -909,11 +941,14 @@
         <button type="button" class="car-pill-btn hidden" id="carShuffleBtn">🔀 Aleatorio</button>
         <button type="button" class="car-pill-btn hidden" id="carRepeatBtn">🔁 Repetir</button>
         <button type="button" class="car-pill-btn hidden" id="carRetryRadioBtn">↻ Reconectar emisora</button>
+        <button type="button" class="car-pill-btn hidden" id="carVoiceBtn">🎤 Voz</button>
+        <button type="button" class="car-pill-btn" id="carSleepBtn">⏲ Apagado</button>
       </div>
 
       <div class="car-source-tabs" id="carSourceTabs">
-        <button type="button" class="car-tab-btn active" data-tab="playlists">🎶 Mis Listas</button>
+        <button type="button" class="car-tab-btn active" data-tab="playlists">🎶 Listas</button>
         <button type="button" class="car-tab-btn" data-tab="favorites">⭐ Favoritos</button>
+        <button type="button" class="car-tab-btn" data-tab="recents">🕒 Recientes</button>
         <button type="button" class="car-tab-btn" data-tab="radios">📻 Radios</button>
       </div>
 
@@ -923,9 +958,78 @@
     <div class="car-items-grid" id="carItemsGrid"></div>
   </div>
 
+  <!-- MODAL MANDO MÓVIL PARA CONTROLAR ESTA PANTALLA (TV / PC) -->
+  <div class="modal-backdrop hidden" id="remoteHostModal">
+    <div class="modal-card connect-modal-card">
+      <div class="modal-header">
+        <h3>🎛️ Mando desde el móvil</h3>
+        <button class="icon-btn" id="closeRemoteHostModalBtn">✕</button>
+      </div>
+      <p class="subtitle" style="margin-bottom:10px;">
+        Escanea este QR con tu teléfono para controlar la reproducción y enviar búsquedas a esta pantalla sin usar el mando de la tele.
+      </p>
+      <div style="font-size:0.82rem;color:#6ee7b7;font-weight:700;margin-bottom:8px;" id="remoteHostStatusText">● Escuchando comandos en directo</div>
+      <div class="qr-box" id="remoteHostQrContainer"></div>
+      <div class="connect-url-row">
+        <span class="connect-url-text" id="remoteHostUrlText">Generando enlace...</span>
+        <button type="button" class="btn btn-primary" id="copyRemoteHostUrlBtn" style="padding:8px 12px;font-size:0.82rem;">Copiar</button>
+      </div>
+      <button type="button" class="btn btn-secondary" id="regenRemoteHostBtn" style="width:100%;margin-top:10px;">↻ Nuevo código de sala</button>
+    </div>
+  </div>
+
+  <!-- OVERLAY MANDO A DISTANCIA EN EL MÓVIL -->
+  <div class="remote-ctrl-overlay hidden" id="remoteControllerOverlay" role="dialog" aria-label="Mando a distancia PlayWeb">
+    <div class="remote-ctrl-card">
+      <div class="remote-ctrl-header">
+        <div>
+          <div style="font-weight:800;font-size:1.1rem;">🎛️ Mando PlayWeb</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);" id="remoteCtrlRoomLabel">Conectado a pantalla</div>
+        </div>
+        <button type="button" class="btn btn-secondary" id="remoteCtrlCloseBtn" style="padding:8px 12px;">Usar aquí</button>
+      </div>
+
+      <div class="remote-now-box">
+        <div class="remote-now-title" id="remoteNowTitle">Nada reproduciéndose</div>
+        <div class="remote-now-sub" id="remoteNowSub">Envía una búsqueda o usa los controles</div>
+      </div>
+
+      <form id="remoteSearchForm" class="search-hero-bar" style="margin-bottom:14px;">
+        <input type="text" id="remoteSearchInput" class="input-search" placeholder="Enviar canción o búsqueda a la TV..." style="flex:1;max-width:none;" />
+        <button type="submit" class="btn btn-primary">Enviar</button>
+      </form>
+
+      <div class="remote-dpad-controls">
+        <button type="button" class="car-ctrl-btn" data-rcmd="prev" aria-label="Anterior">⏮</button>
+        <button type="button" class="car-ctrl-btn car-play-btn" data-rcmd="play_pause" aria-label="Reproducir o pausar">⏯</button>
+        <button type="button" class="car-ctrl-btn" data-rcmd="next" aria-label="Siguiente">⏭</button>
+      </div>
+
+      <div class="remote-secondary-grid">
+        <button type="button" class="btn btn-secondary" data-rcmd="seek_back">⏪ -15s</button>
+        <button type="button" class="btn btn-secondary" data-rcmd="seek_fwd">⏩ +15s</button>
+        <button type="button" class="btn btn-secondary" data-rcmd="vol_down">🔉 Bajar vol</button>
+        <button type="button" class="btn btn-secondary" data-rcmd="vol_up">🔊 Subir vol</button>
+        <button type="button" class="btn btn-secondary" data-rcmd="mute">🔇 Silenciar</button>
+        <button type="button" class="btn btn-danger" data-rcmd="stop">⏹ Detener</button>
+      </div>
+
+      <div style="margin-top:14px;">
+        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:6px;">Cambiar vista en la pantalla:</div>
+        <div class="chips-bar" style="margin-bottom:0;">
+          <button type="button" class="chip" data-rview="home">🏠 Inicio</button>
+          <button type="button" class="chip" data-rview="radios">📻 Radios</button>
+          <button type="button" class="chip" data-rview="tv">📺 TV</button>
+          <button type="button" class="chip" data-rview="iptv">📡 IPTV</button>
+          <button type="button" class="chip" data-rview="playlists">🎶 Listas</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=21"></script>
+  <script type="module" src="./js/app.js?v=22"></script>
 </body>
 </html>

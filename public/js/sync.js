@@ -549,3 +549,102 @@ export function mergeByKey(primaryList, secondaryList, keyFn) {
   }
   return Array.from(map.values());
 }
+
+const PLAYBACK_PROGRESS_KEY = "playweb_playback_progress_v1";
+const PROGRESS_MAX_AGE_SEC = 60 * 86400;
+
+export function randomHexToken(byteLen = 8) {
+  const buf = randomBytes(byteLen);
+  return Array.from(buf).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function pruneProgressObj(raw) {
+  const now = Math.floor(Date.now() / 1000);
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  const entries = Object.entries(raw)
+    .filter(([, v]) => v && typeof v === "object" && Number(v.time || 0) >= 5 && now - Number(v.updatedAt || 0) <= PROGRESS_MAX_AGE_SEC)
+    .sort((a, b) => Number(b[1].updatedAt || 0) - Number(a[1].updatedAt || 0))
+    .slice(0, 80);
+  for (const [k, v] of entries) {
+    out[k] = {
+      time: Math.floor(Number(v.time || 0)),
+      duration: Math.floor(Number(v.duration || 0)),
+      updatedAt: Number(v.updatedAt || now),
+    };
+  }
+  return out;
+}
+
+export function getPlaybackProgressMap() {
+  try {
+    const raw = localStorage.getItem(PLAYBACK_PROGRESS_KEY);
+    return pruneProgressObj(raw ? JSON.parse(raw) : {});
+  } catch {
+    return {};
+  }
+}
+
+export function setPlaybackProgressMap(map) {
+  try {
+    localStorage.setItem(PLAYBACK_PROGRESS_KEY, JSON.stringify(pruneProgressObj(map)));
+  } catch (_) {}
+}
+
+export function getPlaybackProgress(favKey) {
+  if (!favKey) return null;
+  const map = getPlaybackProgressMap();
+  return map[favKey] || null;
+}
+
+export function savePlaybackProgress(favKey, timeSec, durationSec = 0) {
+  if (!favKey || !Number.isFinite(timeSec)) return false;
+  const map = getPlaybackProgressMap();
+  const t = Math.floor(timeSec);
+  const d = Number.isFinite(durationSec) && durationSec > 0 ? Math.floor(durationSec) : 0;
+  // Si terminó o está al principio (<5s), borrar marca de progreso
+  if (t < 5 || (d > 30 && t >= d - 12)) {
+    if (!map[favKey]) return false;
+    delete map[favKey];
+    setPlaybackProgressMap(map);
+    return true;
+  }
+  const prev = map[favKey];
+  if (prev && Math.abs(prev.time - t) < 3) return false;
+  map[favKey] = {
+    time: t,
+    duration: d,
+    updatedAt: Math.floor(Date.now() / 1000),
+  };
+  setPlaybackProgressMap(map);
+  return true;
+}
+
+export function mergePlaybackProgress(localMap, cloudMap) {
+  const a = pruneProgressObj(localMap);
+  const b = pruneProgressObj(cloudMap);
+  const merged = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    if (!merged[k] || Number(v.updatedAt || 0) > Number(merged[k].updatedAt || 0)) {
+      merged[k] = v;
+    }
+  }
+  return pruneProgressObj(merged);
+}
+
+export function mergeRecentsLists(localList, cloudList, maxItems = 12) {
+  const map = new Map();
+  for (const list of [localList, cloudList]) {
+    for (const item of Array.isArray(list) ? list : []) {
+      const k = item?.favKey;
+      if (!k) continue;
+      const existing = map.get(k);
+      if (!existing || Number(item.playedAt || item.updatedAt || 0) > Number(existing.playedAt || existing.updatedAt || 0)) {
+        map.set(k, item);
+      }
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => Number(b.playedAt || b.updatedAt || 0) - Number(a.playedAt || a.updatedAt || 0))
+    .slice(0, maxItems);
+}

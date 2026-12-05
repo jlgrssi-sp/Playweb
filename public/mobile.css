@@ -734,6 +734,8 @@
   .audio-bar:not(.expanded) #audioShuffleBtn,
   .audio-bar:not(.expanded) #audioPrevBtn,
   .audio-bar:not(.expanded) #audioRepeatBtn,
+  .audio-bar:not(.expanded) #audioQueueBtn,
+  .audio-bar:not(.expanded) #audioSleepBtn,
   .audio-bar:not(.expanded) #audioRetryBtn,
   .audio-bar:not(.expanded) #audioAddPlaylistBtn,
   .audio-bar:not(.expanded) #audioFavBtn,
@@ -871,6 +873,16 @@
   .audio-bar.expanded #audioVolume {
     flex: 1;
     margin: 0 10px;
+  }
+
+  .audio-bar.expanded .audio-popover,
+  .audio-bar.expanded .audio-queue-drawer {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(16px + var(--safe-bottom));
+    width: auto;
+    z-index: 120;
   }
 
   /* ------------------------------------------------------------------------

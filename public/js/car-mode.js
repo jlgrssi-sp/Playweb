@@ -8,15 +8,17 @@ import {
   toggleAudioShuffle,
   toggleAudioRepeat,
   retryCurrentRadio,
-} from "./player.js?v=8";
-import { getAllPlaylists } from "./playlists.js?v=17";
+  cycleSleepTimer,
+} from "./player.js?v=9";
+import { getAllPlaylists } from "./playlists.js?v=18";
 
 let ctx = null;
-let currentTab = "playlists"; // "playlists" | "favorites" | "radios"
+let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"
 let selectedCarPlaylistId = null;
 let cachedStations = [];
 let wakeLockSentinel = null;
 let isOpen = false;
+let voiceRecognition = null;
 
 const els = {
   overlay: document.getElementById("carModeOverlay"),
@@ -31,6 +33,8 @@ const els = {
   shuffleBtn: document.getElementById("carShuffleBtn"),
   repeatBtn: document.getElementById("carRepeatBtn"),
   retryRadioBtn: document.getElementById("carRetryRadioBtn"),
+  voiceBtn: document.getElementById("carVoiceBtn"),
+  sleepBtn: document.getElementById("carSleepBtn"),
   tabs: document.getElementById("carSourceTabs"),
   subHeader: document.getElementById("carPlaylistSubHeader"),
   grid: document.getElementById("carItemsGrid"),
@@ -131,6 +135,11 @@ export function syncCarModeUI() {
     els.retryRadioBtn.classList.toggle("hidden", st.mode !== "radio");
     els.shuffleBtn.classList.toggle("active", st.shuffle);
     els.repeatBtn.classList.toggle("active", st.repeat);
+  }
+
+  if (els.sleepBtn) {
+    els.sleepBtn.classList.toggle("active", Boolean(st.sleepLabel));
+    els.sleepBtn.textContent = st.sleepLabel ? `⏲ ${st.sleepLabel}` : "⏲ Apagado";
   }
 
   renderCarGrid();
@@ -253,6 +262,35 @@ async function renderCarGrid() {
     return;
   }
 
+  if (currentTab === "recents") {
+    const recs = (ctx.getRecents ? ctx.getRecents() : []).filter(
+      (r) => r.kind === "radio" || r.kind === "music" || r.kind === "youtube"
+    );
+    if (!recs.length) {
+      els.grid.innerHTML = `<div class="empty-state"><h3>Sin escuchas recientes</h3><p>Lo que escuches aparecerá aquí para volver en un toque.</p></div>`;
+      return;
+    }
+    const activeKey = ctx.getActiveFavKey();
+    els.grid.innerHTML = recs
+      .map((r, idx) => {
+        const thumb = r.thumbnail || r.logo || "";
+        const ico = r.kind === "radio" ? "📻" : "🎵";
+        return `
+          <button type="button" class="car-tile ${activeKey === r.favKey ? "active" : ""}" data-kind="recent" data-idx="${idx}">
+            <div class="car-tile-icon" style="background:${r.color || "#334155"}">
+              ${thumb ? `<img src="${ctx.escapeHtml(thumb)}" alt="" onerror="this.remove()" />` : ico}
+            </div>
+            <div class="car-tile-text">
+              <div class="car-tile-title">${ctx.escapeHtml(r.name)}</div>
+              <div class="car-tile-sub">${ctx.escapeHtml(r.subtitle || r.groupName || "Reciente")}</div>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+    return;
+  }
+
   // Radios España
   if (!cachedStations.length) {
     els.grid.innerHTML = `<div class="empty-state"><p>Cargando emisoras...</p></div>`;
@@ -317,6 +355,83 @@ export function initCarMode(appCtx) {
     syncCarModeUI();
   });
   if (els.retryRadioBtn) els.retryRadioBtn.addEventListener("click", retryCurrentRadio);
+  if (els.sleepBtn) {
+    els.sleepBtn.addEventListener("click", () => {
+      cycleSleepTimer();
+      syncCarModeUI();
+    });
+  }
+
+  // Búsqueda por voz en Modo Coche (Web Speech API)
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (els.voiceBtn && SpeechRec) {
+    els.voiceBtn.classList.remove("hidden");
+    els.voiceBtn.addEventListener("click", () => {
+      if (voiceRecognition) {
+        try { voiceRecognition.stop(); } catch (_) {}
+        voiceRecognition = null;
+        els.voiceBtn.textContent = "🎤 Voz";
+        els.voiceBtn.classList.remove("active");
+        return;
+      }
+      const rec = new SpeechRec();
+      voiceRecognition = rec;
+      rec.lang = "es-ES";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      els.voiceBtn.textContent = "🎙 Escuchando...";
+      els.voiceBtn.classList.add("active");
+      rec.onresult = async (ev) => {
+        const spoken = (ev.results?.[0]?.[0]?.transcript || "").trim();
+        if (!spoken) return;
+        ctx.toast(`🎤 "${spoken}"`);
+        const norm = spoken.toLowerCase();
+        // 1. Buscar primero en emisoras o listas locales
+        await ensureRadiosLoaded();
+        const radioMatch = cachedStations.find((s) => (s.name || "").toLowerCase().includes(norm));
+        if (radioMatch) {
+          playRadio({ ...radioMatch, favKey: `radio:${radioMatch.id || radioMatch.stream}`, kind: "radio" });
+          syncCarModeUI();
+          return;
+        }
+        const plMatch = getAllPlaylists().find((p) => (p.name || "").toLowerCase().includes(norm) && p.items?.length);
+        if (plMatch) {
+          playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
+          syncCarModeUI();
+          return;
+        }
+        // 2. Buscar canción en YouTube y reproducir el mejor resultado en Solo Audio
+        try {
+          const res = await fetch(`/api/search?q=${encodeURIComponent(spoken)}&mode=music`);
+          const data = await res.json();
+          const first = (data.results || [])[0];
+          if (first) {
+            playAudioTrack(first, data.results.slice(0, 10), 0);
+            syncCarModeUI();
+          } else {
+            ctx.toast(`No encontré "${spoken}"`);
+          }
+        } catch {
+          ctx.toast("Error buscando por voz");
+        }
+      };
+      rec.onerror = () => {
+        ctx.toast("No se pudo reconocer la voz");
+      };
+      rec.onend = () => {
+        voiceRecognition = null;
+        els.voiceBtn.textContent = "🎤 Voz";
+        els.voiceBtn.classList.remove("active");
+      };
+      try {
+        rec.start();
+      } catch {
+        voiceRecognition = null;
+        els.voiceBtn.textContent = "🎤 Voz";
+        els.voiceBtn.classList.remove("active");
+      }
+    });
+  }
 
   if (els.tabs) {
     els.tabs.addEventListener("click", (e) => {
@@ -364,11 +479,16 @@ export function initCarMode(appCtx) {
         return;
       }
 
-      if (kind === "fav") {
-        const favs = (ctx.getFavorites ? ctx.getFavorites() : []).filter(
-          (f) => f.kind === "radio" || f.kind === "music" || f.kind === "youtube"
-        );
-        const f = favs[parseInt(tile.dataset.idx, 10)];
+      if (kind === "fav" || kind === "recent") {
+        const list =
+          kind === "recent"
+            ? (ctx.getRecents ? ctx.getRecents() : []).filter(
+                (f) => f.kind === "radio" || f.kind === "music" || f.kind === "youtube"
+              )
+            : (ctx.getFavorites ? ctx.getFavorites() : []).filter(
+                (f) => f.kind === "radio" || f.kind === "music" || f.kind === "youtube"
+              );
+        const f = list[parseInt(tile.dataset.idx, 10)];
         if (!f) return;
         if (f.kind === "radio") {
           playRadio(f);

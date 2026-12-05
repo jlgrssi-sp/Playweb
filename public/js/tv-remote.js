@@ -1,6 +1,20 @@
 // Modo Smart TV: navegación espacial con mando a distancia (D-pad / flechas, OK, Atrás, teclas multimedia)
 
 const TV_MODE_KEY = "playweb_tv_mode_v1";
+const TV_ZOOM_KEY = "playweb_tv_zoom_v1";
+
+function applyTvZoomClass(zoomLevel) {
+  document.documentElement.classList.remove("tv-zoom-lg", "tv-zoom-xl");
+  if (zoomLevel === "lg") document.documentElement.classList.add("tv-zoom-lg");
+  else if (zoomLevel === "xl") document.documentElement.classList.add("tv-zoom-xl");
+
+  const zoomBtn = document.getElementById("tvZoomToggleBtn");
+  if (zoomBtn) {
+    const label = zoomLevel === "xl" ? "Sofá++" : zoomLevel === "lg" ? "Grande" : "Zoom";
+    zoomBtn.innerHTML = `🔍 <span>${label}</span>`;
+    zoomBtn.classList.toggle("active", zoomLevel !== "normal");
+  }
+}
 
 export function isSmartTvUserAgent() {
   const ua = navigator.userAgent || "";
@@ -280,9 +294,32 @@ function handleBackKey() {
   return false;
 }
 
-export function initTvRemote({ toast } = {}) {
+export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onStopPlayback, onSwitchView } = {}) {
   let enabled = isTvModeEnabled();
   applyTvModeClasses(enabled);
+
+  let tvZoom = "normal";
+  try {
+    const z = localStorage.getItem(TV_ZOOM_KEY);
+    if (z === "lg" || z === "xl") tvZoom = z;
+  } catch (_) {}
+  applyTvZoomClass(tvZoom);
+
+  const cycleTvZoom = () => {
+    tvZoom = tvZoom === "normal" ? "lg" : tvZoom === "lg" ? "xl" : "normal";
+    try { localStorage.setItem(TV_ZOOM_KEY, tvZoom); } catch (_) {}
+    applyTvZoomClass(tvZoom);
+    if (typeof window.__playwebSyncStickyOffsets === "function") {
+      requestAnimationFrame(() => window.__playwebSyncStickyOffsets());
+    }
+    if (toast) {
+      const msg =
+        tvZoom === "xl" ? "🔍 Zoom TV: Sofá (128%)" : tvZoom === "lg" ? "🔍 Zoom TV: Grande (114%)" : "🔍 Zoom TV: Normal (100%)";
+      toast(msg);
+    }
+  };
+  const zoomBtn = document.getElementById("tvZoomToggleBtn");
+  if (zoomBtn) zoomBtn.addEventListener("click", cycleTvZoom);
 
   const toggle = () => {
     enabled = !enabled;
@@ -305,18 +342,30 @@ export function initTvRemote({ toast } = {}) {
   if (topBtn) topBtn.addEventListener("click", toggle);
 
   document.addEventListener("keydown", (e) => {
-    // Teclas multimedia hardware (mando TV o teclado)
-    if (e.key === "MediaPlayPause") {
+    // Teclas multimedia hardware (mando TV Samsung Tizen / LG webOS / teclado)
+    if (e.key === "MediaPlayPause" || e.key === "MediaPlay" || e.key === "MediaPause" || e.keyCode === 415 || e.keyCode === 19) {
       const btn = document.getElementById("audioPlayPauseBtn");
       if (btn) btn.click();
       return;
     }
-    if (e.key === "MediaTrackNext") {
+    if (e.key === "MediaStop" || e.keyCode === 413) {
+      if (onStopPlayback) onStopPlayback();
+      return;
+    }
+    if (e.key === "MediaRewind" || e.keyCode === 412) {
+      if (onSeekRelative) onSeekRelative(-15);
+      return;
+    }
+    if (e.key === "MediaFastForward" || e.keyCode === 417) {
+      if (onSeekRelative) onSeekRelative(15);
+      return;
+    }
+    if (e.key === "MediaTrackNext" || e.key === "ChannelUp" || e.keyCode === 427) {
       const btn = document.getElementById("audioNextBtn");
       if (btn && !btn.classList.contains("hidden")) btn.click();
       return;
     }
-    if (e.key === "MediaTrackPrevious") {
+    if (e.key === "MediaTrackPrevious" || e.key === "ChannelDown" || e.keyCode === 428) {
       const btn = document.getElementById("audioPrevBtn");
       if (btn && !btn.classList.contains("hidden")) btn.click();
       return;
@@ -327,6 +376,19 @@ export function initTvRemote({ toast } = {}) {
     const active = document.activeElement;
     const tag = active ? active.tagName.toUpperCase() : "";
     const inTextField = tag === "INPUT" || tag === "TEXTAREA";
+
+    // Atajos numéricos 0-9 en modo TV (0 = Inicio, 1-9 = Favoritos rápidos)
+    if (!inTextField && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) {
+      const num = parseInt(e.key, 10);
+      if (num === 0 && onSwitchView) {
+        e.preventDefault();
+        onSwitchView("home");
+      } else if (num >= 1 && onPlayFavoriteIndex) {
+        e.preventDefault();
+        onPlayFavoriteIndex(num - 1);
+      }
+      return;
+    }
 
     if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
       // Permitir mover cursor dentro de un input con izquierda/derecha

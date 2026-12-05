@@ -1,5 +1,5 @@
-import { playAudioTrack, playYouTube } from "./player.js?v=8";
-import { openAddToPlaylistModal } from "./playlists.js?v=17";
+import { playAudioTrack, playYouTube } from "./player.js?v=9";
+import { openAddToPlaylistModal } from "./playlists.js?v=18";
 
 let ctx = null;
 let currentMode = "music"; // music (solo audio) | video | all

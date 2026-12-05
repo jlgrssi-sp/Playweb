@@ -1,12 +1,29 @@
-import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=8";
+import {
+  initPlayer,
+  playRadio,
+  playAudioTrack,
+  playVideo,
+  playYouTube,
+  stopVideo,
+  stopAudio,
+  getActiveItem,
+  toggleAudioPlayPause,
+  nextAudioTrack,
+  prevAudioTrack,
+  seekRelative,
+  adjustVolume,
+  toggleMute,
+  getFullPlaybackSnapshot,
+} from "./player.js?v=9";
 import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=11";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
-import { initTvRemote } from "./tv-remote.js?v=3";
-import { initCarMode } from "./car-mode.js?v=4";
+import { initTvRemote } from "./tv-remote.js?v=4";
+import { initCarMode } from "./car-mode.js?v=5";
+import { initRemoteControl } from "./remote.js?v=1";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -23,6 +40,12 @@ import {
   setDisplayName,
   getJoinedUnlistedIds,
   setJoinedUnlistedIds,
+  getPlaybackProgress,
+  savePlaybackProgress,
+  getPlaybackProgressMap,
+  setPlaybackProgressMap,
+  mergePlaybackProgress,
+  mergeRecentsLists,
   getSyncTombstones,
   saveSyncTombstones,
   recordSyncDeletion,
@@ -35,6 +58,7 @@ installAuthFetchInterceptor();
 
 let mobileCtrl = null;
 let carModeCtrl = null;
+let remoteCtrl = null;
 
 const FAV_KEY = "playweb_favorites_v1";
 const RECENT_KEY = "playweb_recents_v1";
@@ -160,12 +184,23 @@ function toggleFavorite(item) {
   return added;
 }
 
+function formatResumeShort(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${m < 10 ? "0" : ""}${m}:${r < 10 ? "0" : ""}${r}`;
+  return `${m}:${r < 10 ? "0" : ""}${r}`;
+}
+
 function addRecent(item) {
+  const stamped = { ...item, playedAt: Math.floor(Date.now() / 1000) };
   recents = recents.filter((r) => r.favKey !== item.favKey);
-  recents.unshift(item);
+  recents.unshift(stamped);
   if (recents.length > 12) recents = recents.slice(0, 12);
   saveStore(RECENT_KEY, recents);
   renderRecents();
+  schedulePushSyncProfile();
 }
 
 function updateFavBadge() {
@@ -203,6 +238,7 @@ function renderSavedCards(container, list, allowRemoveFav = false) {
     return;
   }
 
+  const progMap = getPlaybackProgressMap();
   container.innerHTML = list
     .map((item, idx) => {
       const icon = item.kind === "radio" ? "📻" : item.kind === "music" ? "🎵" : item.kind === "youtube" ? "🎬" : item.kind === "iptv" ? "📡" : "📺";
@@ -210,6 +246,8 @@ function renderSavedCards(container, list, allowRemoveFav = false) {
       const avatar = thumb
         ? `<img src="${escapeHtml(thumb)}" alt="" loading="lazy" onerror="this.remove()" />`
         : icon;
+      const prog = item.favKey ? progMap[item.favKey] : null;
+      const resumeBadge = prog && prog.time >= 5 ? ` · ⏩ ${formatResumeShort(prog.time)}` : "";
       return `
         <div class="media-card" data-idx="${idx}">
           ${allowRemoveFav ? `<button class="card-fav active" data-remove="${idx}" title="Quitar de favoritos">★</button>` : ""}
@@ -217,7 +255,7 @@ function renderSavedCards(container, list, allowRemoveFav = false) {
             <div class="station-avatar" style="background:${item.color || "#334155"}">${avatar}</div>
             <div style="min-width:0;flex:1;">
               <div class="card-title">${escapeHtml(item.name)}</div>
-              <div class="card-sub">${escapeHtml(item.subtitle || item.groupName || item.kind)}</div>
+              <div class="card-sub">${escapeHtml((item.subtitle || item.groupName || item.kind) + resumeBadge)}</div>
             </div>
           </div>
           ${
@@ -319,6 +357,8 @@ function buildCloudSyncPayload({
   tombstones = getSyncTombstones(),
   joinedUnlistedIds = getJoinedUnlistedIds(),
   displayName = getDisplayName(),
+  recentsList = recents,
+  playbackProgress = getPlaybackProgressMap(),
 } = {}) {
   const includeIptv = getSyncIncludeIptv();
   const effectiveIptv = includeIptv
@@ -331,6 +371,8 @@ function buildCloudSyncPayload({
     tombstones,
     joinedUnlistedIds,
     displayName,
+    recents: Array.isArray(recentsList) ? recentsList.slice(0, 12) : [],
+    playbackProgress,
   };
 }
 
@@ -395,9 +437,26 @@ async function pullAndMergeSyncProfile({ pushMerged = true } = {}) {
       setDisplayName(cloud.displayName);
     }
 
+    const mergedRecents = mergeRecentsLists(recents, cloud.recents, 12);
+    const recentsChanged = JSON.stringify(mergedRecents) !== JSON.stringify(recents);
+    const localProgress = getPlaybackProgressMap();
+    const mergedProgress = mergePlaybackProgress(localProgress, cloud.playbackProgress);
+    const progressChanged = JSON.stringify(mergedProgress) !== JSON.stringify(localProgress);
+
     const favChanged = JSON.stringify(mergedFavs) !== JSON.stringify(favorites);
     const plChanged = JSON.stringify(mergedPl) !== JSON.stringify(localPl);
     const iptvChanged = includeIptv && JSON.stringify(mergedIptv) !== JSON.stringify(localIptv);
+
+    if (progressChanged) {
+      setPlaybackProgressMap(mergedProgress);
+    }
+    if (recentsChanged || progressChanged) {
+      if (recentsChanged) {
+        recents = mergedRecents;
+        saveStore(RECENT_KEY, recents);
+      }
+      renderRecents();
+    }
 
     if (favChanged) {
       favorites = mergedFavs;
@@ -415,7 +474,7 @@ async function pullAndMergeSyncProfile({ pushMerged = true } = {}) {
     }
 
     const cloudTombsDiffer = JSON.stringify(mergedTombs) !== JSON.stringify(cloudTombs);
-    if (pushMerged && (favChanged || plChanged || iptvChanged || joinedChanged || cloudTombsDiffer)) {
+    if (pushMerged && (favChanged || plChanged || iptvChanged || joinedChanged || recentsChanged || progressChanged || cloudTombsDiffer)) {
       await pushCloudSyncProfile(
         buildCloudSyncPayload({
           favs: mergedFavs,
@@ -424,6 +483,8 @@ async function pullAndMergeSyncProfile({ pushMerged = true } = {}) {
           tombstones: mergedTombs,
           joinedUnlistedIds: mergedJoined,
           displayName: getDisplayName() || cloud.displayName || "",
+          recentsList: mergedRecents,
+          playbackProgress: mergedProgress,
         })
       );
     }
@@ -438,6 +499,7 @@ const appCtx = {
   toast,
   isFavorite,
   getFavorites: () => favorites.slice(),
+  getRecents: () => recents.slice(),
   toggleFavorite,
   addRecent,
   getActiveFavKey: () => getActiveItem()?.favKey || null,
@@ -750,18 +812,81 @@ async function bootstrap() {
     addRecent,
     toast,
     onAddToPlaylist: openAddToPlaylistModal,
+    getPlaybackProgress,
+    savePlaybackProgress: (favKey, timeSec, durationSec) => {
+      if (savePlaybackProgress(favKey, timeSec, durationSec)) {
+        renderRecents();
+        schedulePushSyncProfile();
+      }
+    },
     onPlaybackChange: () => {
       renderRadios();
       renderTv();
       renderResults();
       renderPlaylists();
       if (carModeCtrl) carModeCtrl.sync();
+      if (remoteCtrl) remoteCtrl.notifyStateChange();
     },
   });
 
   mobileCtrl = initMobileExperience({ switchView, toast });
-  initTvRemote({ toast });
+  initTvRemote({
+    toast,
+    onSwitchView: switchView,
+    onSeekRelative: seekRelative,
+    onStopPlayback: () => {
+      stopVideo();
+      stopAudio();
+    },
+    onPlayFavoriteIndex: (idx) => {
+      const it = favorites[idx];
+      if (!it) {
+        toast(`No hay favorito guardado en la posición ${idx + 1}`);
+        return;
+      }
+      toast(`⭐ ${idx + 1}. ${it.name}`);
+      playSavedItem(it);
+    },
+  });
   carModeCtrl = initCarMode(appCtx);
+  remoteCtrl = initRemoteControl({
+    toast,
+    getSnapshot: getFullPlaybackSnapshot,
+    onCommand: (action, value) => {
+      if (action === "play_pause") {
+        const v = document.getElementById("html5Video");
+        if (v && !v.classList.contains("hidden") && v.src) {
+          if (v.paused) v.play().catch(() => {});
+          else v.pause();
+        } else {
+          toggleAudioPlayPause();
+        }
+      } else if (action === "next") {
+        nextAudioTrack();
+      } else if (action === "prev") {
+        prevAudioTrack();
+      } else if (action === "seek_back") {
+        seekRelative(-15);
+      } else if (action === "seek_fwd") {
+        seekRelative(15);
+      } else if (action === "vol_up") {
+        adjustVolume(0.1);
+      } else if (action === "vol_down") {
+        adjustVolume(-0.1);
+      } else if (action === "mute") {
+        toggleMute();
+      } else if (action === "stop") {
+        stopVideo();
+        stopAudio();
+      } else if (action === "switch_view" && value && document.getElementById(`view-${value}`)) {
+        switchView(value);
+      } else if (action === "search_play" && value) {
+        switchView("search");
+        if (els.globalSearchInput) els.globalSearchInput.value = String(value);
+        performSearch(String(value));
+      }
+    },
+  });
 
   // Sincronizar badge móvil de listas de reproducción
   const plBadge = document.getElementById("playlistCountBadge");
@@ -939,15 +1064,24 @@ async function handleUrlDeepLinks(updateSyncModalUI) {
   const params = new URLSearchParams(window.location.search);
   const hashStr = (window.location.hash || "").replace(/^#/, "");
   const hashParams = new URLSearchParams(hashStr);
+  const remoteRoom = params.get("remote");
+  const remoteSecret = params.get("rs");
   const syncParam = params.get("sync");
   const playlistParam = params.get("playlist");
   const iptvCodeParam = hashParams.get("iptvCode") || params.get("iptvCode");
   const viewParam = params.get("view");
   const modeParam = params.get("mode");
 
-  if (hashParams.has("iptvCode") && window.history?.replaceState) {
-    // Limpiar el secreto de la barra de direcciones tras leerlo
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  if ((hashParams.has("iptvCode") || remoteRoom) && window.history?.replaceState) {
+    // Limpiar secretos de la barra de direcciones tras leerlos
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete("remote");
+    cleanUrl.searchParams.delete("rs");
+    window.history.replaceState(null, "", cleanUrl.pathname + (cleanUrl.search || ""));
+  }
+
+  if (remoteRoom && remoteSecret && remoteCtrl) {
+    remoteCtrl.openController(remoteRoom, remoteSecret);
   }
 
   if (syncParam) {

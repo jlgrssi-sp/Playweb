@@ -253,6 +253,8 @@ let callbacks = {
   toast: () => {},
   onPlaybackChange: () => {},
   onAddToPlaylist: () => {},
+  getPlaybackProgress: () => null,
+  savePlaybackProgress: () => {},
 };
 
 const els = {
@@ -262,6 +264,8 @@ const els = {
   videoSubtitle: document.getElementById("videoSubtitle"),
   videoLiveBadge: document.getElementById("videoLiveBadge"),
   videoSourceSelect: document.getElementById("videoSourceSelect"),
+  videoPipBtn: document.getElementById("videoPipBtn"),
+  videoCastBtn: document.getElementById("videoCastBtn"),
   videoAddPlaylistBtn: document.getElementById("videoAddPlaylistBtn"),
   videoFavBtn: document.getElementById("videoFavBtn"),
   videoMinimizeBtn: document.getElementById("videoMinimizeBtn"),
@@ -288,6 +292,15 @@ const els = {
   audioPlayPauseBtn: document.getElementById("audioPlayPauseBtn"),
   audioNextBtn: document.getElementById("audioNextBtn"),
   audioRepeatBtn: document.getElementById("audioRepeatBtn"),
+  audioQueueBtn: document.getElementById("audioQueueBtn"),
+  audioSleepBtn: document.getElementById("audioSleepBtn"),
+  audioSleepMenu: document.getElementById("audioSleepMenu"),
+  sleepOptionsGrid: document.getElementById("sleepOptionsGrid"),
+  closeSleepMenuBtn: document.getElementById("closeSleepMenuBtn"),
+  audioQueueDrawer: document.getElementById("audioQueueDrawer"),
+  audioQueueList: document.getElementById("audioQueueList"),
+  audioQueueCount: document.getElementById("audioQueueCount"),
+  closeAudioQueueBtn: document.getElementById("closeAudioQueueBtn"),
   audioRetryBtn: document.getElementById("audioRetryBtn"),
   audioAddPlaylistBtn: document.getElementById("audioAddPlaylistBtn"),
   audioFavBtn: document.getElementById("audioFavBtn"),
@@ -298,6 +311,153 @@ const els = {
   audioVolume: document.getElementById("audioVolume"),
   audioCloseBtn: document.getElementById("audioCloseBtn"),
 };
+
+// Temporizador de apagado automático (Sleep Timer)
+let sleepMode = null; // null | "end" | "minutes"
+let sleepEndsAt = 0;
+let sleepTicker = null;
+
+function getSleepLabelShort() {
+  if (!sleepMode) return "";
+  if (sleepMode === "end") return "Fin";
+  const remSec = Math.max(0, Math.ceil((sleepEndsAt - Date.now()) / 1000));
+  const mins = Math.floor(remSec / 60);
+  const secs = remSec % 60;
+  return mins >= 1 ? `${mins}:${secs < 10 ? "0" : ""}${secs}` : `${secs}s`;
+}
+
+function updateSleepUI() {
+  const shortLabel = getSleepLabelShort();
+  if (els.audioSleepBtn) {
+    els.audioSleepBtn.classList.toggle("toggle-active", Boolean(sleepMode));
+    els.audioSleepBtn.textContent = shortLabel ? `⏲ ${shortLabel}` : "⏲";
+    els.audioSleepBtn.title = shortLabel
+      ? `Temporizador activo (${shortLabel})`
+      : "Temporizador de apagado";
+  }
+  if (els.sleepOptionsGrid) {
+    els.sleepOptionsGrid.querySelectorAll("[data-sleep]").forEach((btn) => {
+      const val = btn.dataset.sleep;
+      const active =
+        (!sleepMode && val === "0") ||
+        (sleepMode === "end" && val === "end") ||
+        (sleepMode === "minutes" && btn.dataset.active === "1");
+      btn.classList.toggle("active", active);
+    });
+  }
+  callbacks.onPlaybackChange(getActiveItem());
+}
+
+function triggerSleepExpiration() {
+  clearSleepTimer(false);
+  if (currentAudioItem) {
+    setAudioPlaybackStatus("paused", "⏲ Temporizador finalizado");
+    try { els.html5Audio.pause(); } catch (_) {}
+    if (ytAudioPlayer && ytAudioReady) {
+      try { ytAudioPlayer.pauseVideo(); } catch (_) {}
+    }
+  }
+  if (currentVideoItem) {
+    try { els.html5Video.pause(); } catch (_) {}
+  }
+  callbacks.toast("⏲ Temporizador de apagado finalizado");
+  updateSleepUI();
+}
+
+function clearSleepTimer(notify = true) {
+  sleepMode = null;
+  sleepEndsAt = 0;
+  if (sleepTicker) {
+    clearInterval(sleepTicker);
+    sleepTicker = null;
+  }
+  if (els.sleepOptionsGrid) {
+    els.sleepOptionsGrid.querySelectorAll("[data-sleep]").forEach((b) => delete b.dataset.active);
+  }
+  if (notify) updateSleepUI();
+}
+
+export function setSleepTimer(opt) {
+  clearSleepTimer(false);
+  const val = String(opt || "0");
+  if (val === "0") {
+    updateSleepUI();
+    callbacks.toast("⏲ Temporizador desactivado");
+    return;
+  }
+  if (val === "end") {
+    sleepMode = "end";
+    updateSleepUI();
+    callbacks.toast("⏲ Se pausará al terminar esta canción");
+    return;
+  }
+  const mins = parseInt(val, 10);
+  if (!Number.isFinite(mins) || mins <= 0) return;
+  sleepMode = "minutes";
+  sleepEndsAt = Date.now() + mins * 60 * 1000;
+  if (els.sleepOptionsGrid) {
+    els.sleepOptionsGrid.querySelectorAll("[data-sleep]").forEach((b) => {
+      if (b.dataset.sleep === String(mins)) b.dataset.active = "1";
+    });
+  }
+  sleepTicker = setInterval(() => {
+    if (sleepMode !== "minutes") return;
+    if (Date.now() >= sleepEndsAt) {
+      triggerSleepExpiration();
+    } else {
+      updateSleepUI();
+    }
+  }, 1000);
+  updateSleepUI();
+  callbacks.toast(`⏲ Apagado automático en ${mins} min`);
+}
+
+export function cycleSleepTimer() {
+  if (!sleepMode) return setSleepTimer("15");
+  if (sleepMode === "minutes") {
+    const remMin = (sleepEndsAt - Date.now()) / 60000;
+    if (remMin <= 16) return setSleepTimer("30");
+    if (remMin <= 31) return setSleepTimer("60");
+    return setSleepTimer("end");
+  }
+  return setSleepTimer("0");
+}
+
+function renderAudioQueueDrawer() {
+  if (!els.audioQueueList || !els.audioQueueDrawer) return;
+  if (els.audioQueueCount) els.audioQueueCount.textContent = String(ytAudioQueue.length);
+  if (els.audioQueueDrawer.classList.contains("hidden")) return;
+  if (!ytAudioQueue.length) {
+    els.audioQueueList.innerHTML = `<div style="padding:14px;color:var(--text-muted);font-size:0.84rem;">No hay pistas en la cola.</div>`;
+    return;
+  }
+  els.audioQueueList.innerHTML = ytAudioQueue
+    .map((t, idx) => {
+      const isCur = idx === ytAudioIndex;
+      const title = String(t.title || t.name || "Pista").replace(/</g, "&lt;");
+      const ch = String(t.channel || "Música").replace(/</g, "&lt;");
+      return `
+        <div class="queue-drawer-row ${isCur ? "active" : ""}" data-qidx="${idx}">
+          <span class="queue-drawer-num">${isCur ? "▶" : idx + 1}</span>
+          <div class="queue-drawer-meta" data-qaction="play">
+            <div class="queue-drawer-title">${title}</div>
+            <div class="queue-drawer-sub">${ch}${t.duration ? ` · ${String(t.duration).replace(/</g, "&lt;")}` : ""}</div>
+          </div>
+          ${
+            !isCur && idx !== ytAudioIndex + 1
+              ? `<button type="button" class="btn-mini" data-qaction="next" title="Reproducir a continuación">⏭</button>`
+              : ""
+          }
+          ${
+            !isCur
+              ? `<button type="button" class="btn-mini" data-qaction="remove" title="Quitar de la cola">✕</button>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+}
 
 function formatTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -375,7 +535,11 @@ async function ensureYtAudioPlayer() {
               setAudioPlaybackStatus("loading");
             }
           } else if (st === YT.PlayerState.ENDED) {
-            playNextAudioTrack(true);
+            if (sleepMode === "end") {
+              triggerSleepExpiration();
+            } else {
+              playNextAudioTrack(true);
+            }
           }
         },
         onError: () => {
@@ -531,6 +695,89 @@ export function initPlayer(cbs) {
 
   els.audioCloseBtn.addEventListener("click", stopAudio);
 
+  // Temporizador de apagado automático
+  if (els.audioSleepBtn && els.audioSleepMenu) {
+    els.audioSleepBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (els.audioQueueDrawer) els.audioQueueDrawer.classList.add("hidden");
+      els.audioSleepMenu.classList.toggle("hidden");
+    });
+  }
+  if (els.closeSleepMenuBtn && els.audioSleepMenu) {
+    els.closeSleepMenuBtn.addEventListener("click", () => els.audioSleepMenu.classList.add("hidden"));
+  }
+  if (els.sleepOptionsGrid) {
+    els.sleepOptionsGrid.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-sleep]");
+      if (!btn) return;
+      setSleepTimer(btn.dataset.sleep);
+      if (els.audioSleepMenu) els.audioSleepMenu.classList.add("hidden");
+    });
+  }
+
+  // Cola interactiva ("A continuación")
+  if (els.audioQueueBtn && els.audioQueueDrawer) {
+    els.audioQueueBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (els.audioSleepMenu) els.audioSleepMenu.classList.add("hidden");
+      els.audioQueueDrawer.classList.toggle("hidden");
+      renderAudioQueueDrawer();
+    });
+  }
+  if (els.closeAudioQueueBtn && els.audioQueueDrawer) {
+    els.closeAudioQueueBtn.addEventListener("click", () => els.audioQueueDrawer.classList.add("hidden"));
+  }
+  if (els.audioQueueList) {
+    els.audioQueueList.addEventListener("click", (e) => {
+      const row = e.target.closest(".queue-drawer-row");
+      if (!row) return;
+      const idx = parseInt(row.dataset.qidx, 10);
+      if (!Number.isFinite(idx) || idx < 0 || idx >= ytAudioQueue.length) return;
+      const actionEl = e.target.closest("[data-qaction]");
+      const action = actionEl ? actionEl.dataset.qaction : "play";
+      if (action === "next") {
+        e.stopPropagation();
+        if (idx === ytAudioIndex || idx === ytAudioIndex + 1) return;
+        const [moved] = ytAudioQueue.splice(idx, 1);
+        if (idx < ytAudioIndex) ytAudioIndex -= 1;
+        ytAudioQueue.splice(ytAudioIndex + 1, 0, moved);
+        plannedNextShuffleIndex = -1;
+        renderAudioQueueDrawer();
+        schedulePreloadNextTrack(200);
+        callbacks.toast(`⏭ "${moved.title || moved.name}" sonará a continuación`);
+        return;
+      }
+      if (action === "remove") {
+        e.stopPropagation();
+        if (idx === ytAudioIndex) return;
+        const [removed] = ytAudioQueue.splice(idx, 1);
+        if (idx < ytAudioIndex) ytAudioIndex -= 1;
+        plannedNextShuffleIndex = -1;
+        renderAudioQueueDrawer();
+        schedulePreloadNextTrack(200);
+        callbacks.toast(`Quitada de la cola: ${removed.title || removed.name}`);
+        return;
+      }
+      ytAudioIndex = idx;
+      plannedNextShuffleIndex = -1;
+      startYtAudioTrack(ytAudioQueue[ytAudioIndex]);
+      renderAudioQueueDrawer();
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    if (els.audioSleepMenu && !els.audioSleepMenu.classList.contains("hidden")) {
+      if (!els.audioSleepMenu.contains(e.target) && e.target !== els.audioSleepBtn) {
+        els.audioSleepMenu.classList.add("hidden");
+      }
+    }
+    if (els.audioQueueDrawer && !els.audioQueueDrawer.classList.contains("hidden")) {
+      if (!els.audioQueueDrawer.contains(e.target) && e.target !== els.audioQueueBtn) {
+        els.audioQueueDrawer.classList.add("hidden");
+      }
+    }
+  });
+
   // Segundo deck oculto para pre-cargar la siguiente pista y cambiar casi sin corte
   preloadAudioEl = document.createElement("audio");
   preloadAudioEl.preload = "auto";
@@ -612,7 +859,11 @@ export function initPlayer(cbs) {
     audioEl.addEventListener("ended", () => {
       if (audioEl !== els.html5Audio) return;
       if (currentAudioMode === "music" && musicEngine === "html5") {
-        playNextAudioTrack(true);
+        if (sleepMode === "end") {
+          triggerSleepExpiration();
+        } else {
+          playNextAudioTrack(true);
+        }
       }
     });
 
@@ -688,6 +939,44 @@ export function initPlayer(cbs) {
     loadCurrentVideoOption();
   });
 
+  // Picture-in-Picture (PiP)
+  if (els.videoPipBtn) {
+    els.videoPipBtn.addEventListener("click", async () => {
+      try {
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+        } else if (els.html5Video && typeof els.html5Video.requestPictureInPicture === "function") {
+          await els.html5Video.requestPictureInPicture();
+        } else {
+          callbacks.toast("Picture-in-Picture no disponible en este navegador");
+        }
+      } catch (err) {
+        callbacks.toast("No se pudo activar la ventana flotante (PiP)");
+      }
+    });
+  }
+
+  // AirPlay / Cast (Remote Playback API)
+  if (els.videoCastBtn) {
+    els.videoCastBtn.addEventListener("click", async () => {
+      try {
+        if (typeof els.html5Video.webkitShowPlaybackTargetPicker === "function") {
+          els.html5Video.webkitShowPlaybackTargetPicker();
+          return;
+        }
+        if (els.html5Video.remote && typeof els.html5Video.remote.prompt === "function") {
+          await els.html5Video.remote.prompt();
+          return;
+        }
+        callbacks.toast("Usa el menú de tu navegador para enviar a Chromecast o AirPlay");
+      } catch (err) {
+        if (err?.name !== "NotAllowedError" && err?.name !== "AbortError") {
+          callbacks.toast("No se encontraron pantallas externas disponibles");
+        }
+      }
+    });
+  }
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !els.videoOverlay.classList.contains("hidden") && !els.videoOverlay.classList.contains("minimized")) {
       els.videoOverlay.classList.add("minimized");
@@ -712,9 +1001,11 @@ function setAudioBarUI(mode) {
   els.audioPrevBtn.classList.toggle("hidden", !isMusic);
   els.audioNextBtn.classList.toggle("hidden", !isMusic);
   els.audioRepeatBtn.classList.toggle("hidden", !isMusic);
+  if (els.audioQueueBtn) els.audioQueueBtn.classList.toggle("hidden", !isMusic);
   els.audioProgressWrap.classList.toggle("hidden", !isMusic);
   els.audioAddPlaylistBtn.classList.toggle("hidden", !isMusic);
   els.audioRetryBtn.classList.toggle("hidden", isMusic);
+  if (!isMusic && els.audioQueueDrawer) els.audioQueueDrawer.classList.add("hidden");
 }
 
 // ---------------------------------------------------------------------------
@@ -725,6 +1016,9 @@ export function stopAudio() {
   // Ocultar y colapsar la UI de inmediato para evitar bloqueos en iOS Safari
   currentAudioMode = null;
   currentAudioItem = null;
+  clearSleepTimer(true);
+  if (els.audioSleepMenu) els.audioSleepMenu.classList.add("hidden");
+  if (els.audioQueueDrawer) els.audioQueueDrawer.classList.add("hidden");
   els.audioBar.classList.remove("expanded");
   els.audioBar.classList.add("hidden");
   document.body.classList.remove("player-sheet-open", "has-active-audio");
@@ -813,6 +1107,7 @@ export function playRadio(station) {
     },
   });
   callbacks.addRecent(item);
+  renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
 
   startRadioStream(item, false);
@@ -910,6 +1205,7 @@ export function syncActivePlaylistQueue(playlistId, updatedTracks) {
   } else if (ytAudioIndex >= ytAudioQueue.length) {
     ytAudioIndex = ytAudioQueue.length - 1;
   }
+  renderAudioQueueDrawer();
   schedulePreloadNextTrack(300);
 }
 
@@ -970,6 +1266,7 @@ async function startYtAudioTrack(track) {
     onNext: () => playNextAudioTrack(false),
   });
   callbacks.addRecent(item);
+  renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
 
   // Pre-calentar en el servidor las próximas pistas inmediatamente
@@ -1110,10 +1407,41 @@ function clearBufferingOverlayTimer() {
   }
 }
 
+let pendingResumeTime = 0;
+let lastProgressSavedAt = 0;
+
+function saveCurrentVideoProgress(force = false) {
+  if (!currentVideoItem || currentVideoItem.isLive !== false || !currentVideoItem.favKey) return;
+  const now = Date.now();
+  if (!force && now - lastProgressSavedAt < 4000) return;
+  const cur = els.html5Video?.currentTime || 0;
+  const dur = els.html5Video?.duration || 0;
+  if (cur >= 5 || force) {
+    lastProgressSavedAt = now;
+    callbacks.savePlaybackProgress(currentVideoItem.favKey, cur, dur);
+  }
+}
+
+function updateVideoExtraControls(isHtml5) {
+  if (els.videoPipBtn) {
+    const canPip = isHtml5 && Boolean(document.pictureInPictureEnabled);
+    els.videoPipBtn.classList.toggle("hidden", !canPip);
+  }
+  if (els.videoCastBtn) {
+    const canCast =
+      isHtml5 &&
+      (typeof els.html5Video?.webkitShowPlaybackTargetPicker === "function" ||
+        (els.html5Video && "remote" in els.html5Video));
+    els.videoCastBtn.classList.toggle("hidden", !canCast);
+  }
+}
+
 function cleanupVideoEngines() {
   clearBufferingOverlayTimer();
   els.html5Video.onplaying = null;
   els.html5Video.oncanplay = null;
+  els.html5Video.onloadedmetadata = null;
+  els.html5Video.onpause = null;
   els.html5Video.onwaiting = null;
   els.html5Video.ontimeupdate = null;
   els.html5Video.onerror = null;
@@ -1137,7 +1465,10 @@ function cleanupVideoEngines() {
 }
 
 export function stopVideo() {
+  saveCurrentVideoProgress(true);
+  pendingResumeTime = 0;
   cleanupVideoEngines();
+  updateVideoExtraControls(false);
   currentVideoItem = null;
   els.videoOverlay.classList.add("hidden");
   els.videoOverlay.classList.remove("minimized");
@@ -1219,9 +1550,13 @@ function tryNextVideoFallback(loadingItem, errorMessage) {
 
 export function playVideo(item) {
   if (currentAudioItem) stopAudio();
+  saveCurrentVideoProgress(true);
   cleanupVideoEngines();
 
   currentVideoItem = item;
+  const savedProg = item.isLive === false && item.favKey ? callbacks.getPlaybackProgress(item.favKey) : null;
+  pendingResumeTime = savedProg && savedProg.time >= 5 ? Number(savedProg.time) : 0;
+
   currentVideoOptions = item.options && item.options.length
     ? item.options
     : [{ url: item.url, format: item.format || "m3u8", label: "Directo" }];
@@ -1238,6 +1573,7 @@ export function playVideo(item) {
   els.html5Video.classList.remove("hidden");
   els.youtubeContainer.classList.add("hidden");
   els.videoAddPlaylistBtn.classList.add("hidden");
+  updateVideoExtraControls(true);
 
   els.videoTitle.textContent = item.name;
   els.videoSubtitle.textContent = item.subtitle || "";
@@ -1255,6 +1591,7 @@ export function playVideo(item) {
 
   updateFavButton(els.videoFavBtn, callbacks.isFavorite(item.favKey));
   callbacks.addRecent(item);
+  renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
 
   loadCurrentVideoOption(false);
@@ -1302,12 +1639,37 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
     hideVideoStatus();
   };
 
-  els.html5Video.onplaying = hideSoonIfPlaying;
-  els.html5Video.oncanplay = hideSoonIfPlaying;
+  const applyPendingResume = () => {
+    if (pendingResumeTime >= 5 && currentVideoItem === loadingItem && currentVideoItem?.isLive === false) {
+      const dur = els.html5Video.duration;
+      if (!Number.isFinite(dur) || pendingResumeTime < dur - 12) {
+        const targetT = pendingResumeTime;
+        pendingResumeTime = 0;
+        try {
+          els.html5Video.currentTime = targetT;
+          callbacks.toast(`⏩ Reanudando desde ${formatTime(targetT)}`);
+        } catch (_) {}
+      } else {
+        pendingResumeTime = 0;
+      }
+    }
+  };
+
+  els.html5Video.onloadedmetadata = applyPendingResume;
+  els.html5Video.onplaying = () => {
+    hideSoonIfPlaying();
+    applyPendingResume();
+  };
+  els.html5Video.oncanplay = () => {
+    hideSoonIfPlaying();
+    applyPendingResume();
+  };
+  els.html5Video.onpause = () => saveCurrentVideoProgress(true);
   els.html5Video.ontimeupdate = () => {
     if (bufferingOverlayTimer || !els.videoStatusOverlay.classList.contains("hidden")) {
       if (els.html5Video.readyState >= 3) hideSoonIfPlaying();
     }
+    saveCurrentVideoProgress(false);
   };
   els.html5Video.onwaiting = () => {
     if (currentVideoItem !== loadingItem || els.html5Video.readyState >= 3) return;
@@ -1522,7 +1884,10 @@ async function startHlsJsVideo(playUrl, loadingItem, isSmartTv) {
 
 export function playYouTube(video) {
   if (currentAudioItem) stopAudio();
+  saveCurrentVideoProgress(true);
+  pendingResumeTime = 0;
   cleanupVideoEngines();
+  updateVideoExtraControls(false);
 
   const item = {
     favKey: `yt:${video.videoId}`,
@@ -1561,6 +1926,7 @@ export function playYouTube(video) {
 
   updateFavButton(els.videoFavBtn, callbacks.isFavorite(item.favKey));
   callbacks.addRecent(item);
+  renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
 }
 
@@ -1578,7 +1944,73 @@ export function getAudioPlaybackState() {
     shuffle: ytShuffle,
     repeat: ytRepeat,
     queueLength: ytAudioQueue.length,
+    sleepLabel: getSleepLabelShort(),
   };
+}
+
+export function getFullPlaybackSnapshot() {
+  const active = currentVideoItem || currentAudioItem;
+  const vol = parseFloat(els.audioVolume?.value ?? "0.9") || 0.9;
+  if (currentVideoItem) {
+    return {
+      title: currentVideoItem.name || "Reproduciendo vídeo",
+      subtitle: currentVideoItem.subtitle || "",
+      mode: "video",
+      status: els.html5Video && !els.html5Video.paused ? "playing" : "paused",
+      volume: els.html5Video ? els.html5Video.volume : vol,
+    };
+  }
+  return {
+    title: active?.name || "",
+    subtitle: active?.subtitle || "",
+    mode: currentAudioMode || "",
+    status: audioPlaybackStatus || "idle",
+    volume: vol,
+  };
+}
+
+export function seekRelative(deltaSec) {
+  if (currentVideoItem && els.html5Video && !els.html5Video.classList.contains("hidden")) {
+    try {
+      const next = Math.max(0, (els.html5Video.currentTime || 0) + deltaSec);
+      els.html5Video.currentTime = next;
+    } catch (_) {}
+    return;
+  }
+  if (currentAudioMode === "music") {
+    if (musicEngine === "html5") {
+      try {
+        els.html5Audio.currentTime = Math.max(0, (els.html5Audio.currentTime || 0) + deltaSec);
+      } catch (_) {}
+    } else if (ytAudioPlayer && ytAudioReady) {
+      try {
+        ytAudioPlayer.seekTo(Math.max(0, (ytAudioPlayer.getCurrentTime() || 0) + deltaSec), true);
+      } catch (_) {}
+    }
+  }
+}
+
+export function adjustVolume(delta) {
+  const cur = parseFloat(els.audioVolume?.value ?? "0.9") || 0.9;
+  const next = Math.max(0, Math.min(1, Number((cur + delta).toFixed(2))));
+  if (els.audioVolume) {
+    els.audioVolume.value = String(next);
+    els.audioVolume.dispatchEvent(new Event("input"));
+  }
+  if (els.html5Video) {
+    els.html5Video.muted = false;
+    els.html5Video.volume = next;
+  }
+  return next;
+}
+
+export function toggleMute() {
+  if (els.html5Video && currentVideoItem) {
+    els.html5Video.muted = !els.html5Video.muted;
+    return els.html5Video.muted;
+  }
+  els.html5Audio.muted = !els.html5Audio.muted;
+  return els.html5Audio.muted;
 }
 
 export function toggleAudioPlayPause() {

@@ -2609,4 +2609,199 @@ body.car-mode-open {
   font-weight: 600;
 }
 
+/* Zoom Smart TV y botones exclusivos de modo TV */
+.tv-only-btn {
+  display: none !important;
+}
+
+html.tv-remote-mode .tv-only-btn {
+  display: inline-flex !important;
+}
+
+html.tv-zoom-lg {
+  font-size: 18px;
+}
+
+html.tv-zoom-xl {
+  font-size: 20px;
+}
+
+/* Temporizador de apagado y Cola interactiva en barra de audio */
+.sleep-btn {
+  width: auto !important;
+  min-width: 38px;
+  padding: 0 8px !important;
+  font-size: 0.82rem !important;
+  white-space: nowrap;
+}
+
+.audio-popover,
+.audio-queue-drawer {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 16px;
+  width: min(360px, calc(100vw - 24px));
+  background: rgba(15, 20, 32, 0.98);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.16));
+  border-radius: 16px;
+  padding: 12px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  z-index: 95;
+}
+
+.audio-popover.hidden,
+.audio-queue-drawer.hidden {
+  display: none;
+}
+
+.audio-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 0.9rem;
+}
+
+.sleep-options-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sleep-options-grid .btn-mini.active {
+  background: var(--accent, #6366f1);
+  color: #fff;
+  border-color: transparent;
+}
+
+.audio-queue-list {
+  max-height: 290px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.queue-drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.queue-drawer-row:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.queue-drawer-row.active {
+  background: rgba(99, 102, 241, 0.22);
+  border: 1px solid rgba(99, 102, 241, 0.5);
+}
+
+.queue-drawer-num {
+  width: 22px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.queue-drawer-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.queue-drawer-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queue-drawer-sub {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Mando a distancia en el móvil */
+.remote-ctrl-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  background: rgba(9, 11, 16, 0.96);
+  backdrop-filter: blur(18px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.remote-ctrl-overlay.hidden {
+  display: none;
+}
+
+.remote-ctrl-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bg-card, #121622);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: 22px;
+  padding: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+.remote-ctrl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.remote-now-box {
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+
+.remote-now-title {
+  font-weight: 700;
+  font-size: 1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remote-now-sub {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.remote-dpad-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  margin: 10px 0 14px;
+}
+
+.remote-secondary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+
 
