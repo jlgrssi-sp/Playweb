@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=12" />
+  <link rel="stylesheet" href="./styles.css?v=13" />
   <link rel="stylesheet" href="./mobile.css?v=7" />
 </head>
 <body>
@@ -434,9 +434,53 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-secondary" id="refreshPlaylistsBtn" title="Sincronizar listas">↻</button>
+              <button class="btn btn-ai" id="aiPlaylistBtn" title="Generar lista automáticamente con IA gratuita">✨ Crear con IA</button>
               <button class="btn btn-secondary" id="importYtBtn" title="Importar playlist de YouTube">📥 Importar YouTube</button>
               <button class="btn btn-primary" id="newPlaylistBtn">+ Nueva Lista</button>
             </div>
+          </div>
+
+          <div class="card-panel hidden" id="aiPlaylistPanel">
+            <form id="aiPlaylistForm" class="iptv-form" style="margin-top:0;">
+              <div class="form-row">
+                <label>Describe la lista que quieres crear con IA gratuita</label>
+                <textarea id="aiPlaylistPromptInput" rows="2" placeholder="Ej. Pop y rock español animado de los 80 y 90 para conducir por carretera..." required></textarea>
+                <div class="chips-bar" id="aiPromptChips" style="margin-bottom:0;margin-top:4px;">
+                  <button type="button" class="chip" data-prompt="Pop y rock español animado de los 80 y 90 para un viaje en coche">🚗 Viaje 80s/90s</button>
+                  <button type="button" class="chip" data-prompt="Éxitos actuales de pop latino, urbano y reguetón suave">🔥 Éxitos actuales</button>
+                  <button type="button" class="chip" data-prompt="Música Lo-Fi y chill instrumental relajante para estudiar o trabajar">☕ Lo-Fi relax</button>
+                  <button type="button" class="chip" data-prompt="Grandes clásicos del rock internacional legendario">🎸 Rock clásico</button>
+                  <button type="button" class="chip" data-prompt="Temazos alegres de fiesta española, rumba y verbena">💃 Fiesta española</button>
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>Nombre (opcional)</label>
+                  <input type="text" id="aiPlaylistNameInput" placeholder="La IA elige título si se deja vacío" />
+                </div>
+                <div class="form-row">
+                  <label>Número de canciones</label>
+                  <select id="aiPlaylistCountSelect" class="vis-select" style="width:100%;padding:10px 12px;">
+                    <option value="10">10 canciones</option>
+                    <option value="15" selected>15 canciones</option>
+                    <option value="20">20 canciones</option>
+                    <option value="30">30 canciones</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <label>Visibilidad</label>
+                <div class="segmented visibility-segmented" id="aiPlaylistVisTabs">
+                  <button type="button" class="seg-btn active" data-vis="private">🔒 Privada</button>
+                  <button type="button" class="seg-btn" data-vis="public">🌐 Pública</button>
+                  <button type="button" class="seg-btn" data-vis="shared">🤝 Compartida</button>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-ai" id="aiPlaylistSubmitBtn">✨ Generar lista gratis</button>
+                <button type="button" class="btn btn-secondary" id="cancelAiPlaylistBtn">Cancelar</button>
+              </div>
+            </form>
           </div>
 
           <div class="card-panel hidden" id="importYtPanel">
@@ -818,6 +862,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=19"></script>
+  <script type="module" src="./js/app.js?v=20"></script>
 </body>
 </html>

@@ -2129,6 +2129,283 @@ def resolve_youtube_audio_info(video_id):
     return None
 
 
+def _duration_to_seconds(dur_str):
+    parts = [p for p in str(dur_str or "").strip().split(":") if p.isdigit()]
+    if not parts:
+        return 0
+    total = 0
+    for p in parts:
+        total = total * 60 + int(p)
+    return total
+
+
+def _parse_ai_playlist_json(raw_text, prompt, target_count):
+    text = str(raw_text or "").strip()
+    if not text:
+        return None
+    # Extraer JSON aunque venga envuelto en bloque ```json
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            if isinstance(obj, dict):
+                songs = obj.get("songs") or obj.get("tracks") or obj.get("queries") or []
+                clean_songs = []
+                for s in songs:
+                    if isinstance(s, dict):
+                        artist = str(s.get("artist") or "").strip()
+                        song_t = str(s.get("title") or s.get("song") or "").strip()
+                        line = f"{artist} - {song_t}".strip(" -")
+                    else:
+                        line = str(s or "").strip()
+                    line = re.sub(r"^\d+[\.\)\-\s]+", "", line).strip()
+                    if len(line) >= 3 and line not in clean_songs:
+                        clean_songs.append(line)
+                if clean_songs:
+                    return {
+                        "title": str(obj.get("title") or obj.get("name") or "").strip()[:80],
+                        "description": str(obj.get("description") or "").strip()[:220],
+                        "songs": clean_songs[: max(target_count + 6, 15)],
+                    }
+        except Exception:
+            pass
+
+    # Respaldo por líneas ("1. Artista - Canción")
+    lines = []
+    for raw_line in text.splitlines():
+        line = re.sub(r"^\s*(?:\d+[\.\)\-:]|[-*•])\s*", "", raw_line).strip().strip('"')
+        if " - " in line and 5 <= len(line) <= 110 and not line.lower().startswith(("title", "description", "{", "}")):
+            if line not in lines:
+                lines.append(line)
+    if len(lines) >= 3:
+        return {"title": "", "description": "", "songs": lines[: max(target_count + 6, 15)]}
+    return None
+
+
+def _ask_free_ai_playlist(prompt, count):
+    ask_n = min(count + 5, 40)
+    sys_msg = (
+        "Eres un DJ y curador musical experto. Responde SOLO con JSON válido con las claves exactas: "
+        '{"title":"Título breve en español","description":"Descripción en 1 frase corta","songs":["Artista - Canción", ...]}. '
+        f"Propón exactamente {ask_n} canciones reales variadas y muy representativas que encajen con la petición del usuario, "
+        "en formato 'Artista - Título de la canción', sin recopilar mixes largos ni álbumes completos salvo que lo pida."
+    )
+    user_msg = f"Crea una lista musical para: {prompt}"
+
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    # 1) Groq (si está configurado en Render - capa gratuita rápida)
+    if groq_key:
+        try:
+            payload = json.dumps({
+                "model": "llama-3.1-8b-instant",
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": 0.8,
+                "response_format": {"type": "json_object"},
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.groq.com/openai/v1/chat/completions",
+                data=payload,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {groq_key}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12, context=SSL_CTX) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            content = data["choices"][0]["message"]["content"]
+            parsed = _parse_ai_playlist_json(content, prompt, count)
+            if parsed:
+                parsed["provider"] = "Groq Llama 3 (Gratis)"
+                return parsed
+        except Exception:
+            pass
+
+    # 2) Gemini (si está configurado GEMINI_API_KEY - capa gratuita)
+    if gemini_key:
+        try:
+            payload = json.dumps({
+                "contents": [{"parts": [{"text": f"{sys_msg}\n\n{user_msg}"}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.8},
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={urllib.parse.quote(gemini_key, safe='')}",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12, context=SSL_CTX) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            content = data["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = _parse_ai_playlist_json(content, prompt, count)
+            if parsed:
+                parsed["provider"] = "Gemini Flash (Gratis)"
+                return parsed
+        except Exception:
+            pass
+
+    # 3) IA pública gratuita sin clave (Pollinations AI)
+    try:
+        payload = json.dumps({
+            "model": "openai",
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": user_msg},
+            ],
+            "jsonMode": True,
+            "seed": int(time.time()) % 99999,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://text.pollinations.ai/openai",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "PlayWeb/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=14, context=SSL_CTX) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw)
+            content = (
+                data.get("choices", [{}])[0].get("message", {}).get("content")
+                if isinstance(data, dict) and "choices" in data
+                else raw
+            )
+        except Exception:
+            content = raw
+        parsed = _parse_ai_playlist_json(content, prompt, count)
+        if parsed:
+            parsed["provider"] = "IA Gratuita (Pollinations)"
+            return parsed
+    except Exception:
+        pass
+
+    return None
+
+
+def generate_ai_playlist(prompt, count=15):
+    clean_prompt = re.sub(r"\s+", " ", str(prompt or "").strip())[:500]
+    if len(clean_prompt) < 3:
+        raise ValueError("Describe brevemente qué tipo de música o lista quieres (mínimo 3 caracteres).")
+    try:
+        target_count = max(5, min(35, int(count or 15)))
+    except Exception:
+        target_count = 15
+
+    allow_long = any(
+        w in clean_prompt.lower()
+        for w in ("mix", "sesion", "sesión", "dj", "concierto", "live", "lofi", "lo-fi", "estudiar", "dormir", "relaj", "ambient")
+    )
+
+    ai_plan = _ask_free_ai_playlist(clean_prompt, target_count)
+    if ai_plan:
+        title = ai_plan.get("title") or clean_prompt[:48]
+        desc = ai_plan.get("description") or f"Lista creada con IA: {clean_prompt[:120]}"
+        queries = list(ai_plan.get("songs") or [])
+        provider = ai_plan.get("provider") or "IA Gratuita"
+    else:
+        title = clean_prompt[:48].capitalize()
+        desc = f"Selección automática: {clean_prompt[:120]}"
+        queries = [
+            clean_prompt,
+            f"{clean_prompt} éxitos",
+            f"{clean_prompt} mejores canciones",
+        ]
+        provider = "Búsqueda inteligente"
+
+    def _search_one(q):
+        try:
+            return search_youtube(q, mode="music").get("results") or []
+        except Exception:
+            return []
+
+    pools = []
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for res_list in ex.map(_search_one, queries[:30]):
+            if res_list:
+                pools.append(res_list)
+
+    # Si faltan resultados, ampliar con búsquedas directas del prompt
+    if len(pools) < target_count:
+        extra_queries = [f"{clean_prompt} top canciones", f"{clean_prompt} playlist"]
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            for res_list in ex.map(_search_one, extra_queries):
+                if res_list:
+                    pools.append(res_list)
+
+    items = []
+    seen_ids = set()
+    seen_titles = set()
+
+    def _pick_from(pool):
+        # Primera pasada respetando duración estándar de canción suelta; segunda pasada acepta cualquiera
+        for enforce_dur in (not allow_long, False):
+            for r in pool:
+                vid = (r.get("videoId") or "").strip()
+                if not vid or vid in seen_ids:
+                    continue
+                t_norm = re.sub(r"[^a-z0-9]", "", (r.get("title") or "").lower())[:40]
+                if t_norm and t_norm in seen_titles:
+                    continue
+                secs = _duration_to_seconds(r.get("duration"))
+                if enforce_dur and secs > 600:
+                    continue
+                seen_ids.add(vid)
+                if t_norm:
+                    seen_titles.add(t_norm)
+                return {
+                    "id": vid,
+                    "videoId": vid,
+                    "title": (r.get("title") or "Sin título").strip()[:180],
+                    "channel": (r.get("channel") or "YouTube").strip()[:120],
+                    "duration": str(r.get("duration") or ""),
+                    "thumbnail": str(r.get("thumbnail") or ""),
+                    "audioOnly": True,
+                }
+        return None
+
+    # Pasada 1: mejor canción por cada sugerencia de la IA
+    for pool in pools:
+        if len(items) >= target_count:
+            break
+        picked = _pick_from(pool)
+        if picked:
+            items.append(picked)
+
+    # Pasada 2: rellenar si aún faltan hasta target_count
+    while len(items) < target_count:
+        added_any = False
+        for pool in pools:
+            if len(items) >= target_count:
+                break
+            picked = _pick_from(pool)
+            if picked:
+                items.append(picked)
+                added_any = True
+        if not added_any:
+            break
+
+    if not items:
+        raise ValueError("No se encontraron canciones reales para esa descripción. Prueba con otros términos o artistas.")
+
+    try:
+        prewarm_youtube_tracks([it["videoId"] for it in items[:3]], include_hls=False)
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "title": title,
+        "description": desc,
+        "provider": provider,
+        "items": items,
+    }
+
+
 def prewarm_youtube_tracks(video_ids, include_hls=False):
     """Pre-resuelve en segundo plano los siguientes temas de la lista para transiciones casi instantáneas."""
     clean_ids = []
@@ -2687,6 +2964,21 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo importar la lista de YouTube: {e}"})
+
+        if path == "/api/playlists/generate-ai":
+            client_ip = (self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
+            if not _check_rate_limit("ai_playlist", client_ip, max_requests=12, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas peticiones de IA seguidas. Espera un minuto."})
+            try:
+                body = self.read_json_body()
+                prompt = (body.get("prompt") or "").strip()
+                count = body.get("count", 15)
+                data = generate_ai_playlist(prompt, count=count)
+                return self.send_json(200, data)
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo generar la lista con IA: {e}"})
 
         if path == "/api/sync/claim":
             try:

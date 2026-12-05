@@ -126,6 +126,7 @@ let playlists = [];
 let activeFilter = "all"; // "all" | "private" | "public" | "shared"
 let newFormVisibility = "private";
 let importYtVisibility = "private";
+let aiPlaylistVisibility = "private";
 let selectedPlaylistId = null;
 let pendingShareUrl = "";
 let pendingTrackForModal = null;
@@ -137,6 +138,16 @@ const els = {
   syncStatus: document.getElementById("playlistsSyncStatus"),
   cloudAlert: document.getElementById("playlistsCloudAlert"),
   refreshBtn: document.getElementById("refreshPlaylistsBtn"),
+  aiBtn: document.getElementById("aiPlaylistBtn"),
+  aiPanel: document.getElementById("aiPlaylistPanel"),
+  aiForm: document.getElementById("aiPlaylistForm"),
+  aiPromptInput: document.getElementById("aiPlaylistPromptInput"),
+  aiPromptChips: document.getElementById("aiPromptChips"),
+  aiNameInput: document.getElementById("aiPlaylistNameInput"),
+  aiCountSelect: document.getElementById("aiPlaylistCountSelect"),
+  aiVisTabs: document.getElementById("aiPlaylistVisTabs"),
+  aiSubmitBtn: document.getElementById("aiPlaylistSubmitBtn"),
+  cancelAiBtn: document.getElementById("cancelAiPlaylistBtn"),
   importYtBtn: document.getElementById("importYtBtn"),
   importYtPanel: document.getElementById("importYtPanel"),
   importYtForm: document.getElementById("importYtForm"),
@@ -416,6 +427,8 @@ export async function initPlaylists(appCtx) {
   ctx = appCtx;
 
   els.newBtn.addEventListener("click", () => {
+    if (els.aiPanel) els.aiPanel.classList.add("hidden");
+    if (els.importYtPanel) els.importYtPanel.classList.add("hidden");
     els.formPanel.classList.remove("hidden");
     els.nameInput.focus();
   });
@@ -427,10 +440,57 @@ export async function initPlaylists(appCtx) {
     });
   }
 
+  // Crear lista automática con IA gratuita
+  if (els.aiBtn && els.aiPanel) {
+    els.aiBtn.addEventListener("click", () => {
+      els.formPanel.classList.add("hidden");
+      if (els.importYtPanel) els.importYtPanel.classList.add("hidden");
+      els.aiPanel.classList.toggle("hidden");
+      if (!els.aiPanel.classList.contains("hidden") && els.aiPromptInput) {
+        els.aiPromptInput.focus();
+      }
+    });
+  }
+  if (els.cancelAiBtn && els.aiPanel) {
+    els.cancelAiBtn.addEventListener("click", () => {
+      els.aiPanel.classList.add("hidden");
+      els.aiForm?.reset();
+    });
+  }
+  if (els.aiPromptChips && els.aiPromptInput) {
+    els.aiPromptChips.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-prompt]");
+      if (!chip) return;
+      els.aiPromptInput.value = chip.dataset.prompt || "";
+      els.aiPromptInput.focus();
+    });
+  }
+  if (els.aiVisTabs) {
+    els.aiVisTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-vis]");
+      if (!btn) return;
+      aiPlaylistVisibility = btn.dataset.vis || "private";
+      els.aiVisTabs.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+    });
+  }
+  if (els.aiForm) {
+    els.aiForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const prompt = (els.aiPromptInput?.value || "").trim();
+      const customName = (els.aiNameInput?.value || "").trim();
+      const count = parseInt(els.aiCountSelect?.value || "15", 10) || 15;
+      if (!prompt) return;
+      await generateAiPlaylistAsNew(prompt, customName, count, aiPlaylistVisibility);
+    });
+  }
+
   // Importar playlist desde YouTube
   if (els.importYtBtn && els.importYtPanel) {
     els.importYtBtn.addEventListener("click", () => {
       els.formPanel.classList.add("hidden");
+      if (els.aiPanel) els.aiPanel.classList.add("hidden");
       els.importYtPanel.classList.toggle("hidden");
       if (!els.importYtPanel.classList.contains("hidden") && els.importYtUrlInput) {
         els.importYtUrlInput.focus();
@@ -869,6 +929,42 @@ export async function openPlaylistById(playlistId) {
   inlineSearchResults = [];
   renderPlaylists();
   return true;
+}
+
+async function generateAiPlaylistAsNew(prompt, customName, count, visibility) {
+  if (els.aiSubmitBtn) {
+    els.aiSubmitBtn.disabled = true;
+    els.aiSubmitBtn.textContent = "🤖 Creando lista con IA...";
+  }
+  ctx.toast("✨ La IA está eligiendo canciones...");
+  try {
+    const res = await fetch("/api/playlists/generate-ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, count }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const plName = customName || data.title || prompt.slice(0, 48);
+    const created = await createPlaylist(plName, data.description || prompt, visibility, data.items);
+    if (created) {
+      els.aiForm?.reset();
+      els.aiPanel?.classList.add("hidden");
+      selectedPlaylistId = created.id;
+      inlineSearchQuery = "";
+      inlineSearchResults = [];
+      renderPlaylists();
+      ctx.toast(`✨ Lista "${created.name}" creada (${data.items.length} canciones · ${data.provider || "IA"})`);
+    }
+  } catch (err) {
+    ctx.toast(`Error creando lista con IA: ${err.message}`);
+  } finally {
+    if (els.aiSubmitBtn) {
+      els.aiSubmitBtn.disabled = false;
+      els.aiSubmitBtn.textContent = "✨ Generar lista gratis";
+    }
+  }
 }
 
 async function importYoutubePlaylistAsNew(url, customName, visibility) {

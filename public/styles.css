@@ -1721,9 +1721,27 @@ button, input, select, textarea {
 
 #view-playlists.in-playlist-detail > .view-header,
 #view-playlists.in-playlist-detail > .playlists-filter-bar,
+#view-playlists.in-playlist-detail > #aiPlaylistPanel,
 #view-playlists.in-playlist-detail > #importYtPanel,
 #view-playlists.in-playlist-detail > #newPlaylistFormPanel {
   display: none !important;
+}
+
+.btn-ai {
+  background: linear-gradient(135deg, #6366f1, #a855f7, #ec4899);
+  border: 1px solid rgba(196, 181, 253, 0.35);
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(168, 85, 247, 0.28);
+}
+
+.btn-ai:hover:not(:disabled) {
+  filter: brightness(1.09);
+  transform: translateY(-1px);
+}
+
+.btn-ai:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .playlist-detail {
