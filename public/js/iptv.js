@@ -1,6 +1,9 @@
 import { playVideo } from "./player.js?v=5";
+import { renderEpgHtml } from "./tv.js?v=6";
 
 const IPTV_PROFILES_KEY = "playweb_iptv_profiles_v1";
+const iptvEpgMap = new Map(); // stream_id -> { now, next }
+let iptvEpgInFlight = false;
 
 function loadStoredProfiles() {
   try {
@@ -15,6 +18,9 @@ function loadStoredProfiles() {
 function saveStoredProfiles(list) {
   try {
     localStorage.setItem(IPTV_PROFILES_KEY, JSON.stringify(list));
+    if (ctx && typeof ctx.onLocalDataChanged === "function") {
+      ctx.onLocalDataChanged();
+    }
   } catch (_) {}
 }
 
@@ -329,6 +335,7 @@ async function connectProfile(profile) {
 
   els.setupPanel.classList.add("hidden");
   els.workspace.classList.remove("hidden");
+  iptvEpgMap.clear();
   els.activeName.textContent = `📡 ${profile.name}`;
   els.accountMeta.textContent = "Conectando...";
 
@@ -457,7 +464,47 @@ function renderCategories() {
   };
 }
 
-function renderIptvItems() {
+async function loadVisibleIptvEpg(visibleItems) {
+  if (
+    iptvEpgInFlight ||
+    !activeProfile ||
+    activeProfile.mode !== "xtream" ||
+    currentSection !== "live"
+  ) {
+    return;
+  }
+  const missingIds = [];
+  for (const it of visibleItems.slice(0, 24)) {
+    const sid = it.stream_id !== undefined ? String(it.stream_id) : "";
+    if (sid && !iptvEpgMap.has(sid)) missingIds.push(sid);
+  }
+  if (!missingIds.length) return;
+  iptvEpgInFlight = true;
+  try {
+    const res = await fetch("/api/iptv/epg", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        serverUrl: activeProfile.serverUrl,
+        username: activeProfile.username,
+        password: activeProfile.password,
+        streamIds: missingIds,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.epg) {
+      for (const sid of missingIds) {
+        iptvEpgMap.set(sid, data.epg[sid] || null);
+      }
+      renderIptvItems({ skipEpgFetch: true });
+    }
+  } catch (_) {
+  } finally {
+    iptvEpgInFlight = false;
+  }
+}
+
+function renderIptvItems({ skipEpgFetch = false } = {}) {
   const bucket = state[currentSection];
   const filtered = (bucket.items || []).filter((item) => {
     if (currentCatId !== "all" && String(item.category_id) !== String(currentCatId)) return false;
@@ -495,12 +542,17 @@ function renderIptvItems() {
           `;
         }
 
+        const sid = item.stream_id !== undefined ? String(item.stream_id) : "";
+        const epgEntry = sid ? iptvEpgMap.get(sid) : null;
+        const epgHtml = epgEntry ? renderEpgHtml(epgEntry, ctx.escapeHtml) : "";
+
         return `
           <div class="media-card" data-idx="${idx}">
             <div class="tv-card-logo">
               ${img ? `<img src="${ctx.escapeHtml(img)}" loading="lazy" alt="" onerror="this.outerHTML='<div class=tv-placeholder>TV</div>'" />` : `<div class="tv-placeholder">${ctx.escapeHtml(title.slice(0, 3).toUpperCase())}</div>`}
             </div>
             <div class="card-title">${ctx.escapeHtml(title)}</div>
+            ${epgHtml}
           </div>
         `;
       })
@@ -508,6 +560,10 @@ function renderIptvItems() {
     (filtered.length > renderLimit
       ? `<div class="empty-state" style="padding:18px;"><button class="btn btn-secondary" id="iptvLoadMoreBtn">Mostrar más (${filtered.length - renderLimit} restantes)</button></div>`
       : "");
+
+  if (!skipEpgFetch && currentSection === "live" && activeProfile?.mode === "xtream") {
+    loadVisibleIptvEpg(slice);
+  }
 
   const moreBtn = document.getElementById("iptvLoadMoreBtn");
   if (moreBtn) {

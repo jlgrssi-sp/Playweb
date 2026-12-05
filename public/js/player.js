@@ -1,4 +1,4 @@
-import { updateMediaSession, clearMediaSession } from "./mobile.js?v=1";
+import { updateMediaSession, clearMediaSession } from "./mobile.js?v=2";
 
 // Motor universal de reproducción:
 // - Radio en directo (MP3/AAC/HLS)

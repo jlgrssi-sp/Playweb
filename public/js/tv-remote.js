@@ -1,0 +1,293 @@
+// Modo Smart TV: navegación espacial con mando a distancia (D-pad / flechas, OK, Atrás, teclas multimedia)
+
+const TV_MODE_KEY = "playweb_tv_mode_v1";
+
+export function isSmartTvUserAgent() {
+  const ua = navigator.userAgent || "";
+  return /Tizen|SMART-TV|SmartTV|SamsungBrowser.*TV|Web0S|webOS|NetCast|HbbTV|VIDAA|Hisense|BRAVIA|AppleTV|FireTV|CrKey/i.test(ua);
+}
+
+export function isTvModeEnabled() {
+  try {
+    const saved = localStorage.getItem(TV_MODE_KEY);
+    if (saved === "1") return true;
+    if (saved === "0") return false;
+  } catch (_) {}
+  return isSmartTvUserAgent();
+}
+
+function applyTvModeClasses(enabled) {
+  document.documentElement.classList.toggle("tv-remote-mode", enabled);
+  if (enabled) {
+    document.documentElement.classList.add("is-smart-tv");
+  } else if (!isSmartTvUserAgent()) {
+    document.documentElement.classList.remove("is-smart-tv");
+  }
+  const btns = [
+    document.getElementById("tvModeToggleSidebar"),
+    document.getElementById("tvModeToggleTop"),
+  ];
+  btns.forEach((btn) => {
+    if (!btn) return;
+    btn.classList.toggle("active", enabled);
+    btn.setAttribute("aria-pressed", String(enabled));
+    if (btn.id === "tvModeToggleSidebar") {
+      btn.textContent = enabled ? "📺 Modo TV: Activado" : "📺 Modo Smart TV";
+    }
+  });
+}
+
+function isVisible(el) {
+  if (!el) return false;
+  if (el.disabled || el.getAttribute("aria-hidden") === "true") return false;
+  const style = window.getComputedStyle(el);
+  if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 4 && rect.height > 4;
+}
+
+function getActiveScopeRoot() {
+  // 1) Si hay un modal abierto, navegar solo dentro del modal
+  const openModal = Array.from(document.querySelectorAll(".modal-backdrop")).find(
+    (m) => !m.classList.contains("hidden") && isVisible(m)
+  );
+  if (openModal) return openModal;
+
+  // 2) Si el reproductor de vídeo está abierto a pantalla completa
+  const videoOverlay = document.getElementById("videoOverlay");
+  if (videoOverlay && !videoOverlay.classList.contains("hidden") && !videoOverlay.classList.contains("minimized")) {
+    return videoOverlay;
+  }
+
+  return document.body;
+}
+
+function getFocusableElements() {
+  const root = getActiveScopeRoot();
+  const selector = [
+    ".nav-item",
+    ".media-card",
+    ".quick-card",
+    ".mobile-lib-card",
+    ".song-row",
+    ".iptv-cat-btn",
+    ".episode-row",
+    ".modal-playlist-item",
+    "button:not([disabled])",
+    "a[href]",
+    "input:not([type='hidden'])",
+    "select",
+    "textarea",
+  ].join(",");
+
+  const seen = new Set();
+  const list = [];
+  for (const el of root.querySelectorAll(selector)) {
+    if (seen.has(el)) continue;
+    // Ignorar botones internos dentro de un song-row o media-card solo si queremos enfocar también botones?
+    // Permitimos enfocar tanto la tarjeta como botones de acción visibles.
+    if (root === document.body) {
+      const view = el.closest(".view");
+      if (view && !view.classList.contains("active")) continue;
+      if (el.closest(".modal-backdrop.hidden")) continue;
+      if (el.closest(".audio-bar.hidden")) continue;
+      if (el.closest(".video-player-overlay.hidden")) continue;
+    }
+    if (!isVisible(el)) continue;
+    if (!el.hasAttribute("tabindex") && !["BUTTON", "A", "INPUT", "SELECT", "TEXTAREA"].includes(el.tagName)) {
+      el.setAttribute("tabindex", "0");
+    }
+    seen.add(el);
+    list.push(el);
+  }
+  return list;
+}
+
+function moveFocusInDirection(direction) {
+  const candidates = getFocusableElements();
+  if (!candidates.length) return;
+
+  const current = document.activeElement;
+  if (!current || !candidates.includes(current)) {
+    candidates[0].focus();
+    candidates[0].scrollIntoView({ block: "nearest", inline: "nearest" });
+    return;
+  }
+
+  const curRect = current.getBoundingClientRect();
+  const cx = curRect.left + curRect.width / 2;
+  const cy = curRect.top + curRect.height / 2;
+
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const el of candidates) {
+    if (el === current) continue;
+    // Evitar saltar de un contenedor padre a su propio hijo inmediato con flecha lateral salvo si es el único
+    const r = el.getBoundingClientRect();
+    const ex = r.left + r.width / 2;
+    const ey = r.top + r.height / 2;
+    const dx = ex - cx;
+    const dy = ey - cy;
+
+    let valid = false;
+    let primary = 0;
+    let secondary = 0;
+
+    if (direction === "right" && dx > 8) {
+      valid = true;
+      primary = dx;
+      secondary = Math.abs(dy);
+    } else if (direction === "left" && dx < -8) {
+      valid = true;
+      primary = -dx;
+      secondary = Math.abs(dy);
+    } else if (direction === "down" && dy > 8) {
+      valid = true;
+      primary = dy;
+      secondary = Math.abs(dx);
+    } else if (direction === "up" && dy < -8) {
+      valid = true;
+      primary = -dy;
+      secondary = Math.abs(dx);
+    }
+
+    if (!valid) continue;
+
+    // Penalizar desalineación perpendicular para mantener filas/columnas naturales
+    const score = primary + secondary * 2.2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+
+  if (best) {
+    best.focus();
+    best.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
+function handleBackKey() {
+  // 1) Cerrar modal abierto
+  const openModal = Array.from(document.querySelectorAll(".modal-backdrop")).find(
+    (m) => !m.classList.contains("hidden")
+  );
+  if (openModal) {
+    const closeBtn = openModal.querySelector(".modal-header .icon-btn");
+    if (closeBtn) closeBtn.click();
+    else openModal.classList.add("hidden");
+    return true;
+  }
+
+  // 2) Minimizar o cerrar reproductor de vídeo si está expandido
+  const videoOverlay = document.getElementById("videoOverlay");
+  if (videoOverlay && !videoOverlay.classList.contains("hidden") && !videoOverlay.classList.contains("minimized")) {
+    const closeBtn = document.getElementById("videoCloseBtn");
+    if (closeBtn) closeBtn.click();
+    return true;
+  }
+
+  // 3) Volver atrás en detalle de lista o detalle de serie IPTV
+  const plBack = document.getElementById("plBackBtn");
+  const plDetail = document.getElementById("playlistDetail");
+  if (plBack && plDetail && !plDetail.classList.contains("hidden")) {
+    plBack.click();
+    return true;
+  }
+
+  const seriesBack = document.getElementById("backToSeriesBtn");
+  const seriesDetail = document.getElementById("iptvSeriesDetail");
+  if (seriesBack && seriesDetail && !seriesDetail.classList.contains("hidden")) {
+    seriesBack.click();
+    return true;
+  }
+
+  return false;
+}
+
+export function initTvRemote({ toast } = {}) {
+  let enabled = isTvModeEnabled();
+  applyTvModeClasses(enabled);
+
+  const toggle = () => {
+    enabled = !enabled;
+    try {
+      localStorage.setItem(TV_MODE_KEY, enabled ? "1" : "0");
+    } catch (_) {}
+    applyTvModeClasses(enabled);
+    if (enabled) {
+      const activeNav = document.querySelector(".nav-item.active") || document.querySelector(".nav-item");
+      if (activeNav) activeNav.focus();
+    }
+    if (toast) {
+      toast(enabled ? "📺 Modo Smart TV activado (usa las flechas y OK del mando)" : "Modo Smart TV desactivado");
+    }
+  };
+
+  const sbBtn = document.getElementById("tvModeToggleSidebar");
+  const topBtn = document.getElementById("tvModeToggleTop");
+  if (sbBtn) sbBtn.addEventListener("click", toggle);
+  if (topBtn) topBtn.addEventListener("click", toggle);
+
+  document.addEventListener("keydown", (e) => {
+    // Teclas multimedia hardware (mando TV o teclado)
+    if (e.key === "MediaPlayPause") {
+      const btn = document.getElementById("audioPlayPauseBtn");
+      if (btn) btn.click();
+      return;
+    }
+    if (e.key === "MediaTrackNext") {
+      const btn = document.getElementById("audioNextBtn");
+      if (btn && !btn.classList.contains("hidden")) btn.click();
+      return;
+    }
+    if (e.key === "MediaTrackPrevious") {
+      const btn = document.getElementById("audioPrevBtn");
+      if (btn && !btn.classList.contains("hidden")) btn.click();
+      return;
+    }
+
+    if (!enabled) return;
+
+    const active = document.activeElement;
+    const tag = active ? active.tagName.toUpperCase() : "";
+    const inTextField = tag === "INPUT" || tag === "TEXTAREA";
+
+    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      // Permitir mover cursor dentro de un input con izquierda/derecha
+      if (inTextField && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
+      if (tag === "SELECT" && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
+      e.preventDefault();
+      moveFocusInDirection(e.key.replace("Arrow", "").toLowerCase());
+      return;
+    }
+
+    if (e.key === "Enter" || e.keyCode === 13) {
+      if (active && !inTextField && tag !== "SELECT" && tag !== "BUTTON" && tag !== "A") {
+        e.preventDefault();
+        active.click();
+      }
+      return;
+    }
+
+    if (
+      e.key === "Escape" ||
+      e.key === "XF86Back" ||
+      e.key === "GoBack" ||
+      e.key === "BrowserBack" ||
+      e.keyCode === 10009 ||
+      e.keyCode === 461 ||
+      (e.key === "Backspace" && !inTextField)
+    ) {
+      if (handleBackKey()) {
+        e.preventDefault();
+      }
+    }
+  });
+
+  return {
+    isEnabled: () => enabled,
+    toggle,
+  };
+}

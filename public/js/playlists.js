@@ -1,9 +1,10 @@
 import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=5";
+import { getEffectiveOwnerToken } from "./sync.js?v=1";
+import { renderQrSvg } from "./mobile.js?v=2";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
 const OWNED_PUBLIC_MIRROR_KEY = "playweb_owned_public_mirror_v1";
 const PUBLIC_CACHE_KEY = "playweb_public_cache_v1";
-const CLIENT_ID_KEY = "playweb_client_id_v1";
 
 const VIS_HINTS = {
   private: "Solo visible en este dispositivo.",
@@ -12,19 +13,7 @@ const VIS_HINTS = {
 };
 
 function getClientId() {
-  try {
-    let id = localStorage.getItem(CLIENT_ID_KEY);
-    if (!id) {
-      id =
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `cli_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-      localStorage.setItem(CLIENT_ID_KEY, id);
-    }
-    return id;
-  } catch {
-    return "anon_client";
-  }
+  return getEffectiveOwnerToken();
 }
 
 function getVisibility(pl) {
@@ -61,10 +50,13 @@ function loadStoredPlaylists() {
   }
 }
 
-function saveStoredPlaylists(list) {
+function saveStoredPlaylists(list, notifySync = true) {
   try {
     const clean = list.map(({ isPublic, isShared, isOwner, canAddItems, visibility, ...rest }) => rest);
     localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(clean));
+    if (notifySync && ctx && typeof ctx.onLocalDataChanged === "function") {
+      ctx.onLocalDataChanged();
+    }
   } catch (_) {}
 }
 
@@ -116,7 +108,9 @@ let publicPlaylists = [];
 let playlists = [];
 let activeFilter = "all"; // "all" | "private" | "public" | "shared"
 let newFormVisibility = "private";
+let importYtVisibility = "private";
 let selectedPlaylistId = null;
+let pendingShareUrl = "";
 let pendingTrackForModal = null;
 let inlineSearchQuery = "";
 let inlineSearchResults = [];
@@ -125,6 +119,14 @@ const els = {
   countBadge: document.getElementById("playlistCountBadge"),
   syncStatus: document.getElementById("playlistsSyncStatus"),
   refreshBtn: document.getElementById("refreshPlaylistsBtn"),
+  importYtBtn: document.getElementById("importYtBtn"),
+  importYtPanel: document.getElementById("importYtPanel"),
+  importYtForm: document.getElementById("importYtForm"),
+  importYtUrlInput: document.getElementById("importYtUrlInput"),
+  importYtNameInput: document.getElementById("importYtNameInput"),
+  importYtVisTabs: document.getElementById("importYtVisTabs"),
+  importYtSubmitBtn: document.getElementById("importYtSubmitBtn"),
+  cancelImportYtBtn: document.getElementById("cancelImportYtBtn"),
   newBtn: document.getElementById("newPlaylistBtn"),
   formPanel: document.getElementById("newPlaylistFormPanel"),
   form: document.getElementById("newPlaylistForm"),
@@ -136,6 +138,16 @@ const els = {
   filterTabs: document.getElementById("playlistsFilterTabs"),
   grid: document.getElementById("playlistsGrid"),
   detail: document.getElementById("playlistDetail"),
+
+  // Modal compartir lista QR
+  shareModal: document.getElementById("sharePlaylistModal"),
+  closeShareModalBtn: document.getElementById("closeSharePlaylistModalBtn"),
+  shareModalTitle: document.getElementById("sharePlaylistModalTitle"),
+  shareModalDesc: document.getElementById("sharePlaylistModalDesc"),
+  shareQrContainer: document.getElementById("sharePlaylistQrContainer"),
+  shareUrlText: document.getElementById("sharePlaylistUrlText"),
+  copyShareUrlBtn: document.getElementById("copySharePlaylistUrlBtn"),
+  nativeShareBtn: document.getElementById("nativeSharePlaylistBtn"),
 
   // Modal añadir a lista
   modal: document.getElementById("addToPlaylistModal"),
@@ -304,6 +316,72 @@ export async function initPlaylists(appCtx) {
     els.refreshBtn.addEventListener("click", async () => {
       await fetchPlaylists({ silent: false, force: true });
       ctx.toast("Listas sincronizadas con el servidor");
+    });
+  }
+
+  // Importar playlist desde YouTube
+  if (els.importYtBtn && els.importYtPanel) {
+    els.importYtBtn.addEventListener("click", () => {
+      els.formPanel.classList.add("hidden");
+      els.importYtPanel.classList.toggle("hidden");
+      if (!els.importYtPanel.classList.contains("hidden") && els.importYtUrlInput) {
+        els.importYtUrlInput.focus();
+      }
+    });
+  }
+  if (els.cancelImportYtBtn && els.importYtPanel) {
+    els.cancelImportYtBtn.addEventListener("click", () => {
+      els.importYtPanel.classList.add("hidden");
+      els.importYtForm?.reset();
+    });
+  }
+  if (els.importYtVisTabs) {
+    els.importYtVisTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-vis]");
+      if (!btn) return;
+      importYtVisibility = btn.dataset.vis || "private";
+      els.importYtVisTabs.querySelectorAll(".seg-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+    });
+  }
+  if (els.importYtForm) {
+    els.importYtForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = (els.importYtUrlInput?.value || "").trim();
+      const customName = (els.importYtNameInput?.value || "").trim();
+      if (!url) return;
+      await importYoutubePlaylistAsNew(url, customName, importYtVisibility);
+    });
+  }
+
+  // Modal compartir lista (QR + enlace)
+  if (els.closeShareModalBtn && els.shareModal) {
+    els.closeShareModalBtn.addEventListener("click", () => els.shareModal.classList.add("hidden"));
+    els.shareModal.addEventListener("click", (e) => {
+      if (e.target === els.shareModal) els.shareModal.classList.add("hidden");
+    });
+  }
+  if (els.copyShareUrlBtn) {
+    els.copyShareUrlBtn.addEventListener("click", async () => {
+      if (!pendingShareUrl) return;
+      try {
+        await navigator.clipboard.writeText(pendingShareUrl);
+        ctx.toast("Enlace de la lista copiado");
+      } catch {
+        ctx.toast(pendingShareUrl);
+      }
+    });
+  }
+  if (els.nativeShareBtn) {
+    els.nativeShareBtn.addEventListener("click", async () => {
+      if (!pendingShareUrl || !navigator.share) return;
+      try {
+        await navigator.share({
+          title: els.shareModalTitle?.textContent || "Lista PlayWeb",
+          url: pendingShareUrl,
+        });
+      } catch (_) {}
     });
   }
 
@@ -528,7 +606,154 @@ function updateBadge() {
   }
 }
 
-async function createPlaylist(name, description, visibility = "private") {
+function buildSharePlaylistUrl(playlistId) {
+  return `${window.location.origin}${window.location.pathname}?view=playlists&playlist=${encodeURIComponent(playlistId)}`;
+}
+
+function openSharePlaylistModal(pl) {
+  if (!els.shareModal || !pl) return;
+  const vis = getVisibility(pl);
+  const url = buildSharePlaylistUrl(pl.id);
+  pendingShareUrl = url;
+  if (els.shareModalTitle) {
+    els.shareModalTitle.textContent = `📲 Compartir "${pl.name}"`;
+  }
+  if (els.shareModalDesc) {
+    els.shareModalDesc.textContent =
+      vis === "shared"
+        ? "Modo Fiesta: cualquier persona que escanee este QR podrá escuchar esta lista y añadir canciones desde su móvil."
+        : "Escanea este código QR o envía el enlace para abrir y escuchar esta lista pública en otro dispositivo.";
+  }
+  if (els.shareUrlText) {
+    els.shareUrlText.textContent = url;
+  }
+  if (els.shareQrContainer) {
+    try {
+      els.shareQrContainer.innerHTML = renderQrSvg(url, 220);
+    } catch {
+      els.shareQrContainer.innerHTML = `<div style="padding:14px;color:#090b10;font-size:0.82rem;">Usa el enlace de abajo para compartir esta lista.</div>`;
+    }
+  }
+  if (els.nativeShareBtn) {
+    els.nativeShareBtn.classList.toggle("hidden", typeof navigator.share !== "function");
+  }
+  els.shareModal.classList.remove("hidden");
+}
+
+export async function openPlaylistById(playlistId) {
+  if (!playlistId) return false;
+  await fetchPlaylists({ force: true });
+  const target = playlists.find((p) => p.id === playlistId);
+  if (!target) {
+    ctx.toast("Lista compartida no encontrada o aún no disponible");
+    return false;
+  }
+  selectedPlaylistId = target.id;
+  inlineSearchQuery = "";
+  inlineSearchResults = [];
+  renderPlaylists();
+  return true;
+}
+
+async function importYoutubePlaylistAsNew(url, customName, visibility) {
+  if (els.importYtSubmitBtn) {
+    els.importYtSubmitBtn.disabled = true;
+    els.importYtSubmitBtn.textContent = "Importando...";
+  }
+  try {
+    const res = await fetch("/api/playlists/import-youtube", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const plName = customName || data.title || "Lista importada";
+    const created = await createPlaylist(plName, `Importada de YouTube (${data.items.length} canciones)`, visibility, data.items);
+    if (created) {
+      els.importYtForm?.reset();
+      els.importYtPanel?.classList.add("hidden");
+      selectedPlaylistId = created.id;
+      renderPlaylists();
+      ctx.toast(`📥 Importadas ${data.items.length} canciones en "${created.name}"`);
+    }
+  } catch (err) {
+    ctx.toast(`Error importando lista: ${err.message}`);
+  } finally {
+    if (els.importYtSubmitBtn) {
+      els.importYtSubmitBtn.disabled = false;
+      els.importYtSubmitBtn.textContent = "📥 Importar canciones";
+    }
+  }
+}
+
+async function importYoutubeIntoExistingPlaylist(playlistId, url) {
+  const target = playlists.find((p) => p.id === playlistId);
+  if (!target) return;
+  const vis = getVisibility(target);
+  const canAdd = Boolean(target.isOwner || vis === "shared");
+  if (!canAdd) {
+    ctx.toast("No tienes permisos para añadir canciones a esta lista");
+    return;
+  }
+  ctx.toast("Importando canciones de YouTube...");
+  const res = await fetch("/api/playlists/import-youtube", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+  const imported = data.items || [];
+  let addedCount = 0;
+
+  if (vis === "private") {
+    if (!Array.isArray(target.items)) target.items = [];
+    for (const item of imported) {
+      if (!target.items.some((i) => i.videoId && i.videoId === item.videoId)) {
+        target.items.push(item);
+        addedCount++;
+      }
+    }
+    saveStoredPlaylists(privatePlaylists);
+    rebuildCombinedPlaylists();
+    syncActivePlaylistQueue(target.id, target.items);
+    updateBadge();
+    renderPlaylists();
+  } else if (target.isOwner) {
+    if (!Array.isArray(target.items)) target.items = [];
+    for (const item of imported) {
+      if (!target.items.some((i) => i.videoId && i.videoId === item.videoId)) {
+        target.items.push(item);
+        addedCount++;
+      }
+    }
+    await persistOwnedPlaylist(target);
+    updateBadge();
+    renderPlaylists();
+  } else {
+    // Lista compartida donde somos colaboradores: añadir pista a pista vía /items
+    const existingIds = new Set((target.items || []).map((i) => i.videoId));
+    for (const item of imported) {
+      if (item.videoId && existingIds.has(item.videoId)) continue;
+      const saved = await apiAddTrackToSharedPlaylist(target.id, item);
+      const idx = publicPlaylists.findIndex((p) => p.id === target.id);
+      if (idx >= 0) publicPlaylists[idx] = saved;
+      existingIds.add(item.videoId);
+      addedCount++;
+    }
+    rebuildCombinedPlaylists();
+    syncActivePlaylistQueue(target.id, (playlists.find((p) => p.id === target.id) || target).items || []);
+    updateBadge();
+    renderPlaylists();
+  }
+
+  ctx.toast(`📥 Añadidas ${addedCount} canciones nuevas a "${target.name}"`);
+}
+
+async function createPlaylist(name, description, visibility = "private", initialItems = []) {
   const cleanName = (name || "").trim();
   if (!cleanName) {
     ctx.toast("El nombre de la lista es obligatorio.");
@@ -540,7 +765,7 @@ async function createPlaylist(name, description, visibility = "private") {
     name: cleanName,
     description: (description || "").trim(),
     createdAt: Math.floor(Date.now() / 1000),
-    items: [],
+    items: Array.isArray(initialItems) ? initialItems : [],
   };
 
   if (vis !== "private") {
@@ -927,6 +1152,7 @@ export function renderPlaylists() {
             <div class="pl-card-actions-main">
               <button class="btn-mini primary" data-action="play">▶ Escuchar</button>
               <button class="btn-mini" data-action="open">Ver pistas</button>
+              ${vis !== "private" ? `<button class="btn-mini btn-icon-mini" data-action="share" title="Compartir enlace / QR">📲</button>` : ""}
             </div>
             ${
               pl.isOwner
@@ -970,6 +1196,12 @@ export function renderPlaylists() {
 
     const actionBtn = e.target.closest("[data-action]");
     const action = actionBtn ? actionBtn.dataset.action : "open";
+
+    if (action === "share") {
+      e.stopPropagation();
+      openSharePlaylistModal(pl);
+      return;
+    }
 
     if (action === "rename") {
       e.stopPropagation();
@@ -1035,6 +1267,7 @@ function renderPlaylistDetail(pl) {
       </div>
       <div class="playlist-hero-actions">
         <button class="btn btn-primary" id="plPlayAllBtn" ${items.length ? "" : "disabled"}>▶ Reproducir todo</button>
+        ${vis !== "private" ? `<button class="btn btn-secondary" id="plShareBtn" title="Enlace directo y código QR">📲 Compartir / QR</button>` : ""}
         ${
           canEdit
             ? `
@@ -1081,10 +1314,23 @@ function renderPlaylistDetail(pl) {
       canAdd
         ? `
           <div class="card-panel" style="margin-bottom:20px;padding:16px;">
-            <div style="font-weight:700;font-size:0.95rem;margin-bottom:10px;">
-              ➕ Añadir canciones a "${ctx.escapeHtml(pl.name)}"
-              ${!canEdit && vis === "shared" ? `<span class="pl-vis-badge shared" style="margin-left:6px;">Colaborativa</span>` : ""}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+              <div style="font-weight:700;font-size:0.95rem;">
+                ➕ Añadir canciones a "${ctx.escapeHtml(pl.name)}"
+                ${!canEdit && vis === "shared" ? `<span class="pl-vis-badge shared" style="margin-left:6px;">Colaborativa</span>` : ""}
+              </div>
+              <button type="button" class="btn-mini" id="plToggleInlineYtImportBtn" style="flex:0 0 auto;">📥 Importar enlace YouTube</button>
             </div>
+            <form id="plInlineYtImportForm" class="search-hero-bar hidden" style="margin-bottom:12px;">
+              <input
+                type="text"
+                id="plInlineYtImportInput"
+                class="input-search"
+                style="max-width:none;flex:1;"
+                placeholder="Pega enlace de playlist de YouTube (https://www.youtube.com/playlist?list=...)..."
+              />
+              <button type="submit" class="btn btn-secondary" id="plInlineYtImportSubmitBtn">Importar todo</button>
+            </form>
             <form id="plInlineSearchForm" class="search-hero-bar" style="margin-bottom:${inlineSearchResults.length ? "14px" : "0"};">
               <input
                 type="text"
@@ -1179,6 +1425,11 @@ function renderPlaylistDetail(pl) {
     renderPlaylists();
   };
 
+  const shareBtn = document.getElementById("plShareBtn");
+  if (shareBtn) {
+    shareBtn.onclick = () => openSharePlaylistModal(pl);
+  }
+
   const detailVisTabs = document.getElementById("plDetailVisTabs");
   if (detailVisTabs) {
     detailVisTabs.onclick = (e) => {
@@ -1238,6 +1489,41 @@ function renderPlaylistDetail(pl) {
       const latestPl = playlists.find((p) => p.id === pl.id) || pl;
       const latestItems = latestPl.items || [];
       if (latestItems.length) playAudioTrack(latestItems[0], latestItems, 0, latestPl.id);
+    };
+  }
+
+  // Importador rápido de playlist YouTube dentro del detalle de la lista
+  const inlineYtToggle = document.getElementById("plToggleInlineYtImportBtn");
+  const inlineYtForm = document.getElementById("plInlineYtImportForm");
+  const inlineYtInput = document.getElementById("plInlineYtImportInput");
+  const inlineYtSubmit = document.getElementById("plInlineYtImportSubmitBtn");
+  if (inlineYtToggle && inlineYtForm) {
+    inlineYtToggle.onclick = () => {
+      inlineYtForm.classList.toggle("hidden");
+      if (!inlineYtForm.classList.contains("hidden") && inlineYtInput) inlineYtInput.focus();
+    };
+  }
+  if (inlineYtForm && inlineYtInput) {
+    inlineYtForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const url = inlineYtInput.value.trim();
+      if (!url) return;
+      if (inlineYtSubmit) {
+        inlineYtSubmit.disabled = true;
+        inlineYtSubmit.textContent = "Importando...";
+      }
+      try {
+        await importYoutubeIntoExistingPlaylist(pl.id, url);
+        inlineYtInput.value = "";
+        inlineYtForm.classList.add("hidden");
+      } catch (err) {
+        ctx.toast(`Error importando lista: ${err.message}`);
+      } finally {
+        if (inlineYtSubmit) {
+          inlineYtSubmit.disabled = false;
+          inlineYtSubmit.textContent = "Importar todo";
+        }
+      }
     };
   }
 

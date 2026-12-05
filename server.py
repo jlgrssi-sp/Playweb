@@ -6,6 +6,9 @@ Sirve la SPA web, proxy CORS/HLS/IPTV seguro, Radios Españolas, TV TDT España,
 IPTV Smarters (Xtream Codes + M3U) y Buscador de YouTube.
 """
 
+import base64
+import gzip
+import io
 import ipaddress
 import json
 import math
@@ -21,6 +24,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,7 +34,9 @@ PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 DATA_DIR = os.path.join(BASE_DIR, "data")
 PUBLIC_DATA_DIR = os.environ.get("DATA_DIR") or DATA_DIR
 PUBLIC_PLAYLISTS_FILE = os.path.join(PUBLIC_DATA_DIR, "public_playlists.json")
+SYNC_PROFILES_FILE = os.path.join(PUBLIC_DATA_DIR, "sync_profiles.json")
 PLAYLISTS_LOCK = threading.Lock()
+SYNC_LOCK = threading.Lock()
 
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -370,6 +378,170 @@ def save_public_playlists(playlists):
         raise
     _PLAYLISTS_MEM_CACHE = json.loads(json.dumps(playlists))
     _PLAYLISTS_MEM_TS = time.time()
+
+
+# ---------------------------------------------------------------------------
+# Perfiles de sincronización entre dispositivos (sin registro)
+# ---------------------------------------------------------------------------
+
+GITHUB_SYNC_FILE = "sync_profiles.json"
+
+
+def _sanitize_sync_token(token):
+    t = re.sub(r"[^a-zA-Z0-9_-]", "", str(token or "").strip())
+    if len(t) < 8:
+        raise ValueError("Token de sincronización inválido.")
+    return t[:96]
+
+
+def _sanitize_sync_profile(raw):
+    if not isinstance(raw, dict):
+        raw = {}
+    favs = raw.get("favorites")
+    priv = raw.get("privatePlaylists")
+    iptv = raw.get("iptvProfiles")
+    return {
+        "favorites": favs[:300] if isinstance(favs, list) else [],
+        "privatePlaylists": priv[:200] if isinstance(priv, list) else [],
+        "iptvProfiles": iptv[:30] if isinstance(iptv, list) else [],
+        "updatedAt": int(raw.get("updatedAt") or time.time()),
+    }
+
+
+def _load_sync_profile(sync_token):
+    token = _sanitize_sync_token(sync_token)
+    mode = get_playlists_storage_mode()
+
+    if mode == "firebase":
+        base = f"{FIREBASE_DB_URL}/playweb_sync/{urllib.parse.quote(token, safe='')}.json"
+        url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+        if not raw or raw == "null":
+            return None
+        return _sanitize_sync_profile(json.loads(raw))
+
+    if mode == "upstash":
+        key = f"playweb:sync:{token}"
+        req = urllib.request.Request(
+            f"{UPSTASH_URL}/get/{urllib.parse.quote(key, safe='')}",
+            headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        raw_val = data.get("result")
+        if not raw_val:
+            return None
+        return _sanitize_sync_profile(json.loads(raw_val) if isinstance(raw_val, str) else raw_val)
+
+    if mode == "github_gist":
+        gist_id = _ensure_github_gist_id()
+        req = urllib.request.Request(
+            f"https://api.github.com/gists/{urllib.parse.quote(gist_id, safe='')}",
+            headers=_github_headers(),
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        fobj = (data.get("files") or {}).get(GITHUB_SYNC_FILE)
+        if not fobj or not fobj.get("content"):
+            return None
+        all_profiles = json.loads(fobj["content"])
+        if isinstance(all_profiles, dict) and token in all_profiles:
+            return _sanitize_sync_profile(all_profiles[token])
+        return None
+
+    all_profiles = load_json_file(SYNC_PROFILES_FILE, {})
+    if isinstance(all_profiles, dict) and token in all_profiles:
+        return _sanitize_sync_profile(all_profiles[token])
+    return None
+
+
+def _save_sync_profile(sync_token, profile_raw):
+    token = _sanitize_sync_token(sync_token)
+    profile = _sanitize_sync_profile(profile_raw)
+    profile["updatedAt"] = int(time.time())
+    mode = get_playlists_storage_mode()
+
+    # Guardar siempre respaldo local
+    try:
+        all_local = load_json_file(SYNC_PROFILES_FILE, {})
+        if not isinstance(all_local, dict):
+            all_local = {}
+        all_local[token] = profile
+        os.makedirs(PUBLIC_DATA_DIR, exist_ok=True)
+        tmp_path = SYNC_PROFILES_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(all_local, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, SYNC_PROFILES_FILE)
+    except Exception:
+        pass
+
+    if mode == "firebase":
+        base = f"{FIREBASE_DB_URL}/playweb_sync/{urllib.parse.quote(token, safe='')}.json"
+        url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(profile, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            resp.read()
+        return profile
+
+    if mode == "upstash":
+        key = f"playweb:sync:{token}"
+        payload = json.dumps(["SET", key, json.dumps(profile, ensure_ascii=False)]).encode("utf-8")
+        req = urllib.request.Request(
+            UPSTASH_URL,
+            data=payload,
+            headers={"Authorization": f"Bearer {UPSTASH_TOKEN}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+            resp.read()
+        return profile
+
+    if mode == "github_gist":
+        gist_id = _ensure_github_gist_id()
+        get_req = urllib.request.Request(
+            f"https://api.github.com/gists/{urllib.parse.quote(gist_id, safe='')}",
+            headers=_github_headers(),
+            method="GET",
+        )
+        with urllib.request.urlopen(get_req, timeout=10, context=SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        fobj = (data.get("files") or {}).get(GITHUB_SYNC_FILE)
+        all_profiles = {}
+        if fobj and fobj.get("content"):
+            try:
+                parsed = json.loads(fobj["content"])
+                if isinstance(parsed, dict):
+                    all_profiles = parsed
+            except Exception:
+                pass
+        all_profiles[token] = profile
+        patch_payload = json.dumps({
+            "files": {
+                GITHUB_SYNC_FILE: {
+                    "content": json.dumps(all_profiles, ensure_ascii=False, indent=2),
+                }
+            }
+        }).encode("utf-8")
+        patch_req = urllib.request.Request(
+            f"https://api.github.com/gists/{urllib.parse.quote(gist_id, safe='')}",
+            data=patch_payload,
+            headers=_github_headers(with_json=True),
+            method="PATCH",
+        )
+        with urllib.request.urlopen(patch_req, timeout=10, context=SSL_CTX) as resp:
+            resp.read()
+        return profile
+
+    return profile
 
 
 def sanitize_playlist_item(raw):
@@ -776,6 +948,186 @@ def fetch_spanish_tv():
     return result
 
 
+def _parse_xmltv_time(raw):
+    s = (raw or "").strip()
+    if not s:
+        return None
+    parts = s.split()
+    dt_part = re.sub(r"\D", "", parts[0])[:14]
+    if len(dt_part) < 12:
+        return None
+    if len(dt_part) == 12:
+        dt_part += "00"
+    try:
+        dt = datetime.strptime(dt_part, "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+    tz = timezone.utc
+    if len(parts) > 1:
+        m = re.match(r"^([+-])(\d{2}):?(\d{2})$", parts[1].strip())
+        if m:
+            sign = 1 if m.group(1) == "+" else -1
+            offset = timedelta(hours=int(m.group(2)), minutes=int(m.group(3))) * sign
+            tz = timezone(offset)
+    return int(dt.replace(tzinfo=tz).timestamp())
+
+
+def fetch_spanish_tv_epg():
+    cached = cache_get("tv_epg_es", 600)
+    if cached is not None:
+        return cached
+
+    now_ts = int(time.time())
+    raw, _, _ = http_fetch("https://www.tdtchannels.com/epg/TV.xml.gz", timeout=15)
+    if raw[:2] == b"\x1f\x8b":
+        xml_bytes = gzip.decompress(raw)
+    else:
+        xml_bytes = raw
+
+    channel_names = {}
+    channel_progs = {}
+
+    for _, elem in ET.iterparse(io.BytesIO(xml_bytes), events=("end",)):
+        tag = elem.tag.split("}")[-1]
+        if tag == "channel":
+            cid = (elem.attrib.get("id") or "").strip()
+            if cid:
+                names = [dn.text.strip() for dn in elem.findall("display-name") if dn.text and dn.text.strip()]
+                if names:
+                    channel_names[cid] = names
+            elem.clear()
+        elif tag == "programme":
+            cid = (elem.attrib.get("channel") or "").strip()
+            start_ts = _parse_xmltv_time(elem.attrib.get("start"))
+            stop_ts = _parse_xmltv_time(elem.attrib.get("stop"))
+            if cid and start_ts is not None and stop_ts is not None and stop_ts > now_ts - 300 and start_ts < now_ts + 8 * 3600:
+                title_el = elem.find("title")
+                title = (title_el.text or "").strip() if title_el is not None and title_el.text else ""
+                if title:
+                    channel_progs.setdefault(cid, []).append({
+                        "title": title,
+                        "start": start_ts,
+                        "stop": stop_ts,
+                    })
+            elem.clear()
+
+    by_id = {}
+    by_name = {}
+    for cid, progs in channel_progs.items():
+        progs.sort(key=lambda p: p["start"])
+        now_prog = None
+        next_prog = None
+        for p in progs:
+            if p["start"] <= now_ts < p["stop"]:
+                now_prog = p
+            elif p["start"] > now_ts and next_prog is None:
+                next_prog = p
+                if now_prog is not None:
+                    break
+        if not now_prog and not next_prog:
+            continue
+        entry = {"now": now_prog, "next": next_prog}
+        by_id[cid.lower()] = entry
+        for dn in channel_names.get(cid, []):
+            nk = _norm_tv_name(dn)
+            if nk and nk not in by_name:
+                by_name[nk] = entry
+
+    result = {"byId": by_id, "byName": by_name, "generatedAt": now_ts}
+    cache_set("tv_epg_es", result)
+    return result
+
+
+def _decode_xtream_epg_text(val):
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    try:
+        if len(s) % 4 == 0 and re.match(r"^[A-Za-z0-9+/=]+$", s):
+            decoded = base64.b64decode(s, validate=True).decode("utf-8", errors="strict").strip()
+            if decoded and all(ord(c) >= 32 or c in "\n\r\t" for c in decoded):
+                return decoded
+    except Exception:
+        pass
+    return s
+
+
+def _parse_xtream_epg_ts(item, ts_key, str_key):
+    raw_ts = item.get(ts_key)
+    if raw_ts is not None and str(raw_ts).strip().isdigit():
+        return int(str(raw_ts).strip())
+    raw_str = str(item.get(str_key) or "").strip()
+    if raw_str:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                return int(datetime.strptime(raw_str[:19], fmt).timestamp())
+            except ValueError:
+                continue
+    return None
+
+
+def fetch_xtream_short_epg(server, user, pwd, stream_ids):
+    clean_ids = []
+    for sid in (stream_ids or [])[:24]:
+        s = str(sid or "").strip()
+        if s and s not in clean_ids:
+            clean_ids.append(s)
+
+    now_ts = int(time.time())
+
+    def _one(sid):
+        cache_key = f"xt_epg:{server}:{sid}"
+        cached = cache_get(cache_key, 240)
+        if cached is not None:
+            return sid, cached
+        params = urllib.parse.urlencode({
+            "username": user,
+            "password": pwd,
+            "action": "get_short_epg",
+            "stream_id": sid,
+            "limit": "4",
+        })
+        url = f"{server}/player_api.php?{params}"
+        try:
+            raw, _, _ = http_fetch(url, timeout=5)
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+            listings = data.get("epg_listings") or []
+            parsed = []
+            for ev in listings:
+                title = _decode_xtream_epg_text(ev.get("title"))
+                if not title:
+                    continue
+                st = _parse_xtream_epg_ts(ev, "start_timestamp", "start")
+                en = _parse_xtream_epg_ts(ev, "stop_timestamp", "end")
+                parsed.append({"title": title, "start": st, "stop": en})
+            now_prog = None
+            next_prog = None
+            for ev in parsed:
+                st, en = ev.get("start"), ev.get("stop")
+                if st is not None and en is not None:
+                    if st <= now_ts < en:
+                        now_prog = ev
+                    elif st > now_ts and next_prog is None:
+                        next_prog = ev
+                elif now_prog is None:
+                    now_prog = ev
+                elif next_prog is None:
+                    next_prog = ev
+            res = {"now": now_prog, "next": next_prog} if (now_prog or next_prog) else None
+            if res:
+                cache_set(cache_key, res)
+            return sid, res
+        except Exception:
+            return sid, None
+
+    out = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for sid, entry in pool.map(_one, clean_ids):
+            if entry:
+                out[sid] = entry
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Radio Browser España (cientos de emisoras adicionales en vivo)
 # ---------------------------------------------------------------------------
@@ -999,6 +1351,181 @@ def search_youtube(query, mode="all"):
     if results:
         cache_set(cache_key, payload)
     return payload
+
+
+def _extract_yt_playlist_id(raw_url):
+    s = str(raw_url or "").strip()
+    if not s:
+        return ""
+    if re.match(r"^[A-Za-z0-9_-]{10,80}$", s):
+        return s
+    try:
+        parsed = urllib.parse.urlparse(s if "://" in s else "https://" + s)
+        qs = urllib.parse.parse_qs(parsed.query)
+        lid = (qs.get("list") or [""])[0].strip()
+        if lid and re.match(r"^[A-Za-z0-9_-]{8,80}$", lid):
+            return lid
+    except Exception:
+        pass
+    m = re.search(r"[?&]list=([A-Za-z0-9_-]{8,80})", s)
+    return m.group(1) if m else ""
+
+
+def _find_playlist_videos(node, out):
+    if isinstance(node, dict):
+        if "playlistVideoRenderer" in node:
+            out.append(node["playlistVideoRenderer"])
+            return
+        if "playlistPanelVideoRenderer" in node:
+            out.append(node["playlistPanelVideoRenderer"])
+            return
+        for v in node.values():
+            _find_playlist_videos(v, out)
+    elif isinstance(node, list):
+        for item in node:
+            _find_playlist_videos(item, out)
+
+
+def _extract_playlist_title(yt_data):
+    meta = (yt_data.get("metadata") or {}).get("playlistMetadataRenderer") or {}
+    t = str(meta.get("title") or "").strip()
+    if t:
+        return t
+    header = yt_data.get("header") or {}
+    for key in ("playlistHeaderRenderer", "pageHeaderRenderer"):
+        h = header.get(key) or {}
+        if key == "playlistHeaderRenderer":
+            t = extract_text(h.get("title"))
+            if t:
+                return t
+        else:
+            t = extract_text((h.get("pageTitle") and {"simpleText": h.get("pageTitle")}) or {})
+            if t:
+                return t
+    return ""
+
+
+def _parse_yt_playlist_data(yt_data):
+    renderers = []
+    _find_playlist_videos(yt_data, renderers)
+    items = []
+    seen = set()
+    now_ts = int(time.time())
+    for vr in renderers:
+        vid = (vr.get("videoId") or "").strip()
+        if not vid or vid in seen:
+            continue
+        seen.add(vid)
+        title = extract_text(vr.get("title")) or f"Pista {len(items) + 1}"
+        channel = (
+            extract_text(vr.get("shortBylineText"))
+            or extract_text(vr.get("longBylineText"))
+            or extract_text(vr.get("ownerText"))
+            or "YouTube"
+        )
+        duration = extract_text(vr.get("lengthText"))
+        thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
+        thumb = thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+        items.append({
+            "id": vid,
+            "videoId": vid,
+            "title": title[:200],
+            "channel": channel[:140],
+            "duration": duration[:32],
+            "thumbnail": thumb[:500],
+            "audioOnly": True,
+            "addedAt": now_ts,
+        })
+        if len(items) >= 200:
+            break
+    pl_title = _extract_playlist_title(yt_data)
+    return pl_title, items
+
+
+def import_youtube_playlist(raw_url):
+    list_id = _extract_yt_playlist_id(raw_url)
+    if not list_id:
+        raise ValueError("Enlace o ID de playlist de YouTube no válido. Debe incluir '?list=...'.")
+
+    cache_key = f"yt_pl:{list_id}"
+    cached = cache_get(cache_key, 300)
+    if cached:
+        return cached
+
+    pl_title = ""
+    items = []
+
+    # 1) API Innertube browse (VL + list_id)
+    try:
+        body = json.dumps({
+            "browseId": list_id if list_id.startswith("VL") else f"VL{list_id}",
+            "context": {
+                "client": {
+                    "clientName": "WEB",
+                    "clientVersion": "2.20250301.00.00",
+                    "hl": "es",
+                    "gl": "ES",
+                }
+            },
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+                "Accept-Language": "es-ES,es;q=0.9",
+                "X-YouTube-Client-Name": "1",
+                "X-YouTube-Client-Version": "2.20250301.00.00",
+                "Origin": "https://www.youtube.com",
+                "Referer": "https://www.youtube.com/",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=12, context=SSL_CTX) as resp:
+            yt_data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        pl_title, items = _parse_yt_playlist_data(yt_data)
+    except Exception as e:
+        print(f"[YouTube] Aviso Innertube playlist {list_id}: {e}")
+
+    # 2) Respaldo HTML playlist?list=
+    if not items:
+        try:
+            url = f"https://www.youtube.com/playlist?list={urllib.parse.quote(list_id, safe='')}&ucbcb=1"
+            raw, _, _ = http_fetch(
+                url,
+                headers={
+                    "User-Agent": USER_AGENT,
+                    "Accept-Language": "es-ES,es;q=0.9",
+                    "Cookie": "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVzIAEaBgiA_LyaBg",
+                },
+                timeout=12,
+            )
+            html = raw.decode("utf-8", errors="replace")
+            match = re.search(r"var ytInitialData\s*=\s*(\{.+?\});\s*</script>", html, re.DOTALL)
+            if not match:
+                match = re.search(r"ytInitialData\"\s*\]\s*=\s*(\{.+?\});", html, re.DOTALL)
+            if match:
+                yt_data = json.loads(match.group(1))
+                t2, items2 = _parse_yt_playlist_data(yt_data)
+                if items2:
+                    pl_title = pl_title or t2
+                    items = items2
+        except Exception as e:
+            print(f"[YouTube] Error respaldo HTML playlist {list_id}: {e}")
+
+    if not items:
+        raise ValueError("No se encontraron canciones en esa playlist (asegúrate de que sea pública o no listada).")
+
+    result = {
+        "ok": True,
+        "listId": list_id,
+        "title": pl_title or "Lista importada de YouTube",
+        "items": items,
+        "total": len(items),
+    }
+    cache_set(cache_key, result)
+    return result
 
 
 LAST_WORKING_YT_CLIENT = 0
@@ -1359,7 +1886,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
     def send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, Authorization, X-Client-Id")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, Authorization, X-Client-Id, X-Sync-Token")
 
     def send_json(self, status, data):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -1474,6 +2001,24 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return self.send_json(500, {"error": str(e), "channels": []})
 
+        if path == "/api/tv/epg":
+            try:
+                data = fetch_spanish_tv_epg()
+                return self.send_json(200, data)
+            except Exception as e:
+                return self.send_json(502, {"error": str(e), "byId": {}, "byName": {}})
+
+        if path == "/api/sync/profile":
+            sync_token = (self.headers.get("X-Sync-Token") or (qs.get("token") or [""])[0]).strip()
+            try:
+                with SYNC_LOCK:
+                    profile = _load_sync_profile(sync_token)
+                return self.send_json(200, {"ok": True, "profile": profile})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo cargar perfil sincronizado: {e}"})
+
         if path == "/api/search":
             q = (qs.get("q") or [""])[0]
             mode = (qs.get("mode") or ["all"])[0]
@@ -1528,6 +2073,57 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(200, {"ok": True, "queued": min(len(vids), 5)})
             except Exception as e:
                 return self.send_json(400, {"error": str(e)})
+
+        if path == "/api/playlists/import-youtube":
+            try:
+                body = self.read_json_body()
+                url = (body.get("url") or "").strip()
+                data = import_youtube_playlist(url)
+                return self.send_json(200, data)
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo importar la lista de YouTube: {e}"})
+
+        if path == "/api/sync/claim":
+            try:
+                body = self.read_json_body()
+                old_token = str(body.get("oldClientId") or "").strip()[:128]
+                new_token = str(body.get("newOwnerToken") or self.headers.get("X-Client-Id") or "").strip()[:128]
+                if not old_token or not new_token:
+                    return self.send_json(400, {"error": "Faltan identificadores para vincular listas."})
+                if old_token == new_token:
+                    return self.send_json(200, {"ok": True, "claimed": 0})
+                claimed = 0
+                with PLAYLISTS_LOCK:
+                    playlists = load_public_playlists(force_refresh=True)
+                    for pl in playlists:
+                        if pl.get("ownerToken") == old_token:
+                            pl["ownerToken"] = new_token
+                            claimed += 1
+                    if claimed > 0:
+                        save_public_playlists(playlists)
+                return self.send_json(200, {"ok": True, "claimed": claimed})
+            except Exception as e:
+                return self.send_json(500, {"error": f"No se pudieron vincular las listas: {e}"})
+
+        if path == "/api/iptv/epg":
+            try:
+                body = self.read_json_body()
+                server = (body.get("serverUrl") or "").strip().rstrip("/")
+                user = (body.get("username") or "").strip()
+                pwd = (body.get("password") or "").strip()
+                stream_ids = body.get("streamIds") if isinstance(body.get("streamIds"), list) else []
+                if not server or not user or not pwd:
+                    return self.send_json(400, {"error": "Faltan credenciales IPTV."})
+                if not server.startswith(("http://", "https://")):
+                    server = "http://" + server
+                if not is_safe_public_url(server):
+                    return self.send_json(403, {"error": "URL de servidor IPTV no permitida."})
+                epg = fetch_xtream_short_epg(server, user, pwd, stream_ids)
+                return self.send_json(200, {"ok": True, "epg": epg})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo cargar EPG IPTV: {e}"})
 
         if path == "/api/iptv/xtream":
             try:
@@ -1655,6 +2251,18 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
     def do_PUT(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/sync/profile":
+            sync_token = (self.headers.get("X-Sync-Token") or "").strip()
+            try:
+                body = self.read_json_body()
+                with SYNC_LOCK:
+                    saved = _save_sync_profile(sync_token, body.get("profile") if isinstance(body.get("profile"), dict) else body)
+                return self.send_json(200, {"ok": True, "profile": saved})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo guardar perfil sincronizado: {e}"})
 
         if path.startswith("/api/playlists/public/"):
             pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")

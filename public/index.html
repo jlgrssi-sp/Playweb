@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
   <link rel="stylesheet" href="./mobile.css?v=3" />
 </head>
 <body>
@@ -69,9 +69,15 @@
 
       <div class="sidebar-footer">
         <div class="status-pill" style="margin-bottom:10px;">
-          <span class="status-dot"></span>
+          <span class="status-dot" id="serverStatusDot"></span>
           <span id="serverStatusText">PlayWeb en línea</span>
         </div>
+        <button class="btn btn-secondary btn-shutdown-full" id="syncDevicesBtnSidebar" style="margin-bottom:8px;" title="Vincular otro dispositivo con una clave sin registro">
+          🔄 Sincronizar dispositivos
+        </button>
+        <button class="btn btn-secondary btn-shutdown-full" id="tvModeToggleSidebar" style="margin-bottom:8px;" title="Activar navegación con mando de TV">
+          📺 Modo Smart TV
+        </button>
         <button class="btn btn-connect-mobile" id="connectMobileBtnSidebar" title="Abrir PlayWeb en tu móvil o tablet mediante QR">
           📱 Abrir en Móvil (QR)
         </button>
@@ -121,10 +127,18 @@
           <button class="btn-pill" id="openNowPlayingBtn" style="display:none;">
             <span class="live-dot"></span> Reproduciendo
           </button>
+          <button class="icon-btn" id="syncDevicesBtnTop" title="Sincronizar dispositivos (Clave / QR)">🔄</button>
+          <button class="icon-btn" id="tvModeToggleTop" title="Activar / Desactivar Modo Smart TV (Mando)">📺</button>
           <button class="icon-btn" id="connectMobileBtnTop" title="Abrir en Móvil / Tablet (QR)">📱</button>
           <button class="icon-btn" id="backupBtnTop" title="Copia de seguridad (Exportar / Importar)">💾</button>
         </div>
       </header>
+
+      <!-- Banner reconexión automática en Render gratuito -->
+      <div class="server-wake-banner hidden" id="serverWakeBanner" role="status" aria-live="polite">
+        <div class="spinner" style="width:16px;height:16px;border-width:2px;flex-shrink:0;"></div>
+        <span id="serverWakeText">Despertando servidor en Render... Reconectando automáticamente.</span>
+      </div>
 
       <!-- Banner instalación PWA en iOS Safari / Android Chrome -->
       <div class="ios-install-banner hidden" id="iosInstallBanner">
@@ -414,8 +428,37 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-secondary" id="refreshPlaylistsBtn" title="Sincronizar listas del servidor">↻ Sincronizar</button>
+              <button class="btn btn-secondary" id="importYtBtn" title="Importar todas las canciones desde una lista de YouTube">📥 Importar YouTube</button>
               <button class="btn btn-primary" id="newPlaylistBtn">+ Nueva Lista</button>
             </div>
+          </div>
+
+          <div class="card-panel hidden" id="importYtPanel">
+            <form id="importYtForm" class="iptv-form" style="margin-top:0;">
+              <div class="form-row">
+                <label>Enlace de playlist pública o no listada de YouTube</label>
+                <input type="text" id="importYtUrlInput" placeholder="https://www.youtube.com/playlist?list=PL..." required />
+                <small class="form-hint">Importa de golpe todas las canciones de una lista de YouTube o YouTube Music (hasta 200 pistas).</small>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>Nombre personalizado (opcional)</label>
+                  <input type="text" id="importYtNameInput" placeholder="Se usará el título de YouTube si se deja vacío" />
+                </div>
+                <div class="form-row">
+                  <label>Tipo de lista</label>
+                  <div class="segmented visibility-segmented" id="importYtVisTabs">
+                    <button type="button" class="seg-btn active" data-vis="private">🔒 Privada</button>
+                    <button type="button" class="seg-btn" data-vis="public">🌐 Pública</button>
+                    <button type="button" class="seg-btn" data-vis="shared">🤝 Compartida</button>
+                  </div>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="importYtSubmitBtn">📥 Importar canciones</button>
+                <button type="button" class="btn btn-secondary" id="cancelImportYtBtn">Cancelar</button>
+              </div>
+            </form>
           </div>
 
           <div class="card-panel hidden" id="newPlaylistFormPanel">
@@ -638,9 +681,64 @@
     </div>
   </div>
 
+  <!-- MODAL COMPARTIR LISTA (ENLACE DIRECTO + QR FIESTA) -->
+  <div class="modal-backdrop hidden" id="sharePlaylistModal">
+    <div class="modal-card connect-modal-card">
+      <div class="modal-header">
+        <h3 id="sharePlaylistModalTitle">📲 Compartir lista</h3>
+        <button class="icon-btn" id="closeSharePlaylistModalBtn">✕</button>
+      </div>
+      <p class="subtitle" id="sharePlaylistModalDesc" style="margin-bottom:12px;">
+        Escanea este código QR o comparte el enlace para abrir esta lista directamente desde cualquier móvil o TV.
+      </p>
+      <div class="qr-box" id="sharePlaylistQrContainer"></div>
+      <div class="connect-url-row">
+        <span class="connect-url-text" id="sharePlaylistUrlText">Cargando...</span>
+        <button class="btn btn-primary" id="copySharePlaylistUrlBtn" style="padding:8px 12px;font-size:0.82rem;">Copiar</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button class="btn btn-secondary hidden" id="nativeSharePlaylistBtn" style="flex:1;">📤 Compartir enlace...</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL SINCRONIZAR DISPOSITIVOS (CLAVE SIN REGISTRO) -->
+  <div class="modal-backdrop hidden" id="syncDevicesModal">
+    <div class="modal-card connect-modal-card">
+      <div class="modal-header">
+        <h3>🔄 Sincronizar dispositivos</h3>
+        <button class="icon-btn" id="closeSyncDevicesModalBtn">✕</button>
+      </div>
+      <p class="subtitle" style="margin-bottom:12px;">
+        Usa una clave corta (sin usuario ni contraseña) para compartir tus <strong>listas propias</strong>, <strong>favoritos</strong> y <strong>perfiles IPTV</strong> entre tu portátil, móvil y TV.
+      </p>
+
+      <div class="card-panel" style="padding:14px;margin-bottom:14px;" id="syncActivePanel">
+        <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:4px;">Estado actual:</div>
+        <div style="font-weight:700;font-size:1rem;margin-bottom:10px;" id="syncCurrentKeyLabel">Sin vincular (solo este navegador)</div>
+        <div class="qr-box hidden" id="syncKeyQrContainer" style="margin:10px auto;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="generateSyncKeyBtn" style="flex:1;">✨ Crear / Nueva clave</button>
+          <button type="button" class="btn btn-secondary hidden" id="copySyncKeyBtn">📋 Copiar clave</button>
+          <button type="button" class="btn btn-danger hidden" id="unlinkSyncKeyBtn">Desvincular</button>
+        </div>
+      </div>
+
+      <form id="joinSyncKeyForm" class="iptv-form" style="margin-top:0;">
+        <div class="form-row">
+          <label>¿Ya tienes una clave en otro dispositivo? Introdúcela aquí:</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="joinSyncKeyInput" placeholder="Ej. PW-7K9M-X42Q" style="flex:1;text-transform:uppercase;" required />
+            <button type="submit" class="btn btn-primary">Vincular</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=9"></script>
+  <script type="module" src="./js/app.js?v=10"></script>
 </body>
 </html>

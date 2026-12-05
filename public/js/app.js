@@ -1,10 +1,20 @@
 import { initPlayer, playRadio, playAudioTrack, playVideo, playYouTube, getActiveItem } from "./player.js?v=5";
 import { initRadios, renderRadios } from "./radios.js?v=5";
-import { initTv, renderTv } from "./tv.js?v=5";
-import { initIptv, refreshIptvProfiles } from "./iptv.js?v=5";
-import { initSearch, performSearch, renderResults } from "./search.js?v=9";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists } from "./playlists.js?v=9";
-import { initMobileExperience } from "./mobile.js?v=1";
+import { initTv, renderTv } from "./tv.js?v=6";
+import { initIptv, refreshIptvProfiles } from "./iptv.js?v=6";
+import { initSearch, performSearch, renderResults } from "./search.js?v=10";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=10";
+import { initMobileExperience, renderQrSvg } from "./mobile.js?v=2";
+import { initTvRemote } from "./tv-remote.js?v=1";
+import {
+  getSyncKey,
+  generateSyncKey,
+  linkSyncKey,
+  unlinkSyncKey,
+  pullCloudSyncProfile,
+  pushCloudSyncProfile,
+  mergeByKey,
+} from "./sync.js?v=1";
 
 let mobileCtrl = null;
 
@@ -30,12 +40,28 @@ const els = {
   globalSearchInput: document.getElementById("globalSearchInput"),
   toastContainer: document.getElementById("toastContainer"),
   serverStatusText: document.getElementById("serverStatusText"),
+  serverStatusDot: document.getElementById("serverStatusDot"),
+  serverWakeBanner: document.getElementById("serverWakeBanner"),
+  serverWakeText: document.getElementById("serverWakeText"),
   backupBtnSidebar: document.getElementById("backupBtnSidebar"),
   backupBtnTop: document.getElementById("backupBtnTop"),
   backupModal: document.getElementById("backupModal"),
   closeBackupModalBtn: document.getElementById("closeBackupModalBtn"),
   exportBackupBtn: document.getElementById("exportBackupBtn"),
   importBackupInput: document.getElementById("importBackupInput"),
+
+  // Modal sincronizar dispositivos
+  syncBtnSidebar: document.getElementById("syncDevicesBtnSidebar"),
+  syncBtnTop: document.getElementById("syncDevicesBtnTop"),
+  syncModal: document.getElementById("syncDevicesModal"),
+  closeSyncModalBtn: document.getElementById("closeSyncDevicesModalBtn"),
+  syncCurrentKeyLabel: document.getElementById("syncCurrentKeyLabel"),
+  syncKeyQrContainer: document.getElementById("syncKeyQrContainer"),
+  generateSyncKeyBtn: document.getElementById("generateSyncKeyBtn"),
+  copySyncKeyBtn: document.getElementById("copySyncKeyBtn"),
+  unlinkSyncKeyBtn: document.getElementById("unlinkSyncKeyBtn"),
+  joinSyncKeyForm: document.getElementById("joinSyncKeyForm"),
+  joinSyncKeyInput: document.getElementById("joinSyncKeyInput"),
 };
 
 function loadStore(key, fallback) {
@@ -91,6 +117,7 @@ function toggleFavorite(item) {
   saveStore(FAV_KEY, favorites);
   updateFavBadge();
   renderFavorites();
+  schedulePushSyncProfile();
   return added;
 }
 
@@ -241,6 +268,76 @@ function switchView(viewName) {
   if (viewName === "home") renderRecents();
 }
 
+let pushSyncTimer = null;
+
+function schedulePushSyncProfile() {
+  if (!getSyncKey()) return;
+  if (pushSyncTimer) clearTimeout(pushSyncTimer);
+  pushSyncTimer = setTimeout(async () => {
+    pushSyncTimer = null;
+    try {
+      await pushCloudSyncProfile({
+        favorites,
+        privatePlaylists: loadStore(PLAYLISTS_KEY, []),
+        iptvProfiles: loadStore(IPTV_PROFILES_KEY, []),
+      });
+    } catch (_) {}
+  }, 600);
+}
+
+async function pullAndMergeSyncProfile({ pushMerged = true } = {}) {
+  if (!getSyncKey()) return false;
+  try {
+    const cloud = await pullCloudSyncProfile();
+    if (!cloud) {
+      if (pushMerged) {
+        await pushCloudSyncProfile({
+          favorites,
+          privatePlaylists: loadStore(PLAYLISTS_KEY, []),
+          iptvProfiles: loadStore(IPTV_PROFILES_KEY, []),
+        });
+      }
+      return true;
+    }
+
+    const mergedFavs = mergeByKey(favorites, cloud.favorites, (f) => f?.favKey);
+    const localPl = loadStore(PLAYLISTS_KEY, []);
+    const mergedPl = mergeByKey(localPl, cloud.privatePlaylists, (p) => p?.id);
+    const localIptv = loadStore(IPTV_PROFILES_KEY, []);
+    const mergedIptv = mergeByKey(localIptv, cloud.iptvProfiles, (p) => p?.id);
+
+    const favChanged = JSON.stringify(mergedFavs) !== JSON.stringify(favorites);
+    const plChanged = JSON.stringify(mergedPl) !== JSON.stringify(localPl);
+    const iptvChanged = JSON.stringify(mergedIptv) !== JSON.stringify(localIptv);
+
+    if (favChanged) {
+      favorites = mergedFavs;
+      saveStore(FAV_KEY, favorites);
+      updateFavBadge();
+      renderFavorites();
+    }
+    if (plChanged) {
+      saveStore(PLAYLISTS_KEY, mergedPl);
+      await fetchPlaylists({ silent: true });
+    }
+    if (iptvChanged) {
+      saveStore(IPTV_PROFILES_KEY, mergedIptv);
+      await refreshIptvProfiles();
+    }
+
+    if (pushMerged && (favChanged || plChanged || iptvChanged)) {
+      await pushCloudSyncProfile({
+        favorites: mergedFavs,
+        privatePlaylists: mergedPl,
+        iptvProfiles: mergedIptv,
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const appCtx = {
   escapeHtml,
   toast,
@@ -248,6 +345,7 @@ const appCtx = {
   toggleFavorite,
   addRecent,
   getActiveFavKey: () => getActiveItem()?.favKey || null,
+  onLocalDataChanged: schedulePushSyncProfile,
 };
 
 // Inicialización
@@ -349,12 +447,107 @@ function bootstrap() {
           saveStore(IPTV_PROFILES_KEY, data.iptvProfiles);
           await refreshIptvProfiles();
         }
+        schedulePushSyncProfile();
         closeBackupModal();
         toast("Copia de seguridad restaurada correctamente");
       } catch (err) {
         toast("Archivo de copia no válido");
       } finally {
         els.importBackupInput.value = "";
+      }
+    });
+  }
+
+  // Modal Sincronizar Dispositivos (Clave sin registro)
+  function updateSyncModalUI() {
+    const key = getSyncKey();
+    if (els.syncCurrentKeyLabel) {
+      els.syncCurrentKeyLabel.textContent = key ? `🔑 ${key}` : "Sin vincular (solo este navegador)";
+    }
+    if (els.copySyncKeyBtn) els.copySyncKeyBtn.classList.toggle("hidden", !key);
+    if (els.unlinkSyncKeyBtn) els.unlinkSyncKeyBtn.classList.toggle("hidden", !key);
+    if (els.syncKeyQrContainer) {
+      if (key) {
+        const syncUrl = `${window.location.origin}${window.location.pathname}?sync=${encodeURIComponent(key)}`;
+        try {
+          els.syncKeyQrContainer.innerHTML = renderQrSvg(syncUrl, 180);
+          els.syncKeyQrContainer.classList.remove("hidden");
+        } catch {
+          els.syncKeyQrContainer.classList.add("hidden");
+        }
+      } else {
+        els.syncKeyQrContainer.innerHTML = "";
+        els.syncKeyQrContainer.classList.add("hidden");
+      }
+    }
+    if (els.syncBtnSidebar) {
+      els.syncBtnSidebar.textContent = key ? `🔄 Sincronizado (${key})` : "🔄 Sincronizar dispositivos";
+    }
+  }
+
+  function openSyncModal() {
+    updateSyncModalUI();
+    if (els.syncModal) els.syncModal.classList.remove("hidden");
+  }
+  function closeSyncModal() {
+    if (els.syncModal) els.syncModal.classList.add("hidden");
+  }
+
+  if (els.syncBtnSidebar) els.syncBtnSidebar.addEventListener("click", openSyncModal);
+  if (els.syncBtnTop) els.syncBtnTop.addEventListener("click", openSyncModal);
+  if (els.closeSyncModalBtn) els.closeSyncModalBtn.addEventListener("click", closeSyncModal);
+  if (els.syncModal) {
+    els.syncModal.addEventListener("click", (e) => {
+      if (e.target === els.syncModal) closeSyncModal();
+    });
+  }
+
+  if (els.generateSyncKeyBtn) {
+    els.generateSyncKeyBtn.addEventListener("click", async () => {
+      const nextKey = generateSyncKey();
+      await linkSyncKey(nextKey, { claimLocalOwnership: true });
+      await pullAndMergeSyncProfile({ pushMerged: true });
+      await fetchPlaylists({ force: true });
+      updateSyncModalUI();
+      toast(`🔑 Clave creada y sincronizada: ${nextKey}`);
+    });
+  }
+
+  if (els.copySyncKeyBtn) {
+    els.copySyncKeyBtn.addEventListener("click", async () => {
+      const k = getSyncKey();
+      if (!k) return;
+      try {
+        await navigator.clipboard.writeText(k);
+        toast(`Clave ${k} copiada`);
+      } catch {
+        toast(k);
+      }
+    });
+  }
+
+  if (els.unlinkSyncKeyBtn) {
+    els.unlinkSyncKeyBtn.addEventListener("click", async () => {
+      unlinkSyncKey();
+      updateSyncModalUI();
+      await fetchPlaylists({ force: true });
+      toast("Dispositivo desvinculado de la clave");
+    });
+  }
+
+  if (els.joinSyncKeyForm) {
+    els.joinSyncKeyForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const raw = els.joinSyncKeyInput?.value || "";
+      try {
+        const key = await linkSyncKey(raw, { claimLocalOwnership: true });
+        await pullAndMergeSyncProfile({ pushMerged: true });
+        await fetchPlaylists({ force: true });
+        if (els.joinSyncKeyInput) els.joinSyncKeyInput.value = "";
+        updateSyncModalUI();
+        toast(`🔄 Dispositivo vinculado con clave ${key}`);
+      } catch (err) {
+        toast(err.message || "Clave no válida");
       }
     });
   }
@@ -374,6 +567,7 @@ function bootstrap() {
   });
 
   mobileCtrl = initMobileExperience({ switchView, toast });
+  initTvRemote({ toast });
 
   // Sincronizar badge móvil de listas de reproducción
   const plBadge = document.getElementById("playlistCountBadge");
@@ -386,25 +580,116 @@ function bootstrap() {
   updateFavBadge();
   renderRecents();
   renderFavorites();
+  updateSyncModalUI();
 
   initSearch(appCtx);
   initPlaylists(appCtx);
 
-  // Comprobar conexión con el servidor PlayWeb
-  checkBackendHealth();
+  // Manejar enlaces profundos: ?sync=PW-XXXX-YYYY y ?view=playlists&playlist=<id>
+  handleUrlDeepLinks(updateSyncModalUI);
+
+  // Keep-alive y reconexión automática para instancias gratuitas de Render
+  startBackendHealthMonitor();
+}
+
+async function handleUrlDeepLinks(updateSyncModalUI) {
+  const params = new URLSearchParams(window.location.search);
+  const syncParam = params.get("sync");
+  const playlistParam = params.get("playlist");
+  const viewParam = params.get("view");
+
+  if (syncParam) {
+    try {
+      const key = await linkSyncKey(syncParam, { claimLocalOwnership: true });
+      await pullAndMergeSyncProfile({ pushMerged: true });
+      await fetchPlaylists({ force: true });
+      if (updateSyncModalUI) updateSyncModalUI();
+      toast(`🔄 Dispositivo sincronizado con clave ${key}`);
+    } catch (_) {}
+  } else if (getSyncKey()) {
+    pullAndMergeSyncProfile({ pushMerged: true });
+  }
+
+  if (playlistParam) {
+    switchView("playlists");
+    await openPlaylistById(playlistParam);
+  } else if (viewParam && document.getElementById(`view-${viewParam}`)) {
+    switchView(viewParam);
+  }
+}
+
+let healthWasOffline = false;
+let reconnectTimer = null;
+
+function setWakeBannerVisible(visible, text = "") {
+  if (els.serverWakeBanner) {
+    els.serverWakeBanner.classList.toggle("hidden", !visible);
+  }
+  if (text && els.serverWakeText) {
+    els.serverWakeText.textContent = text;
+  }
+  if (els.serverStatusDot) {
+    els.serverStatusDot.style.background = visible ? "#f59e0b" : "";
+  }
 }
 
 async function checkBackendHealth() {
   try {
-    const res = await fetch("/api/health", { cache: "no-store" });
-    if (res.ok && els.serverStatusText) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const tId = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
+    const res = await fetch(`/api/health?_t=${Date.now()}`, {
+      cache: "no-store",
+      signal: ctrl?.signal,
+    });
+    if (tId) clearTimeout(tId);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    if (els.serverStatusText) {
       els.serverStatusText.textContent = "PlayWeb en línea";
     }
-  } catch (_) {
-    if (els.serverStatusText) {
-      els.serverStatusText.textContent = "Sin conexión al servidor";
+    setWakeBannerVisible(false);
+
+    if (healthWasOffline) {
+      healthWasOffline = false;
+      toast("✅ Conexión con PlayWeb restablecida");
+      fetchPlaylists({ silent: true, force: true });
     }
+    return true;
+  } catch (_) {
+    healthWasOffline = true;
+    if (els.serverStatusText) {
+      els.serverStatusText.textContent = "Despertando servidor...";
+    }
+    setWakeBannerVisible(
+      true,
+      "⏳ Despertando servidor en Render... Reconectando automáticamente."
+    );
+    if (!reconnectTimer) {
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null;
+        await checkBackendHealth();
+      }, 3500);
+    }
+    return false;
   }
+}
+
+function startBackendHealthMonitor() {
+  checkBackendHealth();
+
+  // Keep-alive cada 4 minutos mientras la pestaña/TV esté abierta para evitar que Render duerma a mitad de sesión
+  setInterval(() => {
+    if (document.visibilityState === "visible") {
+      checkBackendHealth();
+    }
+  }, 4 * 60 * 1000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      checkBackendHealth();
+      if (getSyncKey()) pullAndMergeSyncProfile({ pushMerged: true });
+    }
+  });
 }
 
 bootstrap();

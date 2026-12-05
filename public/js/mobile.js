@@ -1,7 +1,7 @@
 // Experiencia Móvil / Tablet (iPhone & iPad PWA) + Modal QR de conexión
 
 // ---------------------------------------------------------------------------
-// Generador de Código QR (Byte mode, ECC-L, Versiones 1-6, 100% offline)
+// Generador de Código QR (Byte mode, ECC-L, Versiones 1-9, 100% offline)
 // ---------------------------------------------------------------------------
 const QR_EC_L = [
   null,
@@ -11,6 +11,9 @@ const QR_EC_L = [
   { total: 100, ec: 20, blocks: 1 }, // v4 (33x33) cap 78 bytes
   { total: 134, ec: 26, blocks: 1 }, // v5 (37x37) cap 106 bytes
   { total: 172, ec: 18, blocks: 2 }, // v6 (41x41) cap 134 bytes
+  { total: 196, ec: 20, blocks: 2 }, // v7 (45x45) cap 154 bytes
+  { total: 242, ec: 24, blocks: 2 }, // v8 (49x49) cap 192 bytes
+  { total: 292, ec: 30, blocks: 2 }, // v9 (53x53) cap 230 bytes
 ];
 
 const QR_ALIGN = [
@@ -21,7 +24,16 @@ const QR_ALIGN = [
   [6, 26],
   [6, 30],
   [6, 34],
+  [6, 22, 38],
+  [6, 24, 42],
+  [6, 26, 46],
 ];
+
+const QR_VER_INFO = {
+  7: 0x07c94,
+  8: 0x085bc,
+  9: 0x09a99,
+};
 
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
@@ -73,13 +85,13 @@ function rsRemainder(data, ecLen) {
 function makeQrMatrix(text) {
   const bytes = Array.from(new TextEncoder().encode(text));
   let ver = 1;
-  while (ver <= 6) {
+  while (ver <= 9) {
     const spec = QR_EC_L[ver];
     const dataBytes = spec.total - spec.ec * spec.blocks;
     if (bytes.length + 2 <= dataBytes) break;
     ver++;
   }
-  if (ver > 6) throw new Error("Texto demasiado largo para QR");
+  if (ver > 9) throw new Error("Texto demasiado largo para QR");
 
   const spec = QR_EC_L[ver];
   const dataCap = spec.total - spec.ec * spec.blocks;
@@ -184,6 +196,18 @@ function makeQrMatrix(text) {
   for (let i = 0; i < 8; i++) {
     reserved[8][size - 1 - i] = 1;
     reserved[size - 1 - i][8] = 1;
+  }
+
+  // Version information (for v7+)
+  if (ver >= 7 && QR_VER_INFO[ver]) {
+    const vbits = QR_VER_INFO[ver];
+    for (let i = 0; i < 18; i++) {
+      const dark = ((vbits >> i) & 1) === 1;
+      const r = Math.floor(i / 3);
+      const c = size - 11 + (i % 3);
+      setMod(r, c, dark, true);
+      setMod(c, r, dark, true);
+    }
   }
 
   // Place data bits (using mask 0: (r + c) % 2 === 0)

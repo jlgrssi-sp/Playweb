@@ -1,6 +1,7 @@
 import { playVideo } from "./player.js?v=5";
 
 let tvData = { categories: [], channels: [], sources: [] };
+let tvEpg = { byId: {}, byName: {} };
 let currentCat = "all";
 let searchQuery = "";
 let ctx = null;
@@ -13,6 +14,44 @@ const els = {
   grid: document.getElementById("tvGrid"),
 };
 
+function normChannelName(name) {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\(.*?\)\s*/g, " ")
+    .replace(/\b(hd|sd|fhd|uhd|4k|es|esp)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatHour(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts * 1000).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
+function getChannelEpg(ch) {
+  const epgId = String(ch.epgId || "").trim().toLowerCase();
+  if (epgId && tvEpg.byId?.[epgId]) return tvEpg.byId[epgId];
+  const nk = normChannelName(ch.name);
+  if (nk && tvEpg.byName?.[nk]) return tvEpg.byName[nk];
+  return null;
+}
+
+export function renderEpgHtml(epgEntry, escapeFn) {
+  if (!epgEntry || (!epgEntry.now && !epgEntry.next)) return "";
+  const nowHtml = epgEntry.now
+    ? `<div class="epg-line epg-now"><span class="epg-tag">Ahora</span>${epgEntry.now.start ? `<span class="epg-time">${escapeFn(formatHour(epgEntry.now.start))}</span>` : ""}<span class="epg-title">${escapeFn(epgEntry.now.title)}</span></div>`
+    : "";
+  const nextHtml = epgEntry.next
+    ? `<div class="epg-line epg-next"><span class="epg-tag">Después</span>${epgEntry.next.start ? `<span class="epg-time">${escapeFn(formatHour(epgEntry.next.start))}</span>` : ""}<span class="epg-title">${escapeFn(epgEntry.next.title)}</span></div>`
+    : "";
+  return `<div class="epg-box">${nowHtml}${nextHtml}</div>`;
+}
+
 export async function initTv(appCtx) {
   ctx = appCtx;
 
@@ -23,6 +62,23 @@ export async function initTv(appCtx) {
   });
 
   await loadTvChannels(false);
+  setInterval(() => {
+    if (document.getElementById("view-tv")?.classList.contains("active")) {
+      loadTvEpg();
+    }
+  }, 5 * 60 * 1000);
+}
+
+async function loadTvEpg() {
+  try {
+    const res = await fetch("/api/tv/epg", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && (data.byId || data.byName)) {
+      tvEpg = { byId: data.byId || {}, byName: data.byName || {} };
+      renderTv();
+    }
+  } catch (_) {}
 }
 
 async function loadTvChannels(showToast) {
@@ -34,6 +90,7 @@ async function loadTvChannels(showToast) {
     els.subtitle.textContent = `${tvData.total || 0} canales en abierto (${sources || "TDT España"})`;
     renderCategoryChips();
     renderTv();
+    loadTvEpg();
     if (showToast) ctx.toast("Lista de TV actualizada");
   } catch (err) {
     els.subtitle.textContent = "Error al cargar canales";
@@ -91,6 +148,7 @@ export function renderTv() {
       const signalLabel = hasDirectStream
         ? `${opts.length} señal${opts.length > 1 ? "es" : ""}`
         : "Directo oficial";
+      const epgHtml = renderEpgHtml(getChannelEpg(ch), ctx.escapeHtml);
 
       return `
         <div class="media-card ${isPlaying ? "playing" : ""}" data-id="${ctx.escapeHtml(ch.id)}">
@@ -100,6 +158,7 @@ export function renderTv() {
             <div class="card-title">${ctx.escapeHtml(ch.name)}</div>
             <div class="card-sub">${ctx.escapeHtml(ch.category)} · ${signalLabel}</div>
           </div>
+          ${epgHtml}
         </div>
       `;
     })
@@ -112,12 +171,14 @@ export function renderTv() {
     const ch = list.find((c) => c.id === card.dataset.id);
     if (!ch) return;
 
+    const epg = getChannelEpg(ch);
+    const epgSub = epg?.now?.title ? ` · Ahora: ${epg.now.title}` : "";
     const item = {
       favKey: `tv:${ch.name.toLowerCase()}`,
       kind: "tv",
       id: ch.id,
       name: ch.name,
-      subtitle: `${ch.category} · TV España en directo`,
+      subtitle: `${ch.category} · TV España${epgSub}`,
       logo: ch.logo || "",
       web: ch.web || "",
       options: ch.options || [],
