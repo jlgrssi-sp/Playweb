@@ -35,6 +35,73 @@ function applyTvModeClasses(enabled) {
       btn.textContent = enabled ? "📺 Modo TV: Activado" : "📺 Modo Smart TV";
     }
   });
+  if (typeof window.__playwebSyncStickyOffsets === "function") {
+    requestAnimationFrame(() => window.__playwebSyncStickyOffsets());
+  }
+}
+
+function getSafeViewportBounds() {
+  let safeTop = 12;
+  const topbar = document.querySelector(".topbar");
+  if (topbar) {
+    const r = topbar.getBoundingClientRect();
+    if (r.height > 0 && r.bottom > safeTop) safeTop = r.bottom;
+  }
+  const stickyCandidates = [
+    document.querySelector(".view.active .playlist-hero:not(.hidden)"),
+    document.querySelector(".view.active:not(.in-playlist-detail) .view-header"),
+  ];
+  for (const h of stickyCandidates) {
+    if (!h) continue;
+    const style = window.getComputedStyle(h);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const r = h.getBoundingClientRect();
+    if (r.height > 0 && r.top <= safeTop + 24 && r.bottom > safeTop) {
+      safeTop = r.bottom;
+    }
+  }
+
+  let safeBottom = window.innerHeight - 16;
+  const audioBar = document.getElementById("audioBar");
+  if (audioBar && !audioBar.classList.contains("hidden")) {
+    const ar = audioBar.getBoundingClientRect();
+    if (ar.height > 0 && ar.top < safeBottom) {
+      safeBottom = ar.top - 10;
+    }
+  }
+  return { safeTop: safeTop + 10, safeBottom };
+}
+
+function scrollFocusedIntoSafeZone(el) {
+  if (!el) return;
+  if (el.closest(".topbar") || el.closest(".view-header") || el.closest(".playlist-hero")) {
+    if (el.closest(".view-header, .playlist-hero") && window.scrollY > 0) {
+      // Si el foco sube a la cabecera fija y estamos en la parte alta, mantenerla cómoda sin ocultarla
+      const r = el.getBoundingClientRect();
+      const topbarH = document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0;
+      if (r.top < topbarH + 4) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + r.top - topbarH - 10), behavior: "auto" });
+      }
+    }
+    return;
+  }
+
+  const r = el.getBoundingClientRect();
+  const { safeTop, safeBottom } = getSafeViewportBounds();
+  if (r.top < safeTop) {
+    window.scrollTo({
+      top: Math.max(0, window.scrollY + r.top - safeTop),
+      behavior: "auto",
+    });
+  } else if (r.bottom > safeBottom) {
+    const delta = r.bottom - safeBottom;
+    // Nunca empujar el elemento por encima de safeTop
+    const maxScrollDown = Math.max(0, r.top - safeTop);
+    window.scrollTo({
+      top: window.scrollY + Math.min(delta, maxScrollDown),
+      behavior: "auto",
+    });
+  }
 }
 
 function isVisible(el) {
@@ -110,7 +177,7 @@ function moveFocusInDirection(direction) {
   const current = document.activeElement;
   if (!current || !candidates.includes(current)) {
     candidates[0].focus();
-    candidates[0].scrollIntoView({ block: "nearest", inline: "nearest" });
+    scrollFocusedIntoSafeZone(candidates[0]);
     return;
   }
 
@@ -164,7 +231,7 @@ function moveFocusInDirection(direction) {
 
   if (best) {
     best.focus();
-    best.scrollIntoView({ block: "nearest", inline: "nearest" });
+    scrollFocusedIntoSafeZone(best);
   }
 }
 

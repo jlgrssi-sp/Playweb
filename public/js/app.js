@@ -3,9 +3,9 @@ import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles } from "./iptv.js?v=8";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
-import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=12";
+import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById } from "./playlists.js?v=13";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=2";
-import { initTvRemote } from "./tv-remote.js?v=1";
+import { initTvRemote } from "./tv-remote.js?v=2";
 import { initCarMode } from "./car-mode.js?v=2";
 import {
   getSyncKey,
@@ -268,6 +268,8 @@ function switchView(viewName) {
     fetchPlaylists({ silent: true });
   }
   if (viewName === "home") renderRecents();
+  window.scrollTo({ top: 0 });
+  requestAnimationFrame(syncStickyHeaderMetrics);
 }
 
 let pushSyncTimer = null;
@@ -589,12 +591,77 @@ function bootstrap() {
 
   initSearch(appCtx);
   initPlaylists(appCtx);
+  initStickyHeaderLayout();
 
   // Manejar enlaces profundos: ?sync=PW-XXXX-YYYY y ?view=playlists&playlist=<id>
   handleUrlDeepLinks(updateSyncModalUI);
 
   // Keep-alive y reconexión automática para instancias gratuitas de Render
   startBackendHealthMonitor();
+}
+
+let stickyStuckState = false;
+
+function syncStickyHeaderMetrics() {
+  const root = document.documentElement;
+  const topbar = document.querySelector(".topbar");
+  const topbarH = topbar ? Math.round(topbar.getBoundingClientRect().height) : 68;
+  root.style.setProperty("--topbar-h", `${topbarH}px`);
+
+  const y = window.scrollY || window.pageYOffset || 0;
+  if (!stickyStuckState && y > 40) stickyStuckState = true;
+  else if (stickyStuckState && y < 10) stickyStuckState = false;
+
+  const activeView = document.querySelector(".view.active");
+  document.querySelectorAll(".view-header.is-stuck, .playlist-hero.is-stuck").forEach((el) => {
+    if (!activeView || !activeView.contains(el) || !stickyStuckState) {
+      el.classList.remove("is-stuck");
+    }
+  });
+
+  let subH = 0;
+  if (activeView) {
+    const isDetail = activeView.classList.contains("in-playlist-detail");
+    const activeStickyEl = isDetail
+      ? activeView.querySelector(".playlist-hero")
+      : activeView.querySelector(".view-header");
+
+    if (activeStickyEl) {
+      activeStickyEl.classList.toggle("is-stuck", stickyStuckState);
+      const rect = activeStickyEl.getBoundingClientRect();
+      if (rect.height > 0) subH = Math.round(rect.height);
+    }
+  }
+
+  root.style.setProperty("--sticky-scroll-pad", `${topbarH + subH + 16}px`);
+}
+
+function initStickyHeaderLayout() {
+  window.__playwebSyncStickyOffsets = syncStickyHeaderMetrics;
+  syncStickyHeaderMetrics();
+
+  if (typeof ResizeObserver !== "undefined") {
+    const topbar = document.querySelector(".topbar");
+    if (topbar) {
+      new ResizeObserver(() => syncStickyHeaderMetrics()).observe(topbar);
+    }
+  }
+
+  let rafPending = false;
+  const onScrollOrResize = () => {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      syncStickyHeaderMetrics();
+    });
+  };
+
+  window.addEventListener("scroll", onScrollOrResize, { passive: true });
+  window.addEventListener("resize", onScrollOrResize, { passive: true });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => syncStickyHeaderMetrics()).catch(() => {});
+  }
 }
 
 async function handleUrlDeepLinks(updateSyncModalUI) {

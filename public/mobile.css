@@ -434,12 +434,18 @@
   .view-header {
     flex-direction: column !important;
     align-items: stretch !important;
-    gap: 12px !important;
-    margin-bottom: 14px !important;
+    gap: 10px !important;
+    margin: -10px -12px 14px !important;
+    padding: 10px 12px 12px !important;
+  }
+
+  .view-header.is-stuck {
+    gap: 8px !important;
+    padding: 8px 12px 9px !important;
   }
 
   .view-header h1 {
-    font-size: 1.38rem !important;
+    font-size: 1.32rem !important;
   }
 
   .view-header .subtitle {
@@ -988,7 +994,35 @@
   }
 
   .playlist-detail {
-    padding: 14px !important;
+    padding: 0 14px 14px !important;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .playlist-hero {
+    margin: 0 -14px 14px;
+    padding: 14px 14px 12px;
+    gap: 10px;
+  }
+
+  .playlist-hero h2 {
+    font-size: 1.12rem;
+  }
+
+  .playlist-hero.is-stuck {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .playlist-hero.is-stuck #plDetailVisTabs,
+  .playlist-hero.is-stuck #plRenameBtn,
+  .playlist-hero.is-stuck #plDeleteBtn {
+    display: none;
+  }
+
+  .playlist-hero-actions .btn {
+    padding: 7px 11px;
+    font-size: 0.82rem;
   }
 
   .form-grid-2 {

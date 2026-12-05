@@ -1098,6 +1098,16 @@ export function getAllPlaylists() {
   return playlists.slice();
 }
 
+function setInPlaylistDetailMode(isOpen) {
+  const view = document.getElementById("view-playlists");
+  if (view) {
+    view.classList.toggle("in-playlist-detail", Boolean(isOpen));
+  }
+  if (typeof window.__playwebSyncStickyOffsets === "function") {
+    requestAnimationFrame(() => window.__playwebSyncStickyOffsets());
+  }
+}
+
 export function renderPlaylists() {
   if (!ctx) return;
 
@@ -1111,6 +1121,7 @@ export function renderPlaylists() {
     selectedPlaylistId = null;
   }
 
+  setInPlaylistDetailMode(false);
   if (els.filterTabs) els.filterTabs.classList.remove("hidden");
   els.detail.classList.add("hidden");
   els.grid.classList.remove("hidden");
@@ -1238,12 +1249,14 @@ export function renderPlaylists() {
     inlineSearchQuery = "";
     inlineSearchResults = [];
     renderPlaylistDetail(pl);
+    window.scrollTo({ top: 0 });
   };
 }
 
 function renderPlaylistDetail(pl) {
   els.grid.classList.add("hidden");
   els.detail.classList.remove("hidden");
+  setInPlaylistDetailMode(true);
   const items = pl.items || [];
   if (items.length) {
     prewarmTracks(items.slice(0, 3));
