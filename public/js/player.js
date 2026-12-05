@@ -1113,15 +1113,32 @@ export function playRadio(station) {
   startRadioStream(item, false);
 }
 
-async function startRadioStream(item, useFallback) {
+async function startRadioStream(item, useFallback = false, forceProxy = false) {
   if (hlsAudioInstance) {
     hlsAudioInstance.destroy();
     hlsAudioInstance = null;
   }
 
   const rawUrl = useFallback && item.fallback ? item.fallback : item.stream;
+  const isHttps = rawUrl.toLowerCase().startsWith("https://");
   const isHls = rawUrl.toLowerCase().includes(".m3u8");
-  const finalUrl = isHls || useFallback ? proxyUrl(rawUrl) : rawUrl;
+  // Probar conexión directa si es HTTPS (ahorra ancho de banda en el servidor); si falla o es HTTP, usar proxy
+  const shouldUseProxy = forceProxy || !isHttps;
+  const finalUrl = shouldUseProxy ? proxyUrl(rawUrl) : rawUrl;
+
+  const retryWithProxyOrFallback = () => {
+    if (currentAudioItem !== item) return;
+    if (!forceProxy && isHttps) {
+      startRadioStream(item, useFallback, true);
+      return;
+    }
+    if (!useFallback && item.fallback) {
+      audioAttemptFallback = true;
+      startRadioStream(item, true, false);
+      return;
+    }
+    setAudioPlaybackStatus("paused", "Señal no disponible — pulsa ↻ para reintentar");
+  };
 
   setAudioPlaybackStatus("loading");
 
@@ -1131,15 +1148,14 @@ async function startRadioStream(item, useFallback) {
     if (currentAudioItem !== item) return;
     if (Hls && Hls.isSupported()) {
       hlsAudioInstance = new Hls({ enableWorker: true, lowLatencyMode: true });
-      hlsAudioInstance.loadSource(proxyUrl(rawUrl));
+      hlsAudioInstance.loadSource(finalUrl);
       hlsAudioInstance.attachMedia(els.html5Audio);
       hlsAudioInstance.on(Hls.Events.MANIFEST_PARSED, () => {
         els.html5Audio.play().catch(() => {});
       });
       hlsAudioInstance.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal && !useFallback) {
-          audioAttemptFallback = true;
-          startRadioStream(item, true);
+        if (data.fatal) {
+          retryWithProxyOrFallback();
         }
       });
       return;
@@ -1148,10 +1164,7 @@ async function startRadioStream(item, useFallback) {
 
   els.html5Audio.src = finalUrl;
   els.html5Audio.play().catch(() => {
-    if (!useFallback) {
-      audioAttemptFallback = true;
-      startRadioStream(item, true);
-    }
+    retryWithProxyOrFallback();
   });
 }
 

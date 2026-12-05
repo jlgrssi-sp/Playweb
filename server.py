@@ -55,8 +55,15 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-# Contexto SSL tolerante para streams IPTV / emisoras con certificados propios
+# Contexto SSL estricto para APIs en la nube (Firebase, Upstash, GitHub) y contexto tolerante solo para streams IPTV de terceros
+STRICT_SSL_CTX = ssl.create_default_context()
 SSL_CTX = ssl._create_unverified_context()
+MAX_PROXY_STREAMS = max(8, int(os.environ.get("MAX_PROXY_STREAMS", "48")))
+_PROXY_ACTIVE_SEM = threading.BoundedSemaphore(MAX_PROXY_STREAMS)
+
+
+def _cloud_urlopen(req, timeout=10):
+    return urllib.request.urlopen(req, timeout=timeout, context=STRICT_SSL_CTX)
 
 # Caché simple en memoria: { key: (timestamp, data) }
 CACHE = {}
@@ -293,7 +300,7 @@ def _firebase_playlists_url():
 
 def _load_playlists_firebase():
     req = urllib.request.Request(_firebase_playlists_url(), method="GET")
-    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+    with _cloud_urlopen(req, timeout=8) as resp:
         raw = resp.read().decode("utf-8", errors="replace").strip()
     if not raw or raw == "null":
         return []
@@ -308,7 +315,7 @@ def _save_playlists_firebase(playlists):
         headers={"Content-Type": "application/json"},
         method="PUT",
     )
-    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+    with _cloud_urlopen(req, timeout=8) as resp:
         resp.read()
 
 
@@ -335,7 +342,7 @@ def _ensure_github_gist_id():
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=10) as resp:
             gists = json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 404):
@@ -362,7 +369,7 @@ def _ensure_github_gist_id():
         headers=_github_headers(with_json=True),
         method="POST",
     )
-    with urllib.request.urlopen(create_req, timeout=10, context=SSL_CTX) as resp:
+    with _cloud_urlopen(create_req, timeout=10) as resp:
         created = json.loads(resp.read().decode("utf-8", errors="replace"))
     GITHUB_GIST_ID = str(created.get("id") or "").strip()
     if not GITHUB_GIST_ID:
@@ -395,7 +402,7 @@ def _load_playlists_upstash():
         headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+    with _cloud_urlopen(req, timeout=8) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     raw_val = data.get("result")
     if not raw_val:
@@ -415,7 +422,7 @@ def _save_playlists_upstash(playlists):
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+    with _cloud_urlopen(req, timeout=8) as resp:
         resp.read()
 
 
@@ -426,7 +433,7 @@ def _load_playlists_gist():
         headers=_github_headers(),
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+    with _cloud_urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     files = data.get("files") or {}
     file_obj = files.get(GITHUB_GIST_FILE)
@@ -456,7 +463,7 @@ def _save_playlists_gist(playlists):
         headers=_github_headers(with_json=True),
         method="PATCH",
     )
-    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+    with _cloud_urlopen(req, timeout=10) as resp:
         resp.read()
 
 
@@ -555,7 +562,7 @@ def _load_sync_profile(sync_token):
         base = f"{FIREBASE_DB_URL}/playweb_sync/{urllib.parse.quote(token, safe='')}.json"
         url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
         req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             raw = resp.read().decode("utf-8", errors="replace").strip()
         if not raw or raw == "null":
             return None
@@ -568,7 +575,7 @@ def _load_sync_profile(sync_token):
             headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
             method="GET",
         )
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         raw_val = data.get("result")
         if not raw_val:
@@ -582,7 +589,7 @@ def _load_sync_profile(sync_token):
             headers=_github_headers(),
             method="GET",
         )
-        with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         fobj = (data.get("files") or {}).get(GITHUB_SYNC_FILE)
         if not fobj or not fobj.get("content"):
@@ -627,7 +634,7 @@ def _save_sync_profile(sync_token, profile_raw):
             headers={"Content-Type": "application/json"},
             method="PUT",
         )
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             resp.read()
         return profile
 
@@ -640,7 +647,7 @@ def _save_sync_profile(sync_token, profile_raw):
             headers={"Authorization": f"Bearer {UPSTASH_TOKEN}", "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             resp.read()
         return profile
 
@@ -651,7 +658,7 @@ def _save_sync_profile(sync_token, profile_raw):
             headers=_github_headers(),
             method="GET",
         )
-        with urllib.request.urlopen(get_req, timeout=10, context=SSL_CTX) as resp:
+        with _cloud_urlopen(get_req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         fobj = (data.get("files") or {}).get(GITHUB_SYNC_FILE)
         all_profiles = {}
@@ -676,7 +683,7 @@ def _save_sync_profile(sync_token, profile_raw):
             headers=_github_headers(with_json=True),
             method="PATCH",
         )
-        with urllib.request.urlopen(patch_req, timeout=10, context=SSL_CTX) as resp:
+        with _cloud_urlopen(patch_req, timeout=10) as resp:
             resp.read()
         return profile
 
@@ -769,7 +776,7 @@ def _load_all_iptv_shares_gist():
         headers=_github_headers(),
         method="GET",
     )
-    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+    with _cloud_urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     fobj = (data.get("files") or {}).get(GITHUB_IPTV_FILE)
     if not fobj or not fobj.get("content"):
@@ -793,7 +800,7 @@ def _save_all_iptv_shares_gist(all_shares):
         headers=_github_headers(with_json=True),
         method="PATCH",
     )
-    with urllib.request.urlopen(patch_req, timeout=10, context=SSL_CTX) as resp:
+    with _cloud_urlopen(patch_req, timeout=10) as resp:
         resp.read()
 
 
@@ -806,7 +813,7 @@ def _load_iptv_share(raw_id):
         base = f"{FIREBASE_DB_URL}/playweb_iptv_shares/{urllib.parse.quote(share_id, safe='')}.json"
         url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
         req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             raw = resp.read().decode("utf-8", errors="replace").strip()
         if raw and raw != "null":
             entry = json.loads(raw)
@@ -817,7 +824,7 @@ def _load_iptv_share(raw_id):
             headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
             method="GET",
         )
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         raw_val = data.get("result")
         if raw_val:
@@ -892,7 +899,7 @@ def _save_iptv_share(share_id_raw, encrypted_raw, owner_token="", ttl_seconds=60
             headers={"Content-Type": "application/json"},
             method="PUT",
         )
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             resp.read()
         return entry
 
@@ -908,7 +915,7 @@ def _save_iptv_share(share_id_raw, encrypted_raw, owner_token="", ttl_seconds=60
             headers={"Authorization": f"Bearer {UPSTASH_TOKEN}", "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             resp.read()
         return entry
 
@@ -947,7 +954,7 @@ def _delete_iptv_share(raw_id, owner_token="", skip_owner_check=False):
         base = f"{FIREBASE_DB_URL}/playweb_iptv_shares/{urllib.parse.quote(share_id, safe='')}.json"
         url = f"{base}?auth={urllib.parse.quote(FIREBASE_DB_SECRET, safe='')}" if FIREBASE_DB_SECRET else base
         req = urllib.request.Request(url, method="DELETE")
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             resp.read()
     elif mode == "upstash":
         key = f"playweb:iptv_share:{share_id}"
@@ -958,7 +965,7 @@ def _delete_iptv_share(raw_id, owner_token="", skip_owner_check=False):
             headers={"Authorization": f"Bearer {UPSTASH_TOKEN}", "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=8, context=SSL_CTX) as resp:
+        with _cloud_urlopen(req, timeout=8) as resp:
             resp.read()
     elif mode == "github_gist":
         all_shares = _load_all_iptv_shares_gist()
@@ -2775,10 +2782,22 @@ def _proxy_pool_put(scheme, host, port, conn):
     if not conn or getattr(conn, "sock", None) is None:
         return
     key = (scheme, host, port)
+    now = time.time()
     with _PROXY_POOL_LOCK:
+        if len(_PROXY_CONN_POOL) > 128:
+            stale_keys = [
+                k for k, v in _PROXY_CONN_POOL.items()
+                if not v or (now - v[-1][0]) >= 25.0
+            ]
+            for sk in stale_keys:
+                for _, old_c in _PROXY_CONN_POOL.pop(sk, []):
+                    try:
+                        old_c.close()
+                    except Exception:
+                        pass
         bucket = _PROXY_CONN_POOL.setdefault(key, [])
         if len(bucket) < 4:
-            bucket.append((time.time(), conn))
+            bucket.append((now, conn))
             return
     try:
         conn.close()
@@ -2884,6 +2903,8 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             and "GET /api/playlists/stream" not in msg
             and "/api/iptv/share" not in msg
             and "/api/sync/profile" not in msg
+            and "/api/auth/status" not in msg
+            and "/api/remote/" not in msg
         ):
             print(f"[HTTP] {self.address_string()} - {msg}")
 
@@ -3230,6 +3251,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(502, {"error": f"No se pudo cargar perfil sincronizado: {e}"})
 
         if path == "/api/search":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("search_get", client_ip, max_requests=45, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas búsquedas seguidas. Espera un minuto.", "results": []})
             q = (qs.get("q") or [""])[0]
             mode = (qs.get("mode") or ["all"])[0]
             try:
@@ -3377,6 +3401,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
 
         if path == "/api/playlists/import-youtube":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("yt_import", client_ip, max_requests=15, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas importaciones seguidas. Espera un minuto."})
             try:
                 body = self.read_json_body()
                 url = (body.get("url") or "").strip()
@@ -3428,6 +3455,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(500, {"error": f"No se pudieron vincular las listas: {e}"})
 
         if path == "/api/iptv/share":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("iptv_share_write", client_ip, max_requests=20, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas peticiones IPTV seguidas. Espera un minuto."})
             try:
                 body = self.read_json_body()
                 # Rechazar cualquier dato IPTV sin cifrar
@@ -3457,6 +3487,11 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo compartir el perfil IPTV cifrado: {e}"})
+
+        if path in ("/api/iptv/epg", "/api/iptv/xtream", "/api/iptv/m3u"):
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("iptv_proxy_api", client_ip, max_requests=35, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas peticiones IPTV seguidas. Espera un minuto."})
 
         if path == "/api/iptv/epg":
             try:
@@ -3528,6 +3563,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(502, {"error": f"Error cargando lista M3U: {e}"})
 
         if path == "/api/playlists/public":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("playlists_write", client_ip, max_requests=30, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiados cambios en listas seguidos. Espera un minuto."})
             try:
                 body = self.read_json_body()
                 owner_token = str(body.get("ownerToken") or self.headers.get("X-Client-Id") or "").strip()[:128]
@@ -3631,6 +3669,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(502, {"error": f"No se pudo guardar perfil sincronizado: {e}"})
 
         if path.startswith("/api/playlists/public/"):
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("playlists_write", client_ip, max_requests=30, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiados cambios en listas seguidos. Espera un minuto."})
             pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")
             if not pl_id:
                 return self.send_json(400, {"error": "ID de lista inválido."})
@@ -3670,6 +3711,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             return self._send_unauthorized()
 
         if path == "/api/iptv/share":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("iptv_share_write", client_ip, max_requests=20, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas peticiones IPTV seguidas. Espera un minuto."})
             share_id = (qs.get("id") or [""])[0].strip()
             owner_token = str(self.headers.get("X-Client-Id") or (qs.get("ownerToken") or [""])[0]).strip()[:128]
             try:
@@ -3724,6 +3768,9 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(500, {"error": f"No se pudo quitar la canción: {e}"})
 
         if path.startswith("/api/playlists/public/"):
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("playlists_write", client_ip, max_requests=30, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiados cambios en listas seguidos. Espera un minuto."})
             pl_id = urllib.parse.unquote(path[len("/api/playlists/public/"):]).strip("/")
             if not pl_id:
                 return self.send_json(400, {"error": "ID de lista inválido."})
@@ -3752,46 +3799,51 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
         if not is_safe_public_url(target_url):
             return self.send_json(403, {"error": "Destino bloqueado por seguridad"})
 
-        headers = {
-            "User-Agent": custom_ua or USER_AGENT,
-            "Accept": "*/*",
-            "Accept-Encoding": "identity",
-            "Connection": "keep-alive",
-        }
-        if "Range" in self.headers:
-            headers["Range"] = self.headers["Range"]
+        if not _PROXY_ACTIVE_SEM.acquire(timeout=1.5):
+            return self.send_json(503, {"error": "Servidor ocupado (límite de conexiones simultáneas alcanzado)."})
 
         conn = None
         resp = None
-        try:
-            final_url, p_scheme, p_host, p_port, conn, resp = _proxy_open_pooled(
-                target_url,
-                headers,
-                method="HEAD" if head_only else "GET",
-                timeout=18,
-            )
-        except PermissionError as e:
-            return self.send_json(403, {"error": str(e)})
-        except Exception as e:
-            return self.send_json(502, {"error": f"Proxy error: {e}"})
-
-        if resp.status >= 400:
-            err_status = resp.status
-            try:
-                resp.read()
-            except Exception:
-                pass
-            if not resp.will_close:
-                _proxy_pool_put(p_scheme, p_host, p_port, conn)
-            else:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-            return self.send_json(err_status, {"error": f"Upstream HTTP {err_status}"})
-
         reusable_returned = False
         try:
+            headers = {
+                "User-Agent": custom_ua or USER_AGENT,
+                "Accept": "*/*",
+                "Accept-Encoding": "identity",
+                "Connection": "keep-alive",
+            }
+            if "Range" in self.headers:
+                headers["Range"] = self.headers["Range"]
+
+            try:
+                final_url, p_scheme, p_host, p_port, conn, resp = _proxy_open_pooled(
+                    target_url,
+                    headers,
+                    method="HEAD" if head_only else "GET",
+                    timeout=18,
+                )
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"Proxy error: {e}"})
+
+            if resp.status >= 400:
+                err_status = resp.status
+                try:
+                    resp.read()
+                except Exception:
+                    pass
+                if not resp.will_close:
+                    _proxy_pool_put(p_scheme, p_host, p_port, conn)
+                    reusable_returned = True
+                else:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    reusable_returned = True
+                return self.send_json(err_status, {"error": f"Upstream HTTP {err_status}"})
+
             status = resp.status
             content_type = resp.getheader("Content-Type") or "application/octet-stream"
             content_length_hdr = resp.getheader("Content-Length")
@@ -3870,14 +3922,17 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             pass
         finally:
             if not reusable_returned:
-                try:
-                    resp.close()
-                except Exception:
-                    pass
-                try:
-                    conn.close()
-                except Exception:
-                    pass
+                if resp is not None:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            _PROXY_ACTIVE_SEM.release()
 
 
 def _prewarm_tv():
