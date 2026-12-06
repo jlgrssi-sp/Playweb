@@ -3460,8 +3460,10 @@ html[data-theme="light"] .nav-item:hover {
 }
 
 html[data-theme="light"] .nav-item.active {
+  background: linear-gradient(135deg, #5b5ef2, #4338ca);
+  border-color: #4f46e5;
   color: #ffffff;
-  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.28);
+  box-shadow: 0 6px 16px rgba(79, 70, 229, 0.3);
 }
 
 html[data-theme="light"] .nav-badge {
@@ -3527,6 +3529,11 @@ html[data-theme="light"] .poster-thumb,
 html[data-theme="light"] .song-cover {
   background: #e9eef7;
   border: 1px solid rgba(15, 23, 42, 0.11);
+  color: #1e293b;
+}
+
+html[data-theme="light"] .station-avatar[style] {
+  color: #ffffff;
 }
 
 html[data-theme="light"] .segmented {
@@ -3978,6 +3985,27 @@ html[data-theme="light"] .remote-tab-btn.active,
 html[data-theme="light"] .remote-voice-pill.active {
   background: rgba(85, 88, 238, 0.16);
   border-color: var(--accent);
+  color: #3730a3;
+}
+
+html[data-theme="light"] .topbar-mode-btn.armed,
+html[data-theme="light"] .mobile-icon-pill.armed,
+html[data-theme="light"] .remote-voice-pill.armed {
+  background: #059669 !important;
+  border-color: #047857 !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.35);
+}
+
+html[data-theme="light"] .mobile-icon-pill.active {
+  background: linear-gradient(135deg, #5b5ef2, #4338ca);
+  border-color: #4f46e5;
+  color: #ffffff;
+}
+
+html[data-theme="light"] .btn-connect-mobile {
+  background: linear-gradient(135deg, rgba(79, 70, 229, 0.14), rgba(236, 72, 153, 0.12));
+  border-color: rgba(79, 70, 229, 0.34);
   color: #3730a3;
 }
 
