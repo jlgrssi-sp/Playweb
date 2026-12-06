@@ -329,7 +329,7 @@ export function triggerRemoteOk() {
   return false;
 }
 
-export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onStopPlayback, onSwitchView, isActivelyPlaying } = {}) {
+export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onStopPlayback, onSwitchView, isActivelyPlaying, onMusicScreensaverToggle } = {}) {
   let enabled = isTvModeEnabled();
   applyTvModeClasses(enabled);
 
@@ -338,6 +338,7 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   let idleTimer = null;
   let screensaverKind = null; // null | "video" | "audio"
   let wasVideoMinimized = false;
+  let wasVideoControls = true;
   let wasAudioExpanded = false;
   let enteredNativeFullscreen = false;
   let lastPointerX = null;
@@ -380,6 +381,11 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     if (videoOv && !videoOv.classList.contains("hidden")) {
       screensaverKind = "video";
       wasVideoMinimized = videoOv.classList.contains("minimized");
+      const html5Vid = document.getElementById("html5Video");
+      if (html5Vid) {
+        wasVideoControls = html5Vid.controls !== false;
+        html5Vid.controls = false;
+      }
       videoOv.classList.remove("minimized");
       videoOv.classList.add("tv-screensaver-video");
       document.documentElement.classList.add("tv-screensaver-active");
@@ -403,6 +409,7 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
       audioBar.classList.add("expanded", "tv-screensaver-audio");
       document.body.classList.add("player-sheet-open");
       document.documentElement.classList.add("tv-screensaver-active");
+      onMusicScreensaverToggle?.(true);
     }
   };
 
@@ -418,12 +425,17 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
         videoOv.classList.remove("tv-screensaver-video");
         if (wasVideoMinimized) videoOv.classList.add("minimized");
       }
+      const html5Vid = document.getElementById("html5Video");
+      if (html5Vid && wasVideoControls) {
+        html5Vid.controls = true;
+      }
       if (enteredNativeFullscreen && document.fullscreenElement && typeof document.exitFullscreen === "function") {
         document.exitFullscreen().catch(() => {});
       }
       enteredNativeFullscreen = false;
       wasVideoMinimized = false;
     } else if (prevKind === "audio") {
+      onMusicScreensaverToggle?.(false);
       const audioBar = document.getElementById("audioBar");
       if (audioBar) {
         audioBar.classList.remove("tv-screensaver-audio");

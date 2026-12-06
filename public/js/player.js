@@ -291,6 +291,7 @@ const els = {
   audioBar: document.getElementById("audioBar"),
   html5Audio: document.getElementById("html5Audio"),
   ytAudioHost: document.getElementById("ytAudioHost"),
+  tvScreensaverYtStage: document.getElementById("tvScreensaverYtStage"),
   audioCover: document.getElementById("audioCover"),
   audioTitle: document.getElementById("audioTitle"),
   audioSubtitle: document.getElementById("audioSubtitle"),
@@ -650,6 +651,179 @@ function stopYtProgressPolling() {
   if (ytProgressTimer) {
     clearInterval(ytProgressTimer);
     ytProgressTimer = null;
+  }
+}
+
+let tvSsActive = false;
+let tvSsPlayer = null;
+let tvSsReady = false;
+let tvSsVideoId = "";
+let tvSsSyncTimer = null;
+let tvSsRequestSeq = 0;
+
+function stopTvSsYtPlayer() {
+  tvSsRequestSeq += 1;
+  if (tvSsSyncTimer) {
+    clearInterval(tvSsSyncTimer);
+    tvSsSyncTimer = null;
+  }
+  tvSsReady = false;
+  tvSsVideoId = "";
+  if (tvSsPlayer) {
+    try { tvSsPlayer.stopVideo?.(); } catch (_) {}
+    try { tvSsPlayer.destroy?.(); } catch (_) {}
+    tvSsPlayer = null;
+  }
+  if (els.tvScreensaverYtStage) {
+    els.tvScreensaverYtStage.classList.add("hidden");
+    els.tvScreensaverYtStage.innerHTML = `<div id="tvScreensaverYtMount"></div>`;
+  }
+  if (els.ytAudioHost) {
+    els.ytAudioHost.classList.remove("tv-screensaver-yt-active");
+  }
+  if (els.audioBar) {
+    els.audioBar.classList.remove("has-video");
+  }
+}
+
+function syncTvSsFrameToHtml5Audio() {
+  if (!tvSsActive || !tvSsPlayer || !tvSsReady || musicEngine !== "html5" || currentAudioMode !== "music") return;
+  try {
+    if (els.html5Audio.paused) {
+      if (tvSsPlayer.getPlayerState?.() === window.YT?.PlayerState?.PLAYING) {
+        tvSsPlayer.pauseVideo();
+      }
+      return;
+    }
+    if (tvSsPlayer.getPlayerState?.() !== window.YT?.PlayerState?.PLAYING) {
+      tvSsPlayer.playVideo();
+    }
+    if (typeof tvSsPlayer.setPlaybackRate === "function") {
+      tvSsPlayer.setPlaybackRate(currentAudioSpeed);
+    }
+    const targetSec = els.html5Audio.currentTime || 0;
+    const ytSec = tvSsPlayer.getCurrentTime?.() || 0;
+    if (Math.abs(targetSec - ytSec) > 1.4) {
+      tvSsPlayer.seekTo(targetSec, true);
+    }
+  } catch (_) {}
+}
+
+async function syncTvScreensaverMedia() {
+  if (!tvSsActive || currentAudioMode !== "music" || !currentAudioItem?.videoId) {
+    stopTvSsYtPlayer();
+    return;
+  }
+
+  const targetVid = currentAudioItem.videoId;
+  if (musicEngine === "youtube") {
+    if (tvSsSyncTimer) {
+      clearInterval(tvSsSyncTimer);
+      tvSsSyncTimer = null;
+    }
+    if (tvSsPlayer) {
+      try { tvSsPlayer.destroy?.(); } catch (_) {}
+      tvSsPlayer = null;
+      tvSsReady = false;
+      tvSsVideoId = "";
+    }
+    els.tvScreensaverYtStage?.classList.add("hidden");
+    els.ytAudioHost?.classList.add("tv-screensaver-yt-active");
+    els.audioBar?.classList.add("has-video");
+    return;
+  }
+
+  els.ytAudioHost?.classList.remove("tv-screensaver-yt-active");
+  if (tvSsPlayer && tvSsReady && tvSsVideoId === targetVid) {
+    els.tvScreensaverYtStage?.classList.remove("hidden");
+    els.audioBar?.classList.add("has-video");
+    syncTvSsFrameToHtml5Audio();
+    return;
+  }
+
+  const reqSeq = ++tvSsRequestSeq;
+  els.audioBar?.classList.remove("has-video");
+  if (els.tvScreensaverYtStage) {
+    els.tvScreensaverYtStage.classList.add("hidden");
+    els.tvScreensaverYtStage.innerHTML = `<div id="tvScreensaverYtMount"></div>`;
+  }
+  if (tvSsPlayer) {
+    try { tvSsPlayer.destroy?.(); } catch (_) {}
+    tvSsPlayer = null;
+  }
+  tvSsReady = false;
+  tvSsVideoId = targetVid;
+
+  try {
+    const YT = await loadYouTubeIframeAPI();
+    if (reqSeq !== tvSsRequestSeq || !tvSsActive || currentAudioItem?.videoId !== targetVid || musicEngine !== "html5") {
+      return;
+    }
+    const startSec = Math.max(0, Math.floor(els.html5Audio?.currentTime || 0));
+    const isSecureOrigin =
+      window.location.protocol === "https:" ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+    const playerVars = {
+      autoplay: 1,
+      controls: 0,
+      disablekb: 1,
+      fs: 0,
+      rel: 0,
+      modestbranding: 1,
+      iv_load_policy: 3,
+      mute: 1,
+      playsinline: 1,
+      start: startSec,
+    };
+    if (isSecureOrigin) playerVars.origin = window.location.origin;
+
+    tvSsPlayer = new YT.Player("tvScreensaverYtMount", {
+      height: "100%",
+      width: "100%",
+      videoId: targetVid,
+      playerVars,
+      events: {
+        onReady: () => {
+          if (reqSeq !== tvSsRequestSeq || !tvSsActive) return;
+          tvSsReady = true;
+          try {
+            tvSsPlayer.mute();
+            if (typeof tvSsPlayer.setPlaybackRate === "function") {
+              tvSsPlayer.setPlaybackRate(currentAudioSpeed);
+            }
+            const cur = els.html5Audio?.currentTime || 0;
+            if (cur > 1) tvSsPlayer.seekTo(cur, true);
+            if (!els.html5Audio?.paused) tvSsPlayer.playVideo();
+          } catch (_) {}
+          if (tvSsSyncTimer) clearInterval(tvSsSyncTimer);
+          tvSsSyncTimer = setInterval(syncTvSsFrameToHtml5Audio, 1500);
+        },
+        onStateChange: (ev) => {
+          if (reqSeq !== tvSsRequestSeq || !tvSsActive) return;
+          if (ev.data === YT.PlayerState.PLAYING) {
+            els.tvScreensaverYtStage?.classList.remove("hidden");
+            els.audioBar?.classList.add("has-video");
+            syncTvSsFrameToHtml5Audio();
+          }
+        },
+        onError: () => {
+          if (reqSeq !== tvSsRequestSeq) return;
+          // Si YouTube bloquea el embed de este vídeo, se mantiene la carátula limpia sin cortar el audio
+          els.tvScreensaverYtStage?.classList.add("hidden");
+          els.audioBar?.classList.remove("has-video");
+        },
+      },
+    });
+  } catch (_) {}
+}
+
+export function setTvMusicScreensaverActive(active) {
+  tvSsActive = Boolean(active);
+  if (tvSsActive) {
+    syncTvScreensaverMedia();
+  } else {
+    stopTvSsYtPlayer();
   }
 }
 
@@ -1153,6 +1327,8 @@ export function stopAudio() {
   // Ocultar y colapsar la UI de inmediato para evitar bloqueos en iOS Safari
   currentAudioMode = null;
   currentAudioItem = null;
+  tvSsActive = false;
+  stopTvSsYtPlayer();
   clearSleepTimer(true);
   if (els.audioSleepMenu) els.audioSleepMenu.classList.add("hidden");
   if (els.audioQueueDrawer) els.audioQueueDrawer.classList.add("hidden");
@@ -1246,6 +1422,7 @@ export function playRadio(station) {
   callbacks.addRecent(item);
   renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
+  if (tvSsActive) syncTvScreensaverMedia();
 
   startRadioStream(item, false);
 }
@@ -1460,6 +1637,7 @@ async function startYtAudioTrack(track) {
   callbacks.addRecent(item);
   renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
+  if (tvSsActive) syncTvScreensaverMedia();
 
   // Pre-calentar en el servidor las próximas pistas inmediatamente
   const upcoming = getUpcomingTracks(3);
@@ -1533,6 +1711,7 @@ async function startYtIframeFallback(item) {
   } catch (_) {}
 
   setAudioPlaybackStatus("loading", "Conectando reproductor alternativo...");
+  if (tvSsActive) syncTvScreensaverMedia();
   try {
     const player = await ensureYtAudioPlayer();
     if (currentAudioItem !== item || currentAudioMode !== "music") return;
@@ -1886,6 +2065,7 @@ export function playVideo(item) {
   callbacks.addRecent(item);
   renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
+  if (tvSsActive) syncTvScreensaverMedia();
 
   loadCurrentVideoOption(false);
 }
@@ -2247,6 +2427,7 @@ export function playYouTube(video) {
   callbacks.addRecent(item);
   renderAudioQueueDrawer();
   callbacks.onPlaybackChange(item);
+  if (tvSsActive) syncTvScreensaverMedia();
 }
 
 export function getActiveItem() {

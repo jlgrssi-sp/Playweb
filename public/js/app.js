@@ -19,6 +19,7 @@ import {
   toggleAudioRepeat,
   retryCurrentRadio,
   cycleSleepTimer,
+  setTvMusicScreensaverActive,
 } from "./player.js?v=9";
 import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
@@ -1027,6 +1028,7 @@ async function bootstrap() {
       const snap = getFullPlaybackSnapshot();
       return Boolean(snap && snap.mode && snap.status === "playing");
     },
+    onMusicScreensaverToggle: setTvMusicScreensaverActive,
     onStopPlayback: () => {
       stopVideo();
       stopAudio();
