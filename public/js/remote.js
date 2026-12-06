@@ -1,8 +1,9 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
-import { createWakeWordController, isVoiceSupported, getWakeWord, createAiPushToTalk } from "./voice.js?v=7";
+import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=8";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
+const REMOTE_RECENT_ROOMS_KEY = "playweb_remote_recent_rooms_v1";
 
 function loadStoredHostCreds() {
   for (const store of [localStorage, sessionStorage]) {
@@ -77,11 +78,13 @@ export function initRemoteControl({
     ctrlOverlay: document.getElementById("remoteControllerOverlay"),
     ctrlRoomLabel: document.getElementById("remoteCtrlRoomLabel"),
     ctrlCloseBtn: document.getElementById("remoteCtrlCloseBtn"),
+    recentScreens: document.getElementById("remoteRecentScreens"),
+    volumeSlider: document.getElementById("remoteVolumeSlider"),
+    volumePctLabel: document.getElementById("remoteVolumePctLabel"),
     nowTitle: document.getElementById("remoteNowTitle"),
     nowSub: document.getElementById("remoteNowSub"),
     voiceBar: document.getElementById("remoteVoiceBar"),
     voiceBtn: document.getElementById("remoteVoiceBtn"),
-    aiVoiceBtn: document.getElementById("remoteAiVoiceBtn"),
     voiceEditBtn: document.getElementById("remoteVoiceEditBtn"),
     searchForm: document.getElementById("remoteSearchForm"),
     searchInput: document.getElementById("remoteSearchInput"),
@@ -475,6 +478,59 @@ export function initRemoteControl({
     }
   }
 
+  let isDraggingVolume = false;
+  let lastVolumeSentAt = 0;
+
+  function loadRecentRooms() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(REMOTE_RECENT_ROOMS_KEY) || "[]");
+      return Array.isArray(raw) ? raw.filter((r) => r && r.room && r.secret) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveRecentRoom(room, secret, label = "") {
+    if (!room || !secret) return;
+    try {
+      const list = loadRecentRooms().filter((r) => r.room !== room);
+      list.unshift({
+        room,
+        secret,
+        label: label || `Sala ${room.slice(0, 6)}`,
+        ts: Date.now(),
+      });
+      localStorage.setItem(REMOTE_RECENT_ROOMS_KEY, JSON.stringify(list.slice(0, 4)));
+      renderRecentRooms();
+    } catch (_) {}
+  }
+
+  function removeRecentRoom(room) {
+    try {
+      const list = loadRecentRooms().filter((r) => r.room !== room);
+      localStorage.setItem(REMOTE_RECENT_ROOMS_KEY, JSON.stringify(list));
+      renderRecentRooms();
+    } catch (_) {}
+  }
+
+  function renderRecentRooms() {
+    if (!els.recentScreens) return;
+    const list = loadRecentRooms();
+    if (!list.length) {
+      els.recentScreens.innerHTML = "";
+      return;
+    }
+    els.recentScreens.innerHTML = list
+      .map((r) => {
+        const isCur = ctrlCreds && ctrlCreds.room === r.room;
+        return `<span class="remote-recent-pill ${isCur ? "active" : ""}" data-rroom="${r.room}">
+          <span data-rswitch="${r.room}">📺 ${r.label}</span>
+          <button type="button" class="remote-recent-del" data-rdel="${r.room}" title="Quitar pantalla">✕</button>
+        </span>`;
+      })
+      .join("");
+  }
+
   async function refreshRemoteState() {
     if (!ctrlCreds) return;
     try {
@@ -489,6 +545,11 @@ export function initRemoteControl({
       const st = await res.json();
       if (els.ctrlRoomLabel) {
         els.ctrlRoomLabel.textContent = `🟢 Conectado · Sala ${ctrlCreds.room.slice(0, 6)}`;
+      }
+      if (typeof st.volume === "number" && !isDraggingVolume) {
+        const pct = Math.max(0, Math.min(100, Math.round(st.volume * 100)));
+        if (els.volumeSlider) els.volumeSlider.value = String(pct);
+        if (els.volumePctLabel) els.volumePctLabel.textContent = st.muted ? "🔇" : `${pct}%`;
       }
       if (els.nowTitle) {
         els.nowTitle.textContent = st.title || "Nada reproduciéndose en la pantalla";
@@ -526,15 +587,10 @@ export function initRemoteControl({
     els.voiceEditBtn.addEventListener("click", () => onOpenVoiceWakeModal?.());
   }
 
-  const sendParsedRemoteOrder = async (parsed, spoken, commandPart = "") => {
+  const sendParsedRemoteOrder = async (parsed, spoken) => {
     if (!parsed) return;
     if (parsed.type === "unknown") {
-      if (commandPart || spoken) {
-        await sendCmd("voice_ai", commandPart || spoken);
-        setTimeout(refreshRemoteState, 500);
-      } else if (toast) {
-        toast(`No entendí "${spoken}". Di "ayuda" o empieza por "buscar ..."`);
-      }
+      if (toast) toast(`No entendí "${spoken}". Di "ayuda" o empieza por "buscar ..."`);
       return;
     }
     if (toast) toast(`🎤 → TV: "${spoken}"`);
@@ -630,45 +686,10 @@ export function initRemoteControl({
         toast(
           insecure
             ? "Para usar el micrófono en el móvil abre PlayWeb por HTTPS (en HTTP local el navegador bloquea el micro)"
-            : "Este navegador móvil no soporta SpeechRecognition (usa Safari, Chrome o 🤖 IA)"
+            : "Este navegador móvil no soporta SpeechRecognition (usa Safari o Chrome)"
         );
       }
     });
-  }
-
-  if (els.aiVoiceBtn) {
-    const remoteAiCtrl = createAiPushToTalk({
-      inCarMode: false,
-      toast,
-      getContext: () => ({ view: "remote_tv", inCarMode: false }),
-      beforeListen: () => remoteVoiceCtrl?.suspend(),
-      afterListen: () => remoteVoiceCtrl?.resume({ silent: true }),
-      onStateChange: (st) => {
-        els.aiVoiceBtn.classList.toggle("recording", st === "recording");
-        els.aiVoiceBtn.classList.toggle("thinking", st === "thinking");
-        els.aiVoiceBtn.textContent = st === "recording" ? "🎙 Habla..." : st === "thinking" ? "🤖..." : "🤖 IA";
-      },
-      onResolved: async ({ source, transcript, parsed, ai, reply }) => {
-        if (source === "local" && parsed) {
-          await sendParsedRemoteOrder(parsed, transcript, transcript);
-        } else if (ai && ai.action && ai.action !== "unknown") {
-          if (reply && toast) toast(`🤖 → TV: ${reply}`);
-          const flatPayload = {
-            action: ai.action,
-            value: typeof ai.value === "string" || typeof ai.value === "number" ? ai.value : null,
-            song: ai.value && typeof ai.value === "object" ? (ai.value.song || "") : "",
-            playlist: ai.value && typeof ai.value === "object" ? (ai.value.playlist || "") : "",
-            reply: reply || "",
-          };
-          await sendCmd("voice_ai_exec", flatPayload);
-          setTimeout(refreshRemoteState, 400);
-        } else if (transcript) {
-          await sendCmd("voice_ai", transcript);
-          setTimeout(refreshRemoteState, 500);
-        }
-      },
-    });
-    els.aiVoiceBtn.addEventListener("click", () => remoteAiCtrl.trigger());
   }
 
   function closeController() {
@@ -693,9 +714,11 @@ export function initRemoteControl({
   function openController(room, secret) {
     onControllerToggle?.(true);
     ctrlCreds = { room, secret };
+    saveRecentRoom(room, secret);
     ctrlDisconnectedToastShown = false;
     if (els.ctrlRoomLabel) els.ctrlRoomLabel.textContent = `Conectando · Sala ${room.slice(0, 6)}`;
     if (els.ctrlOverlay) els.ctrlOverlay.classList.remove("hidden");
+    renderRecentRooms();
     switchRemoteTab("touch");
     refreshRemoteState();
     if (ctrlPollTimer) clearInterval(ctrlPollTimer);
@@ -805,6 +828,46 @@ export function initRemoteControl({
   setupTouchpad();
 
   if (els.ctrlCloseBtn) els.ctrlCloseBtn.addEventListener("click", closeController);
+  if (els.recentScreens) {
+    els.recentScreens.addEventListener("click", (e) => {
+      const delBtn = e.target.closest("[data-rdel]");
+      if (delBtn) {
+        e.stopPropagation();
+        removeRecentRoom(delBtn.dataset.rdel);
+        return;
+      }
+      const swBtn = e.target.closest("[data-rswitch], [data-rroom]");
+      if (!swBtn) return;
+      const room = swBtn.dataset.rswitch || swBtn.dataset.rroom;
+      const found = loadRecentRooms().find((r) => r.room === room);
+      if (found) {
+        openController(found.room, found.secret);
+        if (toast) toast(`📺 Cambiado a ${found.label}`);
+      }
+    });
+  }
+  if (els.volumeSlider) {
+    els.volumeSlider.addEventListener("pointerdown", () => { isDraggingVolume = true; });
+    els.volumeSlider.addEventListener("pointerup", () => { isDraggingVolume = false; });
+    els.volumeSlider.addEventListener("pointercancel", () => { isDraggingVolume = false; });
+    els.volumeSlider.addEventListener("input", () => {
+      isDraggingVolume = true;
+      const pct = parseInt(els.volumeSlider.value, 10) || 0;
+      if (els.volumePctLabel) els.volumePctLabel.textContent = `${pct}%`;
+      const now = Date.now();
+      if (now - lastVolumeSentAt >= 90) {
+        lastVolumeSentAt = now;
+        sendCmd("set_volume", pct, { silent: true });
+      }
+    });
+    els.volumeSlider.addEventListener("change", () => {
+      isDraggingVolume = false;
+      const pct = parseInt(els.volumeSlider.value, 10) || 0;
+      if (els.volumePctLabel) els.volumePctLabel.textContent = `${pct}%`;
+      sendCmd("set_volume", pct, { silent: true });
+      setTimeout(refreshRemoteState, 240);
+    });
+  }
   if (els.ctrlOverlay) {
     els.ctrlOverlay.addEventListener("click", (e) => {
       const tabBtn = e.target.closest(".remote-tab-btn[data-rtab]");

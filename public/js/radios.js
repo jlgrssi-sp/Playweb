@@ -50,6 +50,9 @@ export async function initRadios(appCtx) {
 }
 
 async function loadCuratedRadios() {
+  if (typeof ctx?.renderSkeletonCards === "function") {
+    ctx.renderSkeletonCards(els.grid, 10, "card");
+  }
   try {
     const res = await fetch("/api/radios");
     radioData = await res.json();
@@ -61,7 +64,11 @@ async function loadCuratedRadios() {
 }
 
 async function loadDirectory(q = "", tag = "") {
-  els.grid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Buscando emisoras españolas en el directorio...</p></div>`;
+  if (typeof ctx?.renderSkeletonCards === "function") {
+    ctx.renderSkeletonCards(els.grid, 10, "card");
+  } else {
+    els.grid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Buscando emisoras españolas en el directorio...</p></div>`;
+  }
   renderChips();
   try {
     const params = new URLSearchParams({ limit: "90" });

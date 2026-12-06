@@ -1,4 +1,4 @@
-import { playVideo } from "./player.js?v=9";
+import { playVideo, isEpisodeWatched } from "./player.js?v=9";
 import { renderEpgHtml } from "./tv.js?v=8";
 import { renderQrSvg } from "./mobile.js?v=3";
 import {
@@ -710,7 +710,11 @@ async function loadCurrentSection() {
   }
 
   els.catsList.innerHTML = `<div style="padding:12px;color:var(--text-muted);font-size:0.85rem;">Cargando...</div>`;
-  els.itemsGrid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando catálogo...</p></div>`;
+  if (typeof ctx?.renderSkeletonCards === "function") {
+    ctx.renderSkeletonCards(els.itemsGrid, 8, "card");
+  } else {
+    els.itemsGrid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando catálogo...</p></div>`;
+  }
 
   try {
     if (currentSection === "live") {
@@ -937,16 +941,60 @@ function playIptvVod(item) {
   });
 }
 
+let watchedSyncListenerAttached = false;
+
 async function openSeriesDetail(series) {
   els.itemsGrid.classList.add("hidden");
   els.seriesDetail.classList.remove("hidden");
   els.seriesDetail.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando episodios de ${ctx.escapeHtml(series.name)}...</p></div>`;
+
+  if (!watchedSyncListenerAttached) {
+    watchedSyncListenerAttached = true;
+    window.addEventListener("playweb:watched-updated", (e) => {
+      const fk = e?.detail?.favKey;
+      if (!fk || els.seriesDetail.classList.contains("hidden")) return;
+      els.seriesDetail.querySelectorAll(".episode-row").forEach((rowEl) => {
+        if (rowEl.dataset.favKey === fk) {
+          rowEl.classList.add("watched");
+          const titleBox = rowEl.querySelector("strong");
+          if (titleBox && !rowEl.querySelector(".ep-watched-badge")) {
+            titleBox.insertAdjacentHTML("afterend", '<span class="ep-watched-badge">✓ Visto</span>');
+          }
+        }
+      });
+    });
+  }
 
   try {
     const info = await xtreamCall(activeProfile, "get_series_info", { series_id: series.series_id });
     const episodesBySeason = info.episodes || {};
     const seasons = Object.keys(episodesBySeason);
     const meta = info.info || {};
+    const base = activeProfile.serverUrl.replace(/\/$/, "");
+    const u = encodeURIComponent(activeProfile.username);
+    const p = encodeURIComponent(activeProfile.password);
+
+    const episodeQueue = [];
+    const seasonEntries = seasons.map((s) => {
+      const rows = (episodesBySeason[s] || []).map((ep) => {
+        const ext = ep.container_extension || "mp4";
+        const epTitle = ep.title || `Episodio ${ep.episode_num || ""}`;
+        const favKey = `iptv_ep:${activeProfile.id}:${ep.id}`;
+        const url = `${base}/series/${u}/${p}/${ep.id}.${ext}`;
+        const qIdx = episodeQueue.length;
+        episodeQueue.push({
+          favKey,
+          kind: "iptv",
+          name: `${series.name} — ${epTitle}`,
+          subtitle: `${activeProfile.name} · T${s} · E${ep.episode_num || ""}`,
+          logo: series.cover || "",
+          options: [{ url, format: ext, label: ext.toUpperCase() }],
+          isLive: false,
+        });
+        return { ep, epTitle, favKey, qIdx, watched: isEpisodeWatched(favKey) };
+      });
+      return { season: s, rows };
+    });
 
     els.seriesDetail.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">
@@ -957,17 +1005,17 @@ async function openSeriesDetail(series) {
         <button class="btn btn-secondary" id="backToSeriesBtn">← Volver</button>
       </div>
       ${
-        seasons.length
-          ? seasons
+        seasonEntries.length
+          ? seasonEntries
               .map(
-                (s) => `
-            <h3 style="margin:16px 0 10px;">Temporada ${ctx.escapeHtml(s)}</h3>
-            ${(episodesBySeason[s] || [])
+                ({ season, rows }) => `
+            <h3 style="margin:16px 0 10px;">Temporada ${ctx.escapeHtml(season)}</h3>
+            ${rows
               .map(
-                (ep) => `
-              <div class="episode-row" data-ep-id="${ctx.escapeHtml(String(ep.id))}" data-ext="${ctx.escapeHtml(ep.container_extension || "mp4")}" data-title="${ctx.escapeHtml(ep.title || `Episodio ${ep.episode_num}`)}">
+                ({ ep, epTitle, favKey, qIdx, watched }) => `
+              <div class="episode-row ${watched ? "watched" : ""}" data-qidx="${qIdx}" data-fav-key="${ctx.escapeHtml(favKey)}">
                 <div>
-                  <strong>E${ctx.escapeHtml(String(ep.episode_num || ""))} · ${ctx.escapeHtml(ep.title || "Episodio")}</strong>
+                  <strong>E${ctx.escapeHtml(String(ep.episode_num || ""))} · ${ctx.escapeHtml(epTitle)}</strong>${watched ? '<span class="ep-watched-badge">✓ Visto</span>' : ""}
                 </div>
                 <span class="btn btn-primary" style="padding:5px 12px;font-size:0.8rem;">▶ Ver</span>
               </div>
@@ -989,17 +1037,13 @@ async function openSeriesDetail(series) {
     els.seriesDetail.onclick = (e) => {
       const row = e.target.closest(".episode-row");
       if (!row) return;
-      const base = activeProfile.serverUrl.replace(/\/$/, "");
-      const u = encodeURIComponent(activeProfile.username);
-      const p = encodeURIComponent(activeProfile.password);
-      const url = `${base}/series/${u}/${p}/${row.dataset.epId}.${row.dataset.ext}`;
+      const idx = parseInt(row.dataset.qidx, 10);
+      const epItem = Number.isFinite(idx) ? episodeQueue[idx] : null;
+      if (!epItem) return;
       playVideo({
-        favKey: `iptv_ep:${activeProfile.id}:${row.dataset.epId}`,
-        kind: "iptv",
-        name: `${series.name} — ${row.dataset.title}`,
-        subtitle: `${activeProfile.name} · Serie`,
-        options: [{ url, format: row.dataset.ext, label: row.dataset.ext.toUpperCase() }],
-        isLive: false,
+        ...epItem,
+        episodeQueue,
+        episodeIndex: idx,
       });
     };
   } catch (err) {

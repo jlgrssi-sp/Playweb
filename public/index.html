@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=20" />
+  <link rel="stylesheet" href="./styles.css?v=21" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -108,11 +108,11 @@
             <span class="mobile-pill-badge hidden" id="mobileFavBadge">0</span>
           </button>
           <button class="mobile-icon-pill hidden" id="voiceModeBtnMobile" aria-label='Voz "Picha"' title='Voz "Picha"'>🎤</button>
-          <button class="mobile-icon-pill" id="aiVoiceBtnMobile" aria-label="Asistente IA de voz" title="Asistente IA (toca y habla o escribe)">🤖</button>
           <button class="mobile-icon-pill" id="carModeBtnMobile" aria-label="Modo Coche" title="Modo Coche">🚗</button>
           <div class="mobile-more-wrap">
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
             <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu">
+              <button type="button" class="mobile-more-item" id="mobileThemeBtn">🎨 Tema: Oscuro</button>
               <button type="button" class="mobile-more-item" id="mobileSyncBtn">🔄 Sincronizar dispositivos</button>
               <button type="button" class="mobile-more-item" id="mobileVoiceWakeBtn">🗣️ Palabra de voz: "Picha"</button>
               <button type="button" class="mobile-more-item" id="mobileRemoteHostBtn">🎛️ Mando móvil → Pantalla</button>
@@ -127,16 +127,21 @@
             <span class="live-dot"></span> Reproduciendo
           </button>
           <button class="topbar-mode-btn hidden" id="voiceModeBtnTop" title='Voz manos libres: di tu palabra de inicio + pausa, siguiente, volumen o un canal/canción'>🎤 <span>Voz</span></button>
-          <button class="topbar-mode-btn" id="aiVoiceBtnTop" title="Asistente IA por voz (un toque, entiende lenguaje natural)">🤖 <span>IA</span></button>
-          <button class="icon-btn hidden" id="voiceWakeSettingsBtnTop" title="Cambiar palabra de inicio de voz">🗣️</button>
           <button class="topbar-mode-btn" id="carModeBtnTop" title="Modo Coche (Controles grandes y pantalla activa)">🚗 <span>Coche</span></button>
           <button class="topbar-mode-btn" id="tvModeToggleTop" title="Modo Smart TV (Navegación con mando)">📺 <span>Modo TV</span></button>
           <button class="topbar-mode-btn tv-only-btn" id="tvZoomToggleBtn" title="Tamaño de texto para TV desde el sofá">🔍 <span>Zoom</span></button>
           <button class="icon-btn" id="remoteHostBtnTop" title="Controlar esta pantalla desde el móvil (QR)">🎛️</button>
-          <button class="icon-btn hidden" id="accessSessionBtnTop" title="Acceso privado / Invitar amigos">🔐</button>
-          <button class="icon-btn" id="syncDevicesBtnTop" title="Sincronizar dispositivos (Clave / QR)">🔄</button>
-          <button class="icon-btn" id="connectMobileBtnTop" title="Abrir en Móvil / Tablet (QR)">📱</button>
-          <button class="icon-btn" id="backupBtnTop" title="Copia de seguridad (Exportar / Importar)">💾</button>
+          <div class="topbar-settings-wrap">
+            <button class="icon-btn" id="settingsMenuBtnTop" title="Ajustes, Tema, Sincronización y Cuenta" aria-expanded="false">⚙️</button>
+            <div class="topbar-settings-menu hidden" id="settingsMenuDropdown" role="menu">
+              <button type="button" class="mobile-more-item" id="themeCycleBtnTop">🎨 Tema: Oscuro</button>
+              <button type="button" class="mobile-more-item hidden" id="voiceWakeSettingsBtnTop">🗣️ Palabra de voz</button>
+              <button type="button" class="mobile-more-item" id="syncDevicesBtnTop">🔄 Sincronizar dispositivos</button>
+              <button type="button" class="mobile-more-item" id="connectMobileBtnTop">📱 Abrir en Móvil (QR)</button>
+              <button type="button" class="mobile-more-item hidden" id="accessSessionBtnTop">🔐 Acceso privado / Amigos</button>
+              <button type="button" class="mobile-more-item" id="backupBtnTop">💾 Copia de seguridad</button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -168,6 +173,21 @@
               <button class="btn btn-primary" id="carModeBtnHome">🚗 Modo Coche</button>
               <button class="btn btn-secondary" data-goto="playlists">🎶 Mis Listas</button>
             </div>
+          </div>
+
+          <div class="section-block hidden" id="homeContinueBlock">
+            <div class="section-head">
+              <h2>Seguir viendo y escuchando</h2>
+            </div>
+            <div class="cards-grid compact-grid" id="homeContinueGrid"></div>
+          </div>
+
+          <div class="section-block hidden" id="homeFavQuickBlock">
+            <div class="section-head">
+              <h2>Tus favoritos rápidos</h2>
+              <button class="btn-link" data-goto="favorites">Ver todos</button>
+            </div>
+            <div class="cards-grid compact-grid" id="homeFavQuickGrid"></div>
           </div>
 
           <div class="section-block" id="homeRecentsBlock" style="display:none;">
@@ -597,6 +617,10 @@
         </div>
         <div class="video-controls-top">
           <select id="videoSourceSelect" class="source-select hidden" title="Cambiar señal"></select>
+          <select id="videoQualitySelect" class="source-select hidden" title="Calidad de vídeo (HLS)"></select>
+          <select id="videoAudioTrackSelect" class="source-select hidden" title="Pista de audio"></select>
+          <select id="videoSubtitleSelect" class="source-select hidden" title="Subtítulos"></select>
+          <button class="btn-mini hidden" id="videoSpeedBtn" title="Velocidad de reproducción">1x</button>
           <button class="icon-btn hidden" id="videoPipBtn" title="Ventana flotante (Picture-in-Picture)">⧉</button>
           <button class="icon-btn hidden" id="videoCastBtn" title="Enviar a TV (AirPlay / Cast)">📡</button>
           <button class="icon-btn hidden" id="videoAddPlaylistBtn" title="Añadir a una lista de reproducción">🎶+</button>
@@ -609,6 +633,11 @@
       <div class="video-viewport" id="videoViewport">
         <video id="html5Video" controls playsinline autoplay x-webkit-airplay="allow"></video>
         <div id="youtubeContainer" class="youtube-container hidden"></div>
+        <div class="video-vod-quickbar hidden" id="videoVodQuickBar">
+          <button type="button" class="btn-mini" id="videoSkipBackBtn">⏪ -10s</button>
+          <button type="button" class="btn-mini" id="videoSkipFwdBtn">⏩ +10s</button>
+          <button type="button" class="btn-mini primary hidden" id="videoNextEpBtn">⏭ Siguiente episodio</button>
+        </div>
         <div class="video-status-overlay hidden" id="videoStatusOverlay">
           <div class="spinner"></div>
           <p id="videoStatusText">Conectando con la señal...</p>
@@ -650,6 +679,7 @@
         <button class="icon-btn hidden" id="audioNextBtn" title="Siguiente">⏭</button>
         <button class="icon-btn hidden" id="audioRepeatBtn" title="Repetir lista">🔁</button>
         <button class="icon-btn hidden" id="audioQueueBtn" title="Cola de reproducción">📜</button>
+        <button class="btn-mini hidden" id="audioSpeedBtn" title="Velocidad de reproducción">1x</button>
         <button class="icon-btn sleep-btn" id="audioSleepBtn" title="Temporizador de apagado">⏲</button>
         <button class="icon-btn" id="audioRetryBtn" title="Cambiar señal / Reconectar">↻</button>
         <button class="icon-btn hidden" id="audioAddPlaylistBtn" title="Añadir a una lista de reproducción">🎶+</button>
@@ -948,7 +978,6 @@
         <button type="button" class="car-pill-btn hidden" id="carRepeatBtn">🔁 Repetir</button>
         <button type="button" class="car-pill-btn hidden" id="carRetryRadioBtn">↻ Reconectar emisora</button>
         <button type="button" class="car-pill-btn hidden" id="carVoiceBtn" title="Voz: controla el reproductor (pausa, siguiente, volumen...) o pide radios, listas y canciones">🎤 Voz</button>
-        <button type="button" class="car-pill-btn" id="carAiVoiceBtn" title="Asistente IA (toca y di cualquier orden en lenguaje natural)">🤖 IA</button>
         <button type="button" class="car-pill-btn car-pill-icon-btn hidden" id="carVoiceWakeBtn" title="Cambiar palabra de activación por voz">⚙️</button>
         <button type="button" class="car-pill-btn" id="carSleepBtn">⏲ Apagado</button>
       </div>
@@ -1031,9 +1060,10 @@
         <div class="remote-now-sub" id="remoteNowSub">Mueve el puntero táctil o usa los controles</div>
       </div>
 
+      <div class="remote-recent-screens hidden" id="remoteRecentScreens"></div>
+
       <div class="remote-voice-bar hidden" id="remoteVoiceBar">
         <button type="button" class="remote-voice-pill" id="remoteVoiceBtn" title="Controla la TV por voz diciendo tu palabra de inicio + tu orden">🎙 Voz TV</button>
-        <button type="button" class="remote-voice-ai-btn" id="remoteAiVoiceBtn" title="Asistente IA directo para controlar la TV">🤖 IA</button>
         <button type="button" class="remote-voice-edit-btn" id="remoteVoiceEditBtn" title="Cambiar palabra de activación por voz">⚙️</button>
       </div>
 
@@ -1075,6 +1105,12 @@
           <button type="button" class="btn btn-secondary" data-rcmd="vol_down" aria-label="Bajar volumen">🔉</button>
           <button type="button" class="btn btn-secondary" data-rcmd="vol_up" aria-label="Subir volumen">🔊</button>
           <button type="button" class="btn btn-secondary" data-rcmd="mute" aria-label="Silenciar">🔇</button>
+        </div>
+
+        <div class="remote-vol-row">
+          <span>🔉</span>
+          <input type="range" id="remoteVolumeSlider" min="0" max="100" step="2" value="90" aria-label="Volumen de la pantalla" />
+          <span id="remoteVolumePctLabel">90%</span>
         </div>
       </div>
 
@@ -1129,6 +1165,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=31"></script>
+  <script type="module" src="./js/app.js?v=32"></script>
 </body>
 </html>

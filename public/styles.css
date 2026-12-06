@@ -3068,38 +3068,6 @@ html.tv-zoom-xl {
   cursor: pointer;
 }
 
-.remote-voice-ai-btn {
-  flex: 0 0 auto;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(167, 139, 250, 0.45);
-  background: rgba(124, 58, 237, 0.16);
-  color: #f3f0ff;
-  font-weight: 700;
-  font-size: 0.85rem;
-  cursor: pointer;
-  transition: all 0.16s ease;
-}
-
-.remote-voice-ai-btn.recording,
-.topbar-mode-btn.ai-recording,
-.mobile-icon-pill.ai-recording,
-.car-pill-btn.ai-recording {
-  background: rgba(239, 68, 68, 0.28) !important;
-  border-color: #f87171 !important;
-  color: #fef2f2 !important;
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
-}
-
-.remote-voice-ai-btn.thinking,
-.topbar-mode-btn.ai-thinking,
-.mobile-icon-pill.ai-thinking,
-.car-pill-btn.ai-thinking {
-  background: rgba(245, 158, 11, 0.25) !important;
-  border-color: #fbbf24 !important;
-  color: #fffbeb !important;
-}
-
 .car-pill-icon-btn {
   flex: 0 0 48px !important;
   min-width: 48px;
@@ -3121,6 +3089,275 @@ html.tv-zoom-xl {
   color: #ecfdf5;
   box-shadow: 0 0 16px rgba(16, 185, 129, 0.4);
 }
+
+/* ==========================================================================
+   TEMAS (Claro / OLED Negro Puro) + Ajustes Topbar + Skeletons + Player Pro
+   ========================================================================== */
+html[data-theme="oled"] {
+  --bg: #000000;
+  --bg-elev: #07090d;
+  --bg-card: #0c0f16;
+  --bg-card-hover: #141925;
+}
+
+html[data-theme="light"] {
+  --bg: #f1f5f9;
+  --bg-elev: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #eef2ff;
+  --border: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.2);
+  --text: #0f172a;
+  --text-muted: #475569;
+  --accent-glow: rgba(99, 102, 241, 0.18);
+}
+
+html[data-theme="light"] .sidebar,
+html[data-theme="light"] .topbar {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+html[data-theme="light"] .audio-bar,
+html[data-theme="light"] .mobile-more-menu,
+html[data-theme="light"] .topbar-settings-menu,
+html[data-theme="light"] .modal-card,
+html[data-theme="light"] .card-panel {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .topbar-mode-btn,
+html[data-theme="light"] .icon-btn,
+html[data-theme="light"] .btn-secondary,
+html[data-theme="light"] .chip,
+html[data-theme="light"] .nav-item {
+  color: #0f172a;
+}
+
+.topbar-settings-wrap {
+  position: relative;
+}
+
+.topbar-settings-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 245px;
+  background: #121725;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  z-index: 98;
+}
+
+/* Skeleton loaders */
+@keyframes pwShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.skeleton-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeleton-block {
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.05) 25%, rgba(255, 255, 255, 0.12) 50%, rgba(255, 255, 255, 0.05) 75%);
+  background-size: 200% 100%;
+  animation: pwShimmer 1.3s infinite linear;
+}
+
+html[data-theme="light"] .skeleton-block {
+  background: linear-gradient(90deg, #e2e8f0 25%, #f8fafc 50%, #e2e8f0 75%);
+  background-size: 200% 100%;
+}
+
+/* Barra de progreso en tarjetas de Seguir viendo */
+.card-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.card-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+
+/* Ahora Sonando expandido en Escritorio */
+@media (min-width: 1025px) {
+  .audio-bar:not(.expanded) .audio-info {
+    cursor: pointer;
+  }
+
+  .audio-bar.expanded {
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    height: 100vh;
+    z-index: 92;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 18px;
+    padding: 28px;
+    background: radial-gradient(circle at 50% 25%, rgba(99, 102, 241, 0.25), rgba(9, 11, 16, 0.97) 68%);
+    backdrop-filter: blur(22px);
+  }
+
+  .audio-bar.expanded .audio-sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: absolute;
+    top: 18px;
+    left: 28px;
+    right: 28px;
+  }
+
+  .audio-bar.expanded .audio-info {
+    flex-direction: column;
+    text-align: center;
+    gap: 14px;
+    width: min(460px, 90vw);
+  }
+
+  .audio-bar.expanded .audio-cover {
+    width: 220px;
+    height: 220px;
+    border-radius: 24px;
+    font-size: 4rem;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  }
+
+  .audio-bar.expanded .audio-title {
+    font-size: 1.45rem;
+  }
+
+  .audio-bar.expanded .audio-center {
+    width: min(560px, 90vw);
+  }
+
+  .audio-bar.expanded .audio-right {
+    width: min(360px, 80vw);
+    justify-content: center;
+  }
+}
+
+/* Barra rápida VOD en visor de vídeo (-10s, +10s, siguiente episodio) */
+.video-vod-quickbar {
+  position: absolute;
+  left: 50%;
+  bottom: 58px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(9, 11, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(10px);
+  z-index: 6;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.video-viewport:hover .video-vod-quickbar,
+.video-viewport:focus-within .video-vod-quickbar {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .video-vod-quickbar {
+    opacity: 0.92;
+    bottom: 66px;
+  }
+}
+
+/* Mando: salas recientes y slider de volumen */
+.remote-recent-screens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.remote-vol-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 4px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+
+.remote-vol-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent, #7c3aed);
+}
+
+/* Episodio visto en Series IPTV y reordenar canciones */
+.episode-row.watched {
+  opacity: 0.78;
+}
+
+.ep-watched-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.pl-inline-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+html[data-theme="light"] .audio-bar.expanded {
+  background: radial-gradient(circle at 50% 15%, rgba(124, 58, 237, 0.14), rgba(248, 250, 252, 0.99) 70%);
+  color: var(--text);
+}
+
+html[data-theme="light"] .audio-bar.expanded .audio-title {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .audio-bar.expanded .audio-subtitle,
+html[data-theme="light"] .audio-bar.expanded .audio-progress-wrap span {
+  color: #475569;
+}
+
+html[data-theme="light"] .ep-watched-badge {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+
 
 
 

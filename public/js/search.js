@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube } from "./player.js?v=9";
+import { playAudioTrack, playYouTube, enqueueAudioTracks } from "./player.js?v=9";
 import { openAddToPlaylistModal } from "./playlists.js?v=18";
 
 let ctx = null;
@@ -52,6 +52,17 @@ export function initSearch(appCtx) {
     renderQueue();
   });
 
+  window.addEventListener("playweb:queue-updated", (e) => {
+    const det = e?.detail;
+    if (!det || det.mode !== "music" || !Array.isArray(det.tracks) || !det.tracks.length) return;
+    queue = det.tracks.map((t) => ({
+      ...t,
+      title: t.title || t.name || "Pista",
+      audioOnly: true,
+    }));
+    renderQueue();
+  });
+
   els.grid.innerHTML = `
     <div class="empty-state">
       <h3>Busca cualquier canción o vídeo</h3>
@@ -66,7 +77,11 @@ export async function performSearch(query, modeOverride = null) {
     els.modeTabs.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === currentMode));
   }
   els.input.value = query;
-  els.grid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Buscando "${ctx.escapeHtml(query)}"...</p></div>`;
+  if (typeof ctx?.renderSkeletonCards === "function") {
+    ctx.renderSkeletonCards(els.grid, 6, currentMode === "music" ? "row" : "card");
+  } else {
+    els.grid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Buscando "${ctx.escapeHtml(query)}"...</p></div>`;
+  }
 
   try {
     const params = new URLSearchParams({ q: query, mode: currentMode });
@@ -157,10 +172,13 @@ export function renderResults() {
 
       if (action === "queue") {
         e.stopPropagation();
-        if (!queue.some((q) => q.videoId === track.videoId)) {
-          queue.push({ ...track, audioOnly: true });
-          renderQueue();
-          ctx.toast("Canción añadida a la cola");
+        const result = await enqueueAudioTracks({ ...track, audioOnly: true });
+        if (result.started) {
+          ctx.toast(`▶ Reproduciendo y añadiendo "${track.title}" a la cola`);
+        } else if (result.count > 0) {
+          ctx.toast(`✓ "${track.title}" añadida a la cola de reproducción`);
+        } else {
+          ctx.toast(`"${track.title}" ya está en la cola`);
         }
         return;
       }

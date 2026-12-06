@@ -20,10 +20,8 @@ import {
   isVoiceSupported,
   normalizeVoice,
   getWakeWord,
-  interpretVoiceWithAI,
-  createAiPushToTalk,
   findTrackInPlaylists,
-} from "./voice.js?v=7";
+} from "./voice.js?v=8";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"
@@ -64,7 +62,6 @@ const els = {
   repeatBtn: document.getElementById("carRepeatBtn"),
   retryRadioBtn: document.getElementById("carRetryRadioBtn"),
   voiceBtn: document.getElementById("carVoiceBtn"),
-  aiVoiceBtn: document.getElementById("carAiVoiceBtn"),
   voiceWakeBtn: document.getElementById("carVoiceWakeBtn"),
   sleepBtn: document.getElementById("carSleepBtn"),
   tabs: document.getElementById("carSourceTabs"),
@@ -430,15 +427,7 @@ export function initCarMode(appCtx) {
     }
   };
 
-  const buildCarAiContext = () => ({
-    view: "car",
-    inCarMode: true,
-    playlists: getAllPlaylists().map((p) => p.name).slice(0, 25),
-    favorites: (ctx.getFavorites ? ctx.getFavorites() : []).map((f) => f.name).slice(0, 20),
-    radios: cachedStations.map((s) => s.name).slice(0, 30),
-  });
-
-  const executeCarParsedOrder = async (parsed, spoken, commandPart = "", { allowAiFallback = true } = {}) => {
+  const executeCarParsedOrder = async (parsed, spoken) => {
     if (!parsed) return;
     if (parsed.type === "cmd") {
       const st = getAudioPlaybackState();
@@ -580,15 +569,6 @@ export function initCarMode(appCtx) {
     }
 
     if (parsed.type === "unknown") {
-      if (allowAiFallback && (commandPart || spoken)) {
-        await ensureRadiosLoaded();
-        const ai = await interpretVoiceWithAI(commandPart || spoken, buildCarAiContext());
-        if (ai && ai.action && ai.action !== "unknown") {
-          if (ai.reply) ctx.toast(`🤖 ${ai.reply}`);
-          await executeCarAiDecision(ai);
-          return;
-        }
-      }
       ctx.toast(`No entendí "${spoken}". Di "ayuda" o "buscar ..."`);
       return;
     }
@@ -680,27 +660,7 @@ export function initCarMode(appCtx) {
     }
   };
 
-  const executeCarAiDecision = async (ai) => {
-    if (!ai || !ai.action || ai.action === "unknown") {
-      ctx.toast(ai?.reply || "No entendí la orden en Modo Coche");
-      return;
-    }
-    if (ai.action === "open_playlist" || ai.action === "play_playlist") {
-      await executeCarParsedOrder({ type: ai.action, query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
-    } else if (ai.action === "play_track_in_playlist") {
-      const song = typeof ai.value === "object" ? (ai.value?.song || "") : String(ai.value || "");
-      const playlist = typeof ai.value === "object" ? (ai.value?.playlist || "") : "";
-      await executeCarParsedOrder({ type: "play_track_in_playlist", query: song, playlist }, song, "", { allowAiFallback: false });
-    } else if (ai.action === "open_local") {
-      await executeCarParsedOrder({ type: "open_local", query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
-    } else if (ai.action === "search_ui") {
-      await executeCarParsedOrder({ type: "search_ui", query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
-    } else {
-      await executeCarParsedOrder({ type: "cmd", action: ai.action, value: ai.value }, "", "", { allowAiFallback: false });
-    }
-  };
-
-  if (els.voiceBtn && isVoiceSupported()) {
+    if (els.voiceBtn && isVoiceSupported()) {
     els.voiceBtn.classList.remove("hidden");
     if (els.voiceWakeBtn) {
       els.voiceWakeBtn.classList.remove("hidden");
@@ -715,39 +675,12 @@ export function initCarMode(appCtx) {
       inCarMode: true,
       toast: (msg) => ctx.toast(msg),
       onStateChange: renderVoicePill,
-      onOrder: async (parsed, spoken, commandPart) => {
+      onOrder: async (parsed, spoken) => {
         ctx.toast(`🎤 "${spoken}"`);
-        await executeCarParsedOrder(parsed, spoken, commandPart, { allowAiFallback: true });
+        await executeCarParsedOrder(parsed, spoken);
       },
     });
     els.voiceBtn.addEventListener("click", () => carVoiceCtrl?.toggle());
-  }
-
-  if (els.aiVoiceBtn) {
-    const carAiCtrl = createAiPushToTalk({
-      inCarMode: true,
-      toast: (msg) => ctx.toast(msg),
-      getContext: buildCarAiContext,
-      beforeListen: () => {
-        ensureRadiosLoaded();
-        carVoiceCtrl?.suspend();
-      },
-      afterListen: () => carVoiceCtrl?.resume({ silent: true }),
-      onStateChange: (st) => {
-        els.aiVoiceBtn.classList.toggle("ai-recording", st === "recording");
-        els.aiVoiceBtn.classList.toggle("ai-thinking", st === "thinking");
-        els.aiVoiceBtn.textContent = st === "recording" ? "🎙 Habla..." : st === "thinking" ? "🤖..." : "🤖 IA";
-      },
-      onResolved: async ({ source, transcript, parsed, ai, reply }) => {
-        if (source === "local" && parsed) {
-          await executeCarParsedOrder(parsed, transcript, transcript, { allowAiFallback: true });
-        } else if (ai) {
-          if (reply) ctx.toast(`🤖 ${reply}`);
-          await executeCarAiDecision(ai);
-        }
-      },
-    });
-    els.aiVoiceBtn.addEventListener("click", () => carAiCtrl.trigger());
   }
 
   if (els.tabs) {

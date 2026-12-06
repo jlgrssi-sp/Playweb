@@ -82,7 +82,11 @@ async function loadTvEpg() {
 }
 
 async function loadTvChannels(showToast) {
-  els.grid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando canales de televisión española en directo...</p></div>`;
+  if (typeof ctx?.renderSkeletonCards === "function") {
+    ctx.renderSkeletonCards(els.grid, 10, "card");
+  } else {
+    els.grid.innerHTML = `<div class="empty-state"><div class="spinner" style="margin:0 auto 12px;"></div><p>Cargando canales de televisión española en directo...</p></div>`;
+  }
   try {
     const res = await fetch("/api/tv");
     tvData = await res.json();

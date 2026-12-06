@@ -458,15 +458,23 @@ export function initMobileExperience({ switchView, toast }) {
   }
 
   if (audioBar && audioInfo) {
+    audioInfo.title = "Pulsa para expandir o contraer Ahora Sonando";
     audioInfo.addEventListener("click", (e) => {
-      if (!isTouchLayout()) return;
+      e.stopPropagation();
       if (!audioBar.classList.contains("expanded")) {
-        e.stopPropagation();
         audioBar.classList.add("expanded");
         document.body.classList.add("player-sheet-open");
+      } else if (!isTouchLayout()) {
+        collapseAudioSheet();
       }
     });
   }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && audioBar?.classList.contains("expanded")) {
+      collapseAudioSheet();
+    }
+  });
 
   if (audioCollapseBtn) {
     audioCollapseBtn.addEventListener("click", (e) => {

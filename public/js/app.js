@@ -12,6 +12,7 @@ import {
   prevAudioTrack,
   seekRelative,
   adjustVolume,
+  setVolumeDirect,
   toggleMute,
   getFullPlaybackSnapshot,
   toggleAudioShuffle,
@@ -26,18 +27,16 @@ import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=14";
-import { initRemoteControl } from "./remote.js?v=9";
+import { initCarMode } from "./car-mode.js?v=15";
+import { initRemoteControl } from "./remote.js?v=10";
 import {
   createWakeWordController,
   isVoiceSupported,
   normalizeVoice,
   getWakeWord,
   setWakeWord,
-  interpretVoiceWithAI,
-  createAiPushToTalk,
   findTrackInPlaylists,
-} from "./voice.js?v=7";
+} from "./voice.js?v=8";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -92,9 +91,17 @@ const els = {
   views: document.querySelectorAll(".view"),
   favCountBadge: document.getElementById("favCountBadge"),
   favoritesGrid: document.getElementById("favoritesGrid"),
+  homeContinueBlock: document.getElementById("homeContinueBlock"),
+  homeContinueGrid: document.getElementById("homeContinueGrid"),
+  homeFavQuickBlock: document.getElementById("homeFavQuickBlock"),
+  homeFavQuickGrid: document.getElementById("homeFavQuickGrid"),
   homeRecentsBlock: document.getElementById("homeRecentsBlock"),
   homeRecentsGrid: document.getElementById("homeRecentsGrid"),
   clearRecentsBtn: document.getElementById("clearRecentsBtn"),
+  settingsMenuBtnTop: document.getElementById("settingsMenuBtnTop"),
+  settingsMenuDropdown: document.getElementById("settingsMenuDropdown"),
+  themeCycleBtnTop: document.getElementById("themeCycleBtnTop"),
+  mobileThemeBtn: document.getElementById("mobileThemeBtn"),
   globalSearchForm: document.getElementById("globalSearchForm"),
   globalSearchInput: document.getElementById("globalSearchInput"),
   toastContainer: document.getElementById("toastContainer"),
@@ -164,6 +171,56 @@ export function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+const THEME_KEY = "playweb_theme_v1";
+const THEME_MODES = [
+  { id: "dark", topLabel: "🎨 Tema: Oscuro", mobileLabel: "🌙 Oscuro", toast: "Tema oscuro" },
+  { id: "light", topLabel: "☀️ Tema: Claro", mobileLabel: "☀️ Claro", toast: "Tema claro" },
+  { id: "oled", topLabel: "🖤 Tema: Negro OLED", mobileLabel: "🖤 OLED", toast: "Tema Negro OLED" },
+];
+
+function applyTheme(themeId) {
+  const mode = THEME_MODES.find((t) => t.id === themeId) || THEME_MODES[0];
+  if (mode.id === "dark") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = mode.id;
+  }
+  try { localStorage.setItem(THEME_KEY, mode.id); } catch (_) {}
+  if (els.themeCycleBtnTop) els.themeCycleBtnTop.textContent = mode.topLabel;
+  if (els.mobileThemeBtn) els.mobileThemeBtn.textContent = mode.mobileLabel;
+  return mode;
+}
+
+function getCurrentThemeId() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY) || "dark";
+    return THEME_MODES.some((t) => t.id === saved) ? saved : "dark";
+  } catch (_) {
+    return "dark";
+  }
+}
+
+applyTheme(getCurrentThemeId());
+
+export function renderSkeletonCards(container, count = 8, variant = "card") {
+  if (!container) return;
+  const n = Math.max(1, Math.min(24, count || 8));
+  if (variant === "row") {
+    container.innerHTML = `<div class="song-list">${Array.from({ length: n }, () => '<div class="skeleton-block" style="height:62px;border-radius:12px;"></div>').join("")}</div>`;
+    return;
+  }
+  container.innerHTML = Array.from(
+    { length: n },
+    () => `
+      <div class="media-card skeleton-card" aria-hidden="true">
+        <div class="skeleton-block" style="height:54px;width:54px;border-radius:12px;"></div>
+        <div class="skeleton-block" style="height:16px;width:78%;"></div>
+        <div class="skeleton-block" style="height:12px;width:52%;"></div>
+      </div>
+    `
+  ).join("");
 }
 
 function toast(message) {
@@ -265,6 +322,12 @@ function renderSavedCards(container, list, allowRemoveFav = false) {
         : icon;
       const prog = item.favKey ? progMap[item.favKey] : null;
       const resumeBadge = prog && prog.time >= 5 ? ` · ⏩ ${formatResumeShort(prog.time)}` : "";
+      const pct = prog && prog.time >= 5 && prog.duration > 0
+        ? Math.max(3, Math.min(100, Math.round((prog.time / prog.duration) * 100)))
+        : 0;
+      const progressBarHtml = pct
+        ? `<div class="card-progress-track"><div class="card-progress-fill" style="width:${pct}%"></div></div>`
+        : "";
       return `
         <div class="media-card" data-idx="${idx}">
           ${allowRemoveFav ? `<button class="card-fav active" data-remove="${idx}" title="Quitar de favoritos">★</button>` : ""}
@@ -275,6 +338,7 @@ function renderSavedCards(container, list, allowRemoveFav = false) {
               <div class="card-sub">${escapeHtml((item.subtitle || item.groupName || item.kind) + resumeBadge)}</div>
             </div>
           </div>
+          ${progressBarHtml}
           ${
             item.videoId
               ? `<div class="video-card-actions"><button class="btn-mini primary" data-play="${idx}">▶ Reproducir</button><button class="btn-mini" data-addpl="${idx}">+ Lista</button></div>`
@@ -316,11 +380,34 @@ function renderSavedCards(container, list, allowRemoveFav = false) {
   };
 }
 
+function renderHomeContinueAndFavs() {
+  if (els.homeContinueBlock && els.homeContinueGrid) {
+    const progMap = getPlaybackProgressMap();
+    const inProgress = recents
+      .filter((item) => {
+        const prog = item.favKey ? progMap[item.favKey] : null;
+        if (!prog || prog.time < 5) return false;
+        if (prog.duration > 30 && prog.time / prog.duration >= 0.95) return false;
+        return true;
+      })
+      .slice(0, 6);
+    els.homeContinueBlock.style.display = inProgress.length ? "block" : "none";
+    if (inProgress.length) renderSavedCards(els.homeContinueGrid, inProgress, false);
+  }
+  if (els.homeFavQuickBlock && els.homeFavQuickGrid) {
+    const quickFavs = favorites.slice(0, 6);
+    els.homeFavQuickBlock.style.display = quickFavs.length ? "block" : "none";
+    if (quickFavs.length) renderSavedCards(els.homeFavQuickGrid, quickFavs, false);
+  }
+}
+
 function renderFavorites() {
   renderSavedCards(els.favoritesGrid, favorites, true);
+  renderHomeContinueAndFavs();
 }
 
 function renderRecents() {
+  renderHomeContinueAndFavs();
   if (!recents.length) {
     els.homeRecentsBlock.style.display = "none";
     return;
@@ -519,6 +606,7 @@ const appCtx = {
   getRecents: () => recents.slice(),
   toggleFavorite,
   addRecent,
+  renderSkeletonCards,
   getActiveFavKey: () => getActiveItem()?.favKey || null,
   onLocalDataChanged: schedulePushSyncProfile,
   onCarModeToggle: (opened) => {
@@ -546,6 +634,80 @@ async function bootstrap() {
   // Menú móvil
   els.mobileMenuBtn.addEventListener("click", () => {
     els.sidebar.classList.toggle("open");
+  });
+
+  // Menú desplegable de Ajustes en cabecera (agrupado)
+  if (els.settingsMenuBtnTop && els.settingsMenuDropdown) {
+    els.settingsMenuBtnTop.addEventListener("click", (e) => {
+      e.stopPropagation();
+      els.settingsMenuDropdown.classList.toggle("hidden");
+    });
+    els.settingsMenuDropdown.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (btn && btn !== els.themeCycleBtnTop) {
+        els.settingsMenuDropdown.classList.add("hidden");
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (!els.settingsMenuDropdown.classList.contains("hidden")) {
+        if (!els.settingsMenuDropdown.contains(e.target) && e.target !== els.settingsMenuBtnTop) {
+          els.settingsMenuDropdown.classList.add("hidden");
+        }
+      }
+    });
+  }
+
+  // Selector de tema (Oscuro / Claro / Negro OLED)
+  function cycleTheme() {
+    const cur = getCurrentThemeId();
+    const curIdx = THEME_MODES.findIndex((t) => t.id === cur);
+    const next = THEME_MODES[(curIdx + 1) % THEME_MODES.length];
+    applyTheme(next.id);
+    toast(`🎨 ${next.toast}`);
+  }
+  applyTheme(getCurrentThemeId());
+  if (els.themeCycleBtnTop) els.themeCycleBtnTop.addEventListener("click", cycleTheme);
+  if (els.mobileThemeBtn) els.mobileThemeBtn.addEventListener("click", cycleTheme);
+
+  // Atajos de teclado globales en escritorio
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.body.classList.contains("tv-remote-mode")) return;
+    const tag = (document.activeElement?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable) return;
+    const openModal = document.querySelector(".modal-backdrop:not(.hidden), .access-gate-overlay:not(.hidden), #carModeOverlay:not(.hidden), #remoteControllerOverlay:not(.hidden)");
+    if (openModal) return;
+
+    if (e.code === "Space") {
+      if (tag === "BUTTON" || tag === "A") return;
+      if (!getActiveItem()) return;
+      e.preventDefault();
+      runAppCommand("toggle_play");
+    } else if (e.key === "ArrowLeft") {
+      if (!getActiveItem()) return;
+      e.preventDefault();
+      seekRelative(-10);
+      toast("⏪ -10s");
+    } else if (e.key === "ArrowRight") {
+      if (!getActiveItem()) return;
+      e.preventDefault();
+      seekRelative(10);
+      toast("⏩ +10s");
+    } else if (e.key === "m" || e.key === "M") {
+      if (!getActiveItem()) return;
+      e.preventDefault();
+      runAppCommand("mute");
+    } else if (e.key === "f" || e.key === "F") {
+      const videoOv = document.getElementById("videoOverlay");
+      const viewport = document.getElementById("videoViewport");
+      if (!videoOv || videoOv.classList.contains("hidden") || videoOv.classList.contains("minimized") || !viewport) return;
+      e.preventDefault();
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else if (typeof viewport.requestFullscreen === "function") {
+        viewport.requestFullscreen().catch(() => {});
+      }
+    }
   });
 
   // Limpiar recientes
@@ -1093,6 +1255,11 @@ async function bootstrap() {
       const pct = Math.round((nextVol ?? 0.9) * 100);
       if (ytIframe) sendYouTubeIframeCmd(ytIframe, "setVolume", [pct]);
       toast(`🔊 Volumen ${pct}%`);
+    } else if (action === "set_volume") {
+      const targetPct = Math.max(0, Math.min(100, parseInt(value, 10) || 0));
+      const nextVol = setVolumeDirect(targetPct / 100);
+      const pct = Math.round((nextVol ?? 0) * 100);
+      if (ytIframe) sendYouTubeIframeCmd(ytIframe, "setVolume", [pct]);
     } else if (action === "mute" || action === "unmute") {
       let muted;
       if (action === "unmute") {
@@ -1232,13 +1399,6 @@ async function bootstrap() {
       document.getElementById("tvZoomToggleBtn")?.click();
     } else if (action === "open_remote") {
       document.getElementById("remoteHostBtnTop")?.click();
-    } else if (action === "voice_ai" && value) {
-      Promise.resolve().then(async () => {
-        const ai = await interpretVoiceWithAI(String(value), buildVoiceContext());
-        executeVoiceAiDecision(ai, String(value));
-      });
-    } else if (action === "voice_ai_exec" && value && typeof value === "object") {
-      executeVoiceAiDecision(value);
     } else if (action === "toggle_car") {
       const carOv = document.getElementById("carModeOverlay");
       const isOpen = carOv && !carOv.classList.contains("hidden");
@@ -1356,49 +1516,6 @@ async function bootstrap() {
   const voiceBtnTop = document.getElementById("voiceModeBtnTop");
   const voiceBtnMobile = document.getElementById("voiceModeBtnMobile");
   const isRemoteControllerParam = Boolean(new URLSearchParams(window.location.search).get("remote"));
-  const buildVoiceContext = () => {
-    const activeViewEl = document.querySelector(".view.active");
-    const curView = activeViewEl?.id?.replace(/^view-/, "") || "home";
-    const carOv = document.getElementById("carModeOverlay");
-    return {
-      view: curView,
-      inCarMode: Boolean(carOv && !carOv.classList.contains("hidden")),
-      playlists: getAllPlaylists().map((p) => p.name).slice(0, 25),
-      favorites: favorites.map((f) => f.name).slice(0, 20),
-      radios: cachedVoiceStations.map((s) => s.name).slice(0, 30),
-      tvChannels: cachedVoiceTvChannels.map((c) => c.name).slice(0, 30),
-    };
-  };
-
-  const executeVoiceAiDecision = (ai, fallbackText = "") => {
-    if (!ai || !ai.action || ai.action === "unknown") {
-      const msg = ai?.reply || (fallbackText ? `No entendí "${fallbackText}". Di "ayuda" o empieza por "buscar ..."` : "No entendí la orden");
-      toast(msg);
-      return;
-    }
-    if (ai.reply) toast(`🤖 ${ai.reply}`);
-    if (ai.action === "car_close") {
-      carModeCtrl?.close();
-      return;
-    }
-    if (ai.action === "search_ui") {
-      runAppCommand("search_play", ai.value || fallbackText);
-      return;
-    }
-    if (ai.action === "open_local") {
-      openLocalByVoice(String(ai.value || fallbackText));
-      return;
-    }
-    if (ai.action === "play_track_in_playlist") {
-      const val = (ai.value && typeof ai.value === "object")
-        ? ai.value
-        : (ai.song ? { song: ai.song, playlist: ai.playlist || "" } : { song: String(ai.value || fallbackText), playlist: "" });
-      runAppCommand("play_track_in_playlist", val);
-      return;
-    }
-    runAppCommand(ai.action, ai.value);
-  };
-
   if (!isSmartTvUserAgent() && isVoiceSupported() && (voiceBtnTop || voiceBtnMobile)) {
     if (voiceBtnTop) voiceBtnTop.classList.remove("hidden");
     if (voiceBtnMobile) voiceBtnMobile.classList.remove("hidden");
@@ -1431,11 +1548,10 @@ async function bootstrap() {
       inCarMode: false,
       toast,
       onStateChange: renderGlobalVoiceBtns,
-      onOrder: async (parsed, spoken, commandPart) => {
+      onOrder: async (parsed, spoken) => {
         toast(`🎤 "${spoken}"`);
         if (parsed.type === "unknown") {
-          const ai = await interpretVoiceWithAI(commandPart || spoken, buildVoiceContext());
-          executeVoiceAiDecision(ai, spoken);
+          toast(`No entendí "${spoken}". Di "ayuda" o antepón "buscar ..."`);
           return;
         }
         if (parsed.type === "cmd") {
@@ -1468,60 +1584,6 @@ async function bootstrap() {
 
     if (voiceBtnTop) voiceBtnTop.addEventListener("click", () => globalVoiceCtrl?.toggle());
     if (voiceBtnMobile) voiceBtnMobile.addEventListener("click", () => globalVoiceCtrl?.toggle());
-  }
-
-  // Botón directo Asistente IA (1 toque: Whisper/Gemini audio, reconocimiento 1-disparo o texto + IA)
-  const aiVoiceBtnTop = document.getElementById("aiVoiceBtnTop");
-  const aiVoiceBtnMobile = document.getElementById("aiVoiceBtnMobile");
-  if (aiVoiceBtnTop || aiVoiceBtnMobile) {
-    const globalAiPushCtrl = createAiPushToTalk({
-      inCarMode: false,
-      toast,
-      getContext: buildVoiceContext,
-      beforeListen: () => globalVoiceCtrl?.suspend(),
-      afterListen: () => globalVoiceCtrl?.resume({ silent: true }),
-      onStateChange: (st) => {
-        if (aiVoiceBtnTop) {
-          aiVoiceBtnTop.classList.toggle("ai-recording", st === "recording");
-          aiVoiceBtnTop.classList.toggle("ai-thinking", st === "thinking");
-          aiVoiceBtnTop.innerHTML = st === "recording"
-            ? "🎙 <span>Habla...</span>"
-            : st === "thinking"
-              ? "🤖 <span>Pensando...</span>"
-              : "🤖 <span>IA</span>";
-        }
-        if (aiVoiceBtnMobile) {
-          aiVoiceBtnMobile.classList.toggle("ai-recording", st === "recording");
-          aiVoiceBtnMobile.classList.toggle("ai-thinking", st === "thinking");
-          aiVoiceBtnMobile.textContent = st === "recording" ? "🎙" : "🤖";
-        }
-      },
-      onResolved: async ({ source, transcript, parsed, ai }) => {
-        if (source === "local" && parsed) {
-          if (parsed.type === "cmd") {
-            if (parsed.action === "help") {
-              toast(`🤖 Puedes pedir cualquier sección, lista ("abrir lista pop-rock"), canal, control del reproductor o "buscar ..."`);
-            } else if (parsed.action === "car_close") {
-              carModeCtrl?.close();
-            } else {
-              runAppCommand(parsed.action, parsed.value);
-            }
-          } else if (parsed.type === "search_ui") {
-            runAppCommand("search_play", parsed.query);
-          } else if (parsed.type === "open_playlist" || parsed.type === "play_playlist") {
-            runAppCommand(parsed.type, parsed.query);
-          } else if (parsed.type === "play_track_in_playlist") {
-            runAppCommand("play_track_in_playlist", { song: parsed.query, playlist: parsed.playlist || "" });
-          } else {
-            await openLocalByVoice(parsed.query || transcript);
-          }
-          return;
-        }
-        executeVoiceAiDecision(ai, transcript);
-      },
-    });
-    if (aiVoiceBtnTop) aiVoiceBtnTop.addEventListener("click", () => globalAiPushCtrl.trigger());
-    if (aiVoiceBtnMobile) aiVoiceBtnMobile.addEventListener("click", () => globalAiPushCtrl.trigger());
   }
 
   // Sincronizar badge móvil de listas de reproducción

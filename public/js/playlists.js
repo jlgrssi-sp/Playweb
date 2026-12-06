@@ -1783,6 +1783,32 @@ export function renderPlaylists() {
   };
 }
 
+function exportPlaylistAsM3u(pl) {
+  const items = pl?.items || [];
+  if (!items.length) {
+    ctx.toast("La lista está vacía");
+    return;
+  }
+  const lines = ["#EXTM3U", `#PLAYLIST:${pl.name || "PlayWeb"}`];
+  for (const t of items) {
+    const label = [t.channel || "Música", t.title || "Pista"].filter(Boolean).join(" - ");
+    lines.push(`#EXTINF:-1,${label}`);
+    lines.push(`https://www.youtube.com/watch?v=${encodeURIComponent(t.videoId || "")}`);
+  }
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "audio/x-mpegurl;charset=utf-8" });
+  const a = document.createElement("a");
+  const safeName = String(pl.name || "playlist").replace(/[^a-z0-9\-_]+/gi, "_").slice(0, 60) || "playlist";
+  a.href = URL.createObjectURL(blob);
+  a.download = `${safeName}.m3u`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 1000);
+  ctx.toast(`⬇ Exportada "${pl.name}.m3u"`);
+}
+
 function formatVisSubtitle(pl, vis, itemsLen) {
   const label =
     vis === "shared"
@@ -1811,6 +1837,14 @@ function patchOpenPlaylistDetailDom(pl) {
   subEl.textContent = formatVisSubtitle(pl, vis, items.length);
   if (playAllBtn) playAllBtn.disabled = items.length === 0;
   songListEl.innerHTML = buildSongListHtml(pl);
+  const filterInput = document.getElementById("plTrackFilterInput");
+  if (filterInput && filterInput.value.trim()) {
+    const q = filterInput.value.trim().toLowerCase();
+    songListEl.querySelectorAll(".song-row").forEach((row) => {
+      const text = (row.textContent || "").toLowerCase();
+      row.style.display = text.includes(q) ? "" : "none";
+    });
+  }
   return true;
 }
 
@@ -1857,10 +1891,12 @@ function renderPlaylistDetail(pl) {
                 <button type="button" class="seg-btn ${vis === "shared" ? "active" : ""}" data-vis="shared">🤝 Compartida</button>
               </div>
               <button class="btn btn-secondary" id="plRenameBtn">✏️ Renombrar</button>
+              <button class="btn btn-secondary" id="plDuplicateLocalBtn" title="Duplicar como nueva lista">📋 Duplicar</button>
               <button class="btn btn-danger" id="plDeleteBtn">🗑</button>
             `
             : `<button class="btn btn-secondary" id="plCopyPrivateBtn">📋 Guardar copia</button>`
         }
+        ${items.length ? `<button class="btn btn-secondary" id="plExportM3uBtn" title="Exportar lista en formato M3U">⬇ .m3u</button>` : ""}
         <button class="btn btn-secondary" id="plBackBtn">← Todas</button>
       </div>
     </div>
@@ -1958,6 +1994,14 @@ function renderPlaylistDetail(pl) {
         : ""
     }
 
+    ${
+      items.length >= 6
+        ? `<div class="pl-inline-tools">
+            <input type="search" id="plTrackFilterInput" class="input-search" style="max-width:340px;" placeholder="🔎 Filtrar canciones en esta lista..." />
+          </div>`
+        : ""
+    }
+
     <div class="song-list" id="plSongList">
       ${buildSongListHtml(pl)}
     </div>
@@ -1994,6 +2038,27 @@ function renderPlaylistDetail(pl) {
   const copyPrivateBtn = document.getElementById("plCopyPrivateBtn");
   if (copyPrivateBtn) {
     copyPrivateBtn.onclick = () => duplicatePublicPlaylist(pl.id);
+  }
+  const dupLocalBtn = document.getElementById("plDuplicateLocalBtn");
+  if (dupLocalBtn) {
+    dupLocalBtn.onclick = () => duplicatePublicPlaylist(pl.id);
+  }
+  const exportM3uBtn = document.getElementById("plExportM3uBtn");
+  if (exportM3uBtn) {
+    exportM3uBtn.onclick = () => {
+      const latestPl = playlists.find((p) => p.id === pl.id) || pl;
+      exportPlaylistAsM3u(latestPl);
+    };
+  }
+  const trackFilterInput = document.getElementById("plTrackFilterInput");
+  if (trackFilterInput) {
+    trackFilterInput.oninput = () => {
+      const q = trackFilterInput.value.trim().toLowerCase();
+      document.querySelectorAll("#plSongList .song-row").forEach((row) => {
+        const text = (row.textContent || "").toLowerCase();
+        row.style.display = !q || text.includes(q) ? "" : "none";
+      });
+    };
   }
 
   const renameBtn = document.getElementById("plRenameBtn");

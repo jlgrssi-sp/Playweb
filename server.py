@@ -34,7 +34,31 @@ from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from pw_server.assets import compute_asset_version, render_versioned_static
+from pw_server.remote import RemoteRoomRegistry
+from pw_server.security import (
+    STRICT_SSL_CTX,
+    SSL_CTX,
+    RateLimiter,
+    extract_cookie_value as _extract_cookie_value,
+    hash_secret_id as _hash_secret_id,
+    is_safe_public_url as _is_safe_public_url_impl,
+    load_json_file,
+)
+from pw_server.youtube import (
+    extract_text,
+    find_video_renderers,
+    extract_yt_results_from_data as _extract_yt_results_from_data,
+    extract_yt_playlist_id as _extract_yt_playlist_id,
+    parse_yt_playlist_data as _parse_yt_playlist_data,
+)
+
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
+ASSET_VERSION = compute_asset_version(PUBLIC_DIR)
+_ASSET_BYTES_CACHE = {}
 DATA_DIR = os.path.join(BASE_DIR, "data")
 PUBLIC_DATA_DIR = os.environ.get("DATA_DIR") or DATA_DIR
 PUBLIC_PLAYLISTS_FILE = os.path.join(PUBLIC_DATA_DIR, "public_playlists.json")
@@ -55,9 +79,6 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-# Contexto SSL estricto para APIs en la nube (Firebase, Upstash, GitHub) y contexto tolerante solo para streams IPTV de terceros
-STRICT_SSL_CTX = ssl.create_default_context()
-SSL_CTX = ssl._create_unverified_context()
 MAX_PROXY_STREAMS = max(8, int(os.environ.get("MAX_PROXY_STREAMS", "48")))
 _PROXY_ACTIVE_SEM = threading.BoundedSemaphore(MAX_PROXY_STREAMS)
 
@@ -107,16 +128,6 @@ def _verify_access_token(token):
     return hmac.compare_digest(sig, expected_sig)
 
 
-def _extract_cookie_value(cookie_header, name):
-    if not cookie_header:
-        return ""
-    for part in cookie_header.split(";"):
-        k, sep, v = part.strip().partition("=")
-        if sep and k.strip() == name:
-            return urllib.parse.unquote(v.strip())
-    return ""
-
-
 def cache_get(key, ttl_seconds):
     item = CACHE.get(key)
     if not item:
@@ -132,36 +143,7 @@ def cache_set(key, val):
 
 
 def is_safe_public_url(url):
-    """Protección SSRF básica: impide acceder a IPs privadas/loopback/metadata desde el proxy público."""
-    if not url or not isinstance(url, str):
-        return False
-    parsed = urllib.parse.urlparse(url.strip())
-    if parsed.scheme not in ("http", "https"):
-        return False
-    host = (parsed.hostname or "").strip().lower()
-    if not host:
-        return False
-    if ALLOW_PRIVATE_PROXY:
-        return True
-    if host in ("localhost", "ip6-localhost", "ip6-loopback") or host.endswith(".local") or host.endswith(".internal"):
-        return False
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
-            return False
-    except ValueError:
-        # Es un nombre de dominio; resolver DNS para validar que no apunte a IP interna
-        try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
-            for info in infos:
-                addr = info[4][0]
-                ip = ipaddress.ip_address(addr)
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
-                    return False
-        except Exception:
-            # Si el DNS falla aquí, urlopen fallará igualmente de forma segura
-            pass
-    return True
+    return _is_safe_public_url_impl(url, allow_private_proxy=ALLOW_PRIVATE_PROXY)
 
 
 def http_fetch(url, headers=None, timeout=15):
@@ -178,14 +160,6 @@ def http_fetch(url, headers=None, timeout=15):
         content_type = resp.headers.get("Content-Type", "")
         final_url = resp.geturl()
         return data, content_type, final_url
-
-
-def load_json_file(path, default):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return default
 
 
 # ---------------------------------------------------------------------------
@@ -224,52 +198,9 @@ def _notify_playlists_changed():
 # Salas de mando a distancia (Móvil -> PC / Smart TV) en memoria
 # ---------------------------------------------------------------------------
 
-_REMOTE_ROOMS_LOCK = threading.Lock()
-_REMOTE_ROOMS = {}
-_REMOTE_ROOM_TTL = 12 * 3600
-
-
-def _sanitize_remote_id(val, min_len=6, max_len=48):
-    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(val or "").strip())
-    if len(clean) < min_len:
-        raise ValueError("Identificador de sala remota inválido.")
-    return clean[:max_len]
-
-
-def _cleanup_stale_remote_rooms(now):
-    stale = [rid for rid, r in _REMOTE_ROOMS.items() if now - r.get("updatedAt", 0) > _REMOTE_ROOM_TTL]
-    for rid in stale:
-        _REMOTE_ROOMS.pop(rid, None)
-    if len(_REMOTE_ROOMS) > 500:
-        oldest = sorted(_REMOTE_ROOMS.items(), key=lambda kv: kv[1].get("updatedAt", 0))[:100]
-        for rid, _ in oldest:
-            _REMOTE_ROOMS.pop(rid, None)
-
-
-def _ensure_remote_room(room_id_raw, secret_raw, create=False):
-    room_id = _sanitize_remote_id(room_id_raw, 4, 32)
-    secret = _sanitize_remote_id(secret_raw, 8, 64)
-    now = time.time()
-    with _REMOTE_ROOMS_LOCK:
-        _cleanup_stale_remote_rooms(now)
-        room = _REMOTE_ROOMS.get(room_id)
-        if not room:
-            if not create:
-                return None
-            room = {
-                "secret": secret,
-                "cond": threading.Condition(),
-                "seq": 0,
-                "commands": [],
-                "state": {},
-                "updatedAt": now,
-            }
-            _REMOTE_ROOMS[room_id] = room
-            return room
-        if not hmac.compare_digest(room["secret"], secret):
-            raise PermissionError("Código secreto de sala remota incorrecto.")
-        room["updatedAt"] = now
-        return room
+_REMOTE_REGISTRY = RemoteRoomRegistry()
+_REMOTE_ROOMS = _REMOTE_REGISTRY.rooms
+_ensure_remote_room = _REMOTE_REGISTRY.ensure_room
 
 
 def is_ephemeral_environment():
@@ -695,32 +626,8 @@ def _save_sync_profile(sync_token, profile_raw):
 # ---------------------------------------------------------------------------
 
 GITHUB_IPTV_FILE = "iptv_shares.json"
-_RATE_LIMIT_LOCK = threading.Lock()
-_RATE_LIMIT_BUCKETS = {}
-
-
-def _check_rate_limit(scope, client_ip, max_requests=25, window_seconds=60):
-    now = time.time()
-    key = f"{scope}:{client_ip or 'unknown'}"
-    with _RATE_LIMIT_LOCK:
-        hits = [ts for ts in _RATE_LIMIT_BUCKETS.get(key, []) if (now - ts) < window_seconds]
-        if len(hits) >= max_requests:
-            _RATE_LIMIT_BUCKETS[key] = hits
-            return False
-        hits.append(now)
-        _RATE_LIMIT_BUCKETS[key] = hits
-        if len(_RATE_LIMIT_BUCKETS) > 1000:
-            stale = [k for k, v in _RATE_LIMIT_BUCKETS.items() if not v or (now - v[-1]) >= window_seconds]
-            for k in stale:
-                _RATE_LIMIT_BUCKETS.pop(k, None)
-    return True
-
-
-def _hash_secret_id(raw):
-    val = str(raw or "").strip()
-    if not val:
-        return ""
-    return hashlib.sha256(val.encode("utf-8")).hexdigest()[:32]
+_RATE_LIMITER = RateLimiter()
+_check_rate_limit = _RATE_LIMITER.check
 
 
 def _normalize_iptv_share_id(raw):
@@ -1703,72 +1610,8 @@ def fetch_radio_browser(query="", tag="", limit=80):
 
 
 # ---------------------------------------------------------------------------
-# Búsqueda de Vídeos y Canciones en YouTube (sin API key)
+# Búsqueda de Vídeos y Canciones en YouTube (sin API key; parsers en pw_server.youtube)
 # ---------------------------------------------------------------------------
-
-def extract_text(obj):
-    if not obj:
-        return ""
-    if "simpleText" in obj:
-        return obj["simpleText"]
-    if "runs" in obj:
-        return "".join(r.get("text", "") for r in obj["runs"])
-    return ""
-
-
-def find_video_renderers(node, out):
-    if isinstance(node, dict):
-        if "videoRenderer" in node:
-            out.append(node["videoRenderer"])
-            return
-        if "videoWithContextRenderer" in node:
-            out.append(node["videoWithContextRenderer"])
-            return
-        for v in node.values():
-            find_video_renderers(v, out)
-    elif isinstance(node, list):
-        for item in node:
-            find_video_renderers(item, out)
-
-
-def _extract_yt_results_from_data(yt_data):
-    results = []
-    renderers = []
-    find_video_renderers(yt_data, renderers)
-    seen = set()
-    for vr in renderers:
-        vid = vr.get("videoId")
-        if not vid or vid in seen:
-            continue
-        seen.add(vid)
-        title = extract_text(vr.get("title")) or extract_text(vr.get("headline"))
-        channel = (
-            extract_text(vr.get("ownerText"))
-            or extract_text(vr.get("longBylineText"))
-            or extract_text(vr.get("shortBylineText"))
-        )
-        duration = extract_text(vr.get("lengthText"))
-        views = extract_text(vr.get("shortViewCountText")) or extract_text(vr.get("viewCountText"))
-        published = extract_text(vr.get("publishedTimeText"))
-        thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
-        thumb = thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-        is_live = not duration
-
-        results.append({
-            "videoId": vid,
-            "title": title,
-            "channel": channel,
-            "duration": duration or "EN DIRECTO",
-            "views": views,
-            "published": published,
-            "thumbnail": thumb,
-            "isLive": is_live,
-            "url": f"https://www.youtube.com/watch?v={vid}",
-        })
-        if len(results) >= 24:
-            break
-    return results
-
 
 def _search_youtube_innertube(effective_q):
     clients = [
@@ -1863,194 +1706,6 @@ def search_youtube(query, mode="all"):
     if results:
         cache_set(cache_key, payload)
     return payload
-
-
-def _extract_yt_playlist_id(raw_url):
-    s = str(raw_url or "").strip()
-    if not s:
-        return ""
-    if re.match(r"^[A-Za-z0-9_-]{10,80}$", s):
-        return s
-    try:
-        parsed = urllib.parse.urlparse(s if "://" in s else "https://" + s)
-        qs = urllib.parse.parse_qs(parsed.query)
-        lid = (qs.get("list") or [""])[0].strip()
-        if lid and re.match(r"^[A-Za-z0-9_-]{8,80}$", lid):
-            return lid
-    except Exception:
-        pass
-    m = re.search(r"[?&]list=([A-Za-z0-9_-]{8,80})", s)
-    return m.group(1) if m else ""
-
-
-def _find_playlist_videos(node, out):
-    if isinstance(node, dict):
-        if "lockupViewModel" in node:
-            out.append(("lockup", node["lockupViewModel"]))
-            return
-        if "playlistVideoRenderer" in node:
-            out.append(("classic", node["playlistVideoRenderer"]))
-            return
-        if "playlistPanelVideoRenderer" in node:
-            out.append(("classic", node["playlistPanelVideoRenderer"]))
-            return
-        if "musicResponsiveListItemRenderer" in node:
-            out.append(("music", node["musicResponsiveListItemRenderer"]))
-            return
-        for v in node.values():
-            _find_playlist_videos(v, out)
-    elif isinstance(node, list):
-        for item in node:
-            _find_playlist_videos(item, out)
-
-
-def _extract_playlist_title(yt_data):
-    meta = (yt_data.get("metadata") or {}).get("playlistMetadataRenderer") or {}
-    t = str(meta.get("title") or "").strip()
-    if t:
-        return t
-    header = yt_data.get("header") or {}
-    for key in ("playlistHeaderRenderer", "pageHeaderRenderer", "musicDetailHeaderRenderer", "musicEditablePlaylistDetailHeaderRenderer"):
-        h = header.get(key) or {}
-        if key == "playlistHeaderRenderer":
-            t = extract_text(h.get("title"))
-            if t:
-                return t
-        elif key == "pageHeaderRenderer":
-            ph_vm = ((h.get("content") or {}).get("pageHeaderViewModel") or {})
-            t = str(((ph_vm.get("title") or {}).get("dynamicTextViewModel") or {}).get("text", {}).get("content") or "").strip()
-            if not t:
-                t = extract_text((h.get("pageTitle") and {"simpleText": h.get("pageTitle")}) or {})
-            if t:
-                return t
-        else:
-            t = extract_text(h.get("title")) or extract_text(((h.get("header") or {}).get("musicDetailHeaderRenderer") or {}).get("title"))
-            if t:
-                return t
-    return ""
-
-
-def _parse_lockup_item(vm, fallback_idx):
-    vid = str(vm.get("contentId") or "").strip()
-    ctype = str(vm.get("contentType") or "")
-    if not vid or (ctype and ctype != "LOCKUP_CONTENT_TYPE_VIDEO"):
-        return None
-    lmeta = ((vm.get("metadata") or {}).get("lockupMetadataViewModel") or {})
-    title = str((lmeta.get("title") or {}).get("content") or "").strip() or f"Pista {fallback_idx}"
-
-    channel = ""
-    rows = ((lmeta.get("metadata") or {}).get("contentMetadataViewModel") or {}).get("metadataRows") or []
-    if rows:
-        parts = rows[0].get("metadataParts") or []
-        if parts:
-            channel = str((parts[0].get("text") or {}).get("content") or "").strip()
-
-    tvm = ((vm.get("contentImage") or {}).get("thumbnailViewModel") or {})
-    sources = ((tvm.get("image") or {}).get("sources") or [])
-    thumb = str(sources[-1].get("url") or "").strip() if sources else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-
-    duration = ""
-    for ov in (tvm.get("overlays") or []):
-        badges = ((ov.get("thumbnailBottomOverlayViewModel") or {}).get("badges") or [])
-        for b in badges:
-            txt = str(((b.get("thumbnailBadgeViewModel") or {}).get("text") or "")).strip()
-            if txt and ":" in txt:
-                duration = txt
-                break
-        if duration:
-            break
-
-    return {
-        "videoId": vid,
-        "title": title,
-        "channel": channel or "YouTube",
-        "duration": duration,
-        "thumbnail": thumb,
-    }
-
-
-def _parse_music_item(mr, fallback_idx):
-    vid = str(((mr.get("playlistItemData") or {}).get("videoId") or "")).strip()
-    if not vid:
-        play_btn = (((mr.get("overlay") or {}).get("musicItemThumbnailOverlayRenderer") or {}).get("content") or {}).get("musicPlayButtonRenderer") or {}
-        vid = str((((play_btn.get("playNavigationEndpoint") or {}).get("watchEndpoint") or {}).get("videoId") or "")).strip()
-    if not vid:
-        return None
-
-    flex = mr.get("flexColumns") or []
-    title = ""
-    channel = ""
-    if len(flex) >= 1:
-        title = extract_text((flex[0].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text"))
-    if len(flex) >= 2:
-        channel = extract_text((flex[1].get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text"))
-        if " • " in channel:
-            channel = channel.split(" • ")[0].strip()
-
-    duration = ""
-    fixed = mr.get("fixedColumns") or []
-    if fixed:
-        duration = extract_text((fixed[0].get("musicResponsiveListItemFixedColumnRenderer") or {}).get("text"))
-
-    thumbs = ((((mr.get("thumbnail") or {}).get("musicThumbnailRenderer") or {}).get("thumbnail") or {}).get("thumbnails") or [])
-    thumb = str(thumbs[-1].get("url") or "").strip() if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-    return {
-        "videoId": vid,
-        "title": title or f"Pista {fallback_idx}",
-        "channel": channel or "YouTube Music",
-        "duration": duration,
-        "thumbnail": thumb,
-    }
-
-
-def _parse_yt_playlist_data(yt_data):
-    renderers = []
-    _find_playlist_videos(yt_data, renderers)
-    items = []
-    seen = set()
-    now_ts = int(time.time())
-    for kind, vr in renderers:
-        parsed = None
-        if kind == "lockup":
-            parsed = _parse_lockup_item(vr, len(items) + 1)
-        elif kind == "music":
-            parsed = _parse_music_item(vr, len(items) + 1)
-        else:
-            vid = (vr.get("videoId") or "").strip()
-            if vid:
-                thumbs = (vr.get("thumbnail") or {}).get("thumbnails") or []
-                parsed = {
-                    "videoId": vid,
-                    "title": extract_text(vr.get("title")) or f"Pista {len(items) + 1}",
-                    "channel": (
-                        extract_text(vr.get("shortBylineText"))
-                        or extract_text(vr.get("longBylineText"))
-                        or extract_text(vr.get("ownerText"))
-                        or "YouTube"
-                    ),
-                    "duration": extract_text(vr.get("lengthText")),
-                    "thumbnail": thumbs[-1]["url"] if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-                }
-        if not parsed:
-            continue
-        vid = parsed["videoId"]
-        if not vid or vid in seen:
-            continue
-        seen.add(vid)
-        items.append({
-            "id": vid,
-            "videoId": vid,
-            "title": parsed["title"][:200],
-            "channel": parsed["channel"][:140],
-            "duration": parsed["duration"][:32],
-            "thumbnail": parsed["thumbnail"][:500],
-            "audioOnly": True,
-            "addedAt": now_ts,
-        })
-        if len(items) >= 200:
-            break
-    pl_title = _extract_playlist_title(yt_data)
-    return pl_title, items
 
 
 def import_youtube_playlist(raw_url):
@@ -2479,171 +2134,6 @@ def _ask_free_ai_playlist(prompt, count):
             parsed["provider"] = provider
             return parsed
     return None
-
-
-ALLOWED_VOICE_ACTIONS = {
-    "switch_view", "iptv_tab", "car_tab", "open_playlist", "play_playlist",
-    "play_track_in_playlist",
-    "open_local", "search_ui", "scroll_up", "scroll_down", "scroll_top",
-    "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_ok", "back",
-    "open_index", "play_fav_index", "play_pause", "pause", "play", "stop",
-    "next", "prev", "seek_fwd", "seek_back", "vol_up", "vol_down", "mute",
-    "unmute", "shuffle", "repeat", "retry_radio", "sleep", "toggle_favorite",
-    "minimize_player", "expand_player", "fullscreen", "close_player",
-    "toggle_queue", "toggle_car", "car_close", "toggle_tv", "tv_zoom",
-    "open_remote", "unknown",
-}
-
-
-def _parse_ai_voice_json(text, user_text=""):
-    if not text:
-        return None
-    m = re.search(r"\{.*\}", str(text), re.S)
-    if not m:
-        return None
-    try:
-        obj = json.loads(m.group(0))
-    except Exception:
-        return None
-    if not isinstance(obj, dict):
-        return None
-
-    action = str(obj.get("action") or "unknown").strip()[:32]
-    if action not in ALLOWED_VOICE_ACTIONS:
-        action = "unknown"
-    value = obj.get("value")
-    if isinstance(value, str):
-        value = value.strip()[:160]
-    elif isinstance(value, dict) and action == "play_track_in_playlist":
-        song = str(value.get("song") or value.get("query") or "").strip()[:120]
-        pl = str(value.get("playlist") or "").strip()[:80]
-        value = {"song": song, "playlist": pl}
-    elif isinstance(value, (int, float, bool)) or value is None:
-        pass
-    else:
-        value = str(value)[:160]
-
-    # Nunca convertir en búsqueda externa si el usuario no pidió explícitamente buscar
-    if action == "search_ui":
-        low = str(user_text or "").lower()
-        if not re.search(r"\b(busca|buscar|buscame|búscame|encuentra)\b", low):
-            action = "open_local" if value else "unknown"
-
-    if action == "switch_view" and value not in ("home", "radios", "tv", "iptv", "search", "playlists", "favorites"):
-        value = "home"
-    if action == "iptv_tab" and value not in ("live", "vod", "series"):
-        value = "live"
-    if action == "car_tab" and value not in ("playlists", "favorites", "recents", "radios"):
-        value = "playlists"
-    if action in ("open_index", "play_fav_index"):
-        try:
-            value = max(1, min(50, int(value or 1)))
-        except Exception:
-            value = 1
-
-    reply = str(obj.get("reply") or "").strip()[:140]
-    return {"action": action, "value": value, "reply": reply}
-
-
-def interpret_voice_command(text, context=None):
-    clean_text = re.sub(r"\s+", " ", str(text or "").strip())[:300]
-    if not clean_text:
-        raise ValueError("Texto de voz vacío.")
-    ctx = context if isinstance(context, dict) else {}
-
-    playlists = [str(x)[:48] for x in (ctx.get("playlists") or [])[:25]]
-    radios = [str(x)[:40] for x in (ctx.get("radios") or [])[:30]]
-    tvs = [str(x)[:40] for x in (ctx.get("tvChannels") or [])[:30]]
-    favs = [str(x)[:40] for x in (ctx.get("favorites") or [])[:20]]
-    cur_view = str(ctx.get("view") or "home")[:24]
-    in_car = bool(ctx.get("inCarMode"))
-
-    sys_msg = (
-        "Eres el asistente de voz inteligente de PlayWeb (app multimedia de TV, Radio, IPTV, Música y Listas). "
-        "Interpreta peticiones habladas en español (incluso con errores de transcripción por voz) y devuélvelas "
-        'ESTRICTO en JSON: {"action":"...","value":null o texto/numero,"reply":"confirmación breve en español"}.\n'
-        "Reglas estrictas:\n"
-        "- USA action='search_ui' SOLO si el usuario dice explícitamente 'buscar', 'búscame' o 'encuentra'.\n"
-        "- Para ir a secciones: switch_view con value en [home, radios, tv, iptv, search, playlists, favorites].\n"
-        "- Para listas del usuario: open_playlist (abrir/ver lista) o play_playlist (poner/reproducir lista) con el nombre real más cercano de 'playlists'.\n"
-        '- Si pide una canción o artista concreto dentro de una lista o de sus listas (ej. "reproduce Taylor Swift dentro de Pop-Rock", "pon Shakira en esta lista"), '
-        'usa action=\'play_track_in_playlist\' con value={"song":"nombre corregido de canción o artista","playlist":"nombre real de playlists o cadena vacía"}.\n'
-        "- Para canales/emisoras/favoritos/botones locales: open_local con el nombre real más cercano de 'tvChannels', 'radios' o 'favorites'.\n"
-        "- Otras acciones válidas: iptv_tab (live|vod|series), car_tab (playlists|favorites|recents|radios), "
-        "scroll_up, scroll_down, scroll_top, dpad_up, dpad_down, dpad_left, dpad_right, dpad_ok, back, "
-        "open_index (1..50), play_fav_index (1..50), play_pause, pause, play, stop, next, prev, seek_fwd, seek_back, "
-        "vol_up, vol_down, mute, unmute, shuffle, repeat, retry_radio, sleep, toggle_favorite, minimize_player, "
-        "expand_player, fullscreen, close_player, toggle_queue, toggle_car, car_close, toggle_tv, tv_zoom, open_remote, unknown."
-    )
-    user_msg = (
-        f"Vista actual: {cur_view} | Modo Coche: {in_car}\n"
-        f"Listas del usuario: {json.dumps(playlists, ensure_ascii=False)}\n"
-        f"Favoritos: {json.dumps(favs, ensure_ascii=False)}\n"
-        f"Radios ejemplo: {json.dumps(radios, ensure_ascii=False)}\n"
-        f"TV ejemplo: {json.dumps(tvs, ensure_ascii=False)}\n"
-        f"Frase del usuario: {clean_text}"
-    )
-
-    content, provider = _call_free_ai_text(sys_msg, user_msg, temperature=0.15, timeout=9)
-    parsed = _parse_ai_voice_json(content, clean_text)
-    if parsed:
-        return {"ok": True, "provider": provider, **parsed}
-    return {"ok": True, "provider": "none", "action": "unknown", "value": None, "reply": ""}
-
-
-def _transcribe_audio_with_ai(audio_bytes, mime_type="audio/webm"):
-    if not audio_bytes or len(audio_bytes) > 3 * 1024 * 1024:
-        raise ValueError("Audio vacío o demasiado grande (máx 3 MB).")
-    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    ext = "mp4" if "mp4" in mime_type or "m4a" in mime_type else ("ogg" if "ogg" in mime_type else "webm")
-
-    if groq_key:
-        boundary = f"----PlayWebAudio{uuid.uuid4().hex}"
-        parts = [
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n".encode("utf-8"),
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nes\r\n".encode("utf-8"),
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.{ext}\"\r\nContent-Type: {mime_type}\r\n\r\n".encode("utf-8"),
-            audio_bytes,
-            f"\r\n--{boundary}--\r\n".encode("utf-8"),
-        ]
-        body = b"".join(parts)
-        req = urllib.request.Request(
-            "https://api.groq.com/openai/v1/audio/transcriptions",
-            data=body,
-            headers={
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
-                "Authorization": f"Bearer {groq_key}",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=14, context=STRICT_SSL_CTX) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        return str(data.get("text") or "").strip(), "Groq Whisper"
-
-    if gemini_key:
-        b64 = base64.b64encode(audio_bytes).decode("ascii")
-        payload = json.dumps({
-            "contents": [{
-                "parts": [
-                    {"text": "Transcribe literalmente en español lo que dice este audio. Responde SOLO con el texto transcrito, sin comillas ni explicaciones."},
-                    {"inlineData": {"mimeType": mime_type.split(";")[0] or "audio/webm", "data": b64}},
-                ]
-            }],
-            "generationConfig": {"temperature": 0.0},
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={urllib.parse.quote(gemini_key, safe='')}",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=14, context=STRICT_SSL_CTX) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        return str(text or "").strip(), "Gemini Flash Audio"
-
-    return None, None
 
 
 def generate_ai_playlist(prompt, count=15):
@@ -3428,15 +2918,6 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo cargar perfil sincronizado: {e}"})
 
-        if path == "/api/voice/capabilities":
-            has_groq = bool(os.environ.get("GROQ_API_KEY", "").strip())
-            has_gemini = bool(os.environ.get("GEMINI_API_KEY", "").strip())
-            return self.send_json(200, {
-                "aiInterpret": True,
-                "aiAudio": has_groq or has_gemini,
-                "audioProvider": "Groq Whisper" if has_groq else ("Gemini Flash" if has_gemini else ""),
-            })
-
         if path == "/api/search":
             client_ip = self._get_client_ip()
             if not _check_rate_limit("search_get", client_ip, max_requests=45, window_seconds=60):
@@ -3475,10 +2956,27 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(404, {"error": "Audio directo no disponible"})
             return self.handle_proxy(audio_url, custom_ua=audio_ua, cacheable=True)
 
-        # Archivos estáticos SPA
-        if path == "/" or not os.path.exists(os.path.join(PUBLIC_DIR, path.lstrip("/"))):
-            if not path.startswith("/api/"):
-                self.path = "/index.html"
+        # Archivos estáticos SPA + versionado automático de caché (?v=ASSET_VERSION)
+        rel_static = path.lstrip("/")
+        if path == "/" or (not path.startswith("/api/") and not os.path.exists(os.path.join(PUBLIC_DIR, rel_static))):
+            rel_static = "index.html"
+            self.path = "/index.html"
+        if rel_static in ("index.html", "sw.js") or (rel_static.startswith("js/") and rel_static.endswith(".js")):
+            pub_real = os.path.realpath(PUBLIC_DIR)
+            full_static = os.path.realpath(os.path.join(pub_real, rel_static))
+            if full_static.startswith(pub_real + os.sep) and os.path.isfile(full_static):
+                cached_bytes = _ASSET_BYTES_CACHE.get(rel_static)
+                if cached_bytes is None:
+                    with open(full_static, "rb") as f:
+                        cached_bytes = render_versioned_static(rel_static, f.read(), ASSET_VERSION)
+                    _ASSET_BYTES_CACHE[rel_static] = cached_bytes
+                ctype = "text/html; charset=utf-8" if rel_static.endswith(".html") else "application/javascript; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(cached_bytes)))
+                self.end_headers()
+                self.wfile.write(cached_bytes)
+                return
         return super().do_GET()
 
     def do_POST(self):
@@ -3626,43 +3124,6 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo generar la lista con IA: {e}"})
-
-        if path == "/api/voice/interpret":
-            client_ip = self._get_client_ip()
-            if not _check_rate_limit("voice_ai", client_ip, max_requests=45, window_seconds=60):
-                return self.send_json(429, {"error": "Demasiadas consultas de voz IA seguidas."})
-            try:
-                body = self.read_json_body()
-                text = (body.get("text") or "").strip()
-                data = interpret_voice_command(text, context=body.get("context"))
-                return self.send_json(200, data)
-            except ValueError as e:
-                return self.send_json(400, {"error": str(e)})
-            except Exception as e:
-                return self.send_json(502, {"error": f"Error interpretando voz con IA: {e}"})
-
-        if path == "/api/voice/audio":
-            client_ip = self._get_client_ip()
-            if not _check_rate_limit("voice_audio", client_ip, max_requests=20, window_seconds=60):
-                return self.send_json(429, {"error": "Demasiadas grabaciones de voz seguidas."})
-            try:
-                body = self.read_json_body()
-                b64 = str(body.get("audioBase64") or "").strip()
-                mime = str(body.get("mimeType") or "audio/webm").strip()[:60]
-                if not b64:
-                    return self.send_json(400, {"error": "Falta el audio grabado."})
-                audio_bytes = base64.b64decode(b64, validate=True)
-                transcript, audio_provider = _transcribe_audio_with_ai(audio_bytes, mime_type=mime)
-                if not transcript:
-                    return self.send_json(503, {"error": "Configura GROQ_API_KEY o GEMINI_API_KEY para transcripción de audio por IA."})
-                interpreted = interpret_voice_command(transcript, context=body.get("context"))
-                interpreted["transcript"] = transcript
-                interpreted["audioProvider"] = audio_provider
-                return self.send_json(200, interpreted)
-            except ValueError as e:
-                return self.send_json(400, {"error": str(e)})
-            except Exception as e:
-                return self.send_json(502, {"error": f"Error procesando audio con IA: {e}"})
 
         if path == "/api/sync/claim":
             client_ip = self._get_client_ip()
