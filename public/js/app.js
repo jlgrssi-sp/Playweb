@@ -1188,7 +1188,8 @@ async function bootstrap() {
   };
 
   const runAppCommand = (action, value) => {
-    const wokeFromTvIdle = tvRemoteCtrl?.notifyActivity?.() || false;
+    const keepTvScreensaver = action === "next" || action === "prev";
+    const wokeFromTvIdle = keepTvScreensaver ? false : (tvRemoteCtrl?.notifyActivity?.() || false);
     if (wokeFromTvIdle && ["back", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_ok"].includes(action)) {
       return;
     }

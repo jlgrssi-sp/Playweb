@@ -244,6 +244,9 @@ function setAudioPlaybackStatus(status, customSubtitle = null) {
     } catch (_) {}
   }
   callbacks.onPlaybackChange(currentAudioItem);
+  if (tvSsActive && status === "playing") {
+    syncTvScreensaverMedia();
+  }
 }
 
 let callbacks = {
@@ -711,6 +714,11 @@ function syncTvSsFrameToHtml5Audio() {
 
 async function syncTvScreensaverMedia() {
   if (!tvSsActive || currentAudioMode !== "music" || !currentAudioItem?.videoId) {
+    stopTvSsYtPlayer();
+    return;
+  }
+  // Al saltar de pista, mostrar la carátula de la nueva canción y esperar a que empiece la reproducción
+  if (audioPlaybackStatus !== "playing") {
     stopTvSsYtPlayer();
     return;
   }

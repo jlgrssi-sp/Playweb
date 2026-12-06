@@ -4249,6 +4249,27 @@ html[data-theme="light"] #audioBar.expanded.tv-screensaver-audio .audio-cover {
   opacity: 0.72;
 }
 
+.tv-screensaver-fs-btn {
+  position: fixed;
+  top: 18px;
+  left: 20px;
+  z-index: 215;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(9, 11, 16, 0.78);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+}
+
+.tv-screensaver-fs-btn:hover {
+  background: var(--accent, #6366f1);
+  border-color: transparent;
+}
+
 
 
 

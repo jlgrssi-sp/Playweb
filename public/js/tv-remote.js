@@ -375,6 +375,84 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     }, IDLE_FULLSCREEN_MS);
   };
 
+  const getFullscreenElement = () =>
+    document.fullscreenElement || document.webkitFullscreenElement || null;
+
+  const requestDocumentFullscreen = () => {
+    const el = document.documentElement;
+    const fn = el?.requestFullscreen || el?.webkitRequestFullscreen || el?.mozRequestFullScreen || el?.msRequestFullscreen;
+    if (typeof fn !== "function") return Promise.reject(new Error("unsupported"));
+    try {
+      return Promise.resolve(fn.call(el));
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  };
+
+  const exitDocumentFullscreen = () => {
+    const fn = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+    if (typeof fn !== "function") return Promise.resolve();
+    try {
+      return Promise.resolve(fn.call(document));
+    } catch (_) {
+      return Promise.resolve();
+    }
+  };
+
+  const hideFsFallbackBtn = () => {
+    document.getElementById("tvScreensaverFsBtn")?.remove();
+  };
+
+  const showFsFallbackBtn = () => {
+    if (screensaverKind === null || getFullscreenElement() || typeof document.createElement !== "function") return;
+    if (document.getElementById("tvScreensaverFsBtn")) return;
+    const btn = document.createElement("button");
+    btn.id = "tvScreensaverFsBtn";
+    btn.type = "button";
+    btn.className = "tv-screensaver-fs-btn";
+    btn.textContent = "⛶ Pantalla completa";
+    btn.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+    });
+    btn.addEventListener("touchstart", (e) => {
+      e.stopPropagation();
+    }, { passive: true });
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      requestDocumentFullscreen()
+        .then(() => {
+          if (screensaverKind !== null) {
+            enteredNativeFullscreen = true;
+            hideFsFallbackBtn();
+          }
+        })
+        .catch(() => {});
+    });
+    document.body?.appendChild(btn);
+  };
+
+  const enterNativeFullscreenForScreensaver = () => {
+    if (getFullscreenElement()) {
+      hideFsFallbackBtn();
+      return;
+    }
+    requestDocumentFullscreen()
+      .then(() => {
+        if (screensaverKind !== null) {
+          enteredNativeFullscreen = true;
+          hideFsFallbackBtn();
+        } else {
+          exitDocumentFullscreen();
+        }
+      })
+      .catch(() => {
+        if (screensaverKind !== null && !getFullscreenElement()) {
+          showFsFallbackBtn();
+        }
+      });
+  };
+
   const enterIdleFullscreen = () => {
     if (!canEnterIdleFullscreen()) return;
     const videoOv = document.getElementById("videoOverlay");
@@ -389,14 +467,7 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
       videoOv.classList.remove("minimized");
       videoOv.classList.add("tv-screensaver-video");
       document.documentElement.classList.add("tv-screensaver-active");
-      const vp = document.getElementById("videoViewport") || videoOv;
-      if (!document.fullscreenElement && typeof vp.requestFullscreen === "function") {
-        vp.requestFullscreen()
-          .then(() => {
-            if (screensaverKind === "video") enteredNativeFullscreen = true;
-          })
-          .catch(() => {});
-      }
+      enterNativeFullscreenForScreensaver();
       return;
     }
 
@@ -410,6 +481,7 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
       document.body.classList.add("player-sheet-open");
       document.documentElement.classList.add("tv-screensaver-active");
       onMusicScreensaverToggle?.(true);
+      enterNativeFullscreenForScreensaver();
     }
   };
 
@@ -417,6 +489,7 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     if (!screensaverKind) return false;
     const prevKind = screensaverKind;
     screensaverKind = null;
+    hideFsFallbackBtn();
     document.documentElement.classList.remove("tv-screensaver-active");
 
     if (prevKind === "video") {
@@ -429,10 +502,6 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
       if (html5Vid && wasVideoControls) {
         html5Vid.controls = true;
       }
-      if (enteredNativeFullscreen && document.fullscreenElement && typeof document.exitFullscreen === "function") {
-        document.exitFullscreen().catch(() => {});
-      }
-      enteredNativeFullscreen = false;
       wasVideoMinimized = false;
     } else if (prevKind === "audio") {
       onMusicScreensaverToggle?.(false);
@@ -447,19 +516,38 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
       wasAudioExpanded = false;
     }
 
+    if (enteredNativeFullscreen && getFullscreenElement()) {
+      exitDocumentFullscreen();
+    }
+    enteredNativeFullscreen = false;
+
     if (reschedule) scheduleIdleTimer();
     else clearIdleTimer();
     return true;
   };
 
   const notifyPlaybackChange = () => {
-    const activeNow = typeof isActivelyPlaying === "function" ? isActivelyPlaying() : true;
-    if (!enabled || !activeNow) {
+    if (!enabled) {
       if (screensaverKind) exitIdleFullscreen({ reschedule: false });
       else clearIdleTimer();
       return;
     }
-    if (!screensaverKind && !idleTimer) {
+    if (screensaverKind !== null) {
+      const stillOpen =
+        screensaverKind === "video"
+          ? Boolean(document.getElementById("videoOverlay") && !document.getElementById("videoOverlay").classList.contains("hidden"))
+          : Boolean(document.getElementById("audioBar") && !document.getElementById("audioBar").classList.contains("hidden"));
+      if (!stillOpen) {
+        exitIdleFullscreen({ reschedule: false });
+      }
+      return;
+    }
+    const activeNow = typeof isActivelyPlaying === "function" ? isActivelyPlaying() : true;
+    if (!activeNow) {
+      clearIdleTimer();
+      return;
+    }
+    if (!idleTimer) {
       scheduleIdleTimer();
     }
   };
@@ -487,7 +575,8 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     [415, 19, 413, 412, 417, 427, 428].includes(e.keyCode)
   );
 
-  document.addEventListener("pointerdown", () => {
+  document.addEventListener("pointerdown", (e) => {
+    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
     if (screensaverKind) {
       suppressClickUntil = Date.now() + 380;
       exitIdleFullscreen({ reschedule: true });
@@ -497,6 +586,7 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   }, true);
 
   document.addEventListener("click", (e) => {
+    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
     if (Date.now() < suppressClickUntil) {
       suppressClickUntil = 0;
       e.preventDefault();
@@ -505,9 +595,13 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   }, true);
 
   document.addEventListener("wheel", () => notifyActivity(), { passive: true, capture: true });
-  document.addEventListener("touchstart", () => notifyActivity(), { passive: true, capture: true });
+  document.addEventListener("touchstart", (e) => {
+    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
+    notifyActivity();
+  }, { passive: true, capture: true });
 
   const onPointerMove = (e) => {
+    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
     if (lastPointerX !== null && lastPointerY !== null) {
       if (Math.hypot((e.clientX || 0) - lastPointerX, (e.clientY || 0) - lastPointerY) < 10) {
         return;
@@ -519,12 +613,14 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   };
   document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
 
-  document.addEventListener("fullscreenchange", () => {
-    if (screensaverKind === "video" && !document.fullscreenElement && enteredNativeFullscreen) {
+  const onFullscreenChange = () => {
+    if (screensaverKind !== null && !getFullscreenElement() && enteredNativeFullscreen) {
       enteredNativeFullscreen = false;
       exitIdleFullscreen({ reschedule: true });
     }
-  });
+  };
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 
   let tvZoom = "normal";
   try {
@@ -575,6 +671,16 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
 
   document.addEventListener("keydown", (e) => {
     if (screensaverKind !== null) {
+      const isTrackSkipKey =
+        e.key === "MediaTrackNext" ||
+        e.key === "ChannelUp" ||
+        e.key === "MediaTrackPrevious" ||
+        e.key === "ChannelDown" ||
+        e.keyCode === 427 ||
+        e.keyCode === 428;
+      if (isTrackSkipKey) {
+        return;
+      }
       if (isHardwareMediaKey(e)) {
         exitIdleFullscreen({ reschedule: true });
       } else {
@@ -622,6 +728,13 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     const active = document.activeElement;
     const tag = active ? active.tagName.toUpperCase() : "";
     const inTextField = tag === "INPUT" || tag === "TEXTAREA";
+
+    if (!inTextField && tag !== "SELECT" && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "f" || e.key === "F")) {
+      e.preventDefault();
+      if (getFullscreenElement()) exitDocumentFullscreen();
+      else requestDocumentFullscreen().catch(() => {});
+      return;
+    }
 
     // Atajos numéricos 0-9 en modo TV (0 = Inicio, 1-9 = Favoritos rápidos)
     if (!inTextField && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) {
