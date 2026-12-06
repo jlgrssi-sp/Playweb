@@ -15,7 +15,7 @@ import {
   stopAudio,
 } from "./player.js?v=9";
 import { getAllPlaylists } from "./playlists.js?v=18";
-import { createWakeWordController, isVoiceSupported, normalizeVoice } from "./voice.js?v=1";
+import { createWakeWordController, isVoiceSupported, normalizeVoice } from "./voice.js?v=2";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"
@@ -34,7 +34,7 @@ function renderVoicePill(st) {
     els.voiceBtn.textContent = "👂 Di tu orden...";
   } else if (st.listening && st.enabled) {
     els.voiceBtn.textContent = '🎙 "Picha..."';
-  } else if (st.blocked) {
+  } else if (st.blocked || st.enabled) {
     els.voiceBtn.textContent = "🎤 Activar voz";
   } else {
     els.voiceBtn.textContent = "🎤 Voz (off)";

@@ -22,9 +22,9 @@ import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=8";
-import { initRemoteControl } from "./remote.js?v=3";
-import { createWakeWordController, isVoiceSupported, normalizeVoice } from "./voice.js?v=1";
+import { initCarMode } from "./car-mode.js?v=9";
+import { initRemoteControl } from "./remote.js?v=4";
+import { createWakeWordController, isVoiceSupported, normalizeVoice } from "./voice.js?v=2";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -1123,7 +1123,7 @@ async function bootstrap() {
           ? "👂 <span>Di tu orden...</span>"
           : st.listening && st.enabled
             ? '🎙 <span>"Picha..."</span>'
-            : st.blocked
+            : st.blocked || st.enabled
               ? "🎤 <span>Activar voz</span>"
               : "🎤 <span>Voz (off)</span>";
       }

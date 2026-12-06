@@ -1971,14 +1971,17 @@ export function getFullPlaybackSnapshot() {
       mode: "video",
       status: els.html5Video && !els.html5Video.paused ? "playing" : "paused",
       volume: els.html5Video ? els.html5Video.volume : vol,
+      muted: Boolean(els.html5Video?.muted),
     };
   }
+  const ytMuted = Boolean(currentAudioMode === "music" && musicEngine === "yt" && ytAudioPlayer && ytAudioReady && ytAudioPlayer.isMuted?.());
   return {
     title: active?.name || "",
     subtitle: active?.subtitle || "",
     mode: currentAudioMode || "",
     status: audioPlaybackStatus || "idle",
     volume: vol,
+    muted: Boolean(els.html5Audio?.muted || ytMuted),
   };
 }
 
@@ -2006,6 +2009,13 @@ export function seekRelative(deltaSec) {
 export function adjustVolume(delta) {
   const cur = parseFloat(els.audioVolume?.value ?? "0.9") || 0.9;
   const next = Math.max(0, Math.min(1, Number((cur + delta).toFixed(2))));
+  if (els.html5Audio) els.html5Audio.muted = false;
+  if (ytAudioPlayer && ytAudioReady) {
+    try {
+      if (ytAudioPlayer.isMuted?.()) ytAudioPlayer.unMute();
+      ytAudioPlayer.setVolume(Math.round(next * 100));
+    } catch (_) {}
+  }
   if (els.audioVolume) {
     els.audioVolume.value = String(next);
     els.audioVolume.dispatchEvent(new Event("input"));
@@ -2021,6 +2031,15 @@ export function toggleMute() {
   if (els.html5Video && currentVideoItem) {
     els.html5Video.muted = !els.html5Video.muted;
     return els.html5Video.muted;
+  }
+  if (currentAudioMode === "music" && musicEngine === "yt" && ytAudioPlayer && ytAudioReady) {
+    try {
+      const nextMuted = !ytAudioPlayer.isMuted();
+      if (nextMuted) ytAudioPlayer.mute();
+      else ytAudioPlayer.unMute();
+      els.html5Audio.muted = nextMuted;
+      return nextMuted;
+    } catch (_) {}
   }
   els.html5Audio.muted = !els.html5Audio.muted;
   return els.html5Audio.muted;

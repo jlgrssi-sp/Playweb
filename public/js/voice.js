@@ -381,8 +381,11 @@ export function createWakeWordController({
 
     // Esperar al primer toque/tecla del usuario para cumplir la política del navegador
     if (!gestureListener) {
-      gestureListener = () => {
+      gestureListener = (ev) => {
         detachGestureStarter();
+        if (ev?.target?.closest?.("#remoteVoiceBtn, #voiceModeBtnTop, #voiceModeBtnMobile, #carVoiceBtn")) {
+          return;
+        }
         if (autoEnabled && !blocked && !suspended && !recognition) {
           start({ armNow: false, silent });
         }
@@ -395,26 +398,26 @@ export function createWakeWordController({
 
   const toggle = () => {
     if (!SpeechRecClass) {
-      if (toast) toast("Este navegador no soporta reconocimiento de voz");
+      const msg = window.isSecureContext === false
+        ? "El micrófono web requiere HTTPS (no HTTP en red local)"
+        : "Este navegador no soporta reconocimiento de voz";
+      if (toast) toast(msg);
       return;
     }
-    if (blocked) {
+    if (!recognition || blocked) {
       blocked = false;
       autoEnabled = true;
       savePref(true);
-      start({ armNow: true, silent: false });
+      const started = start({ armNow: true, silent: false });
+      if (!started && toast) {
+        toast("No se pudo iniciar el micrófono (revisa permisos o usa HTTPS)");
+      }
       return;
     }
-    if (autoEnabled) {
-      autoEnabled = false;
-      savePref(false);
-      stop();
-      if (toast) toast('🔇 Voz "Picha" pausada (toca 🎤 para reactivar)');
-    } else {
-      autoEnabled = true;
-      savePref(true);
-      start({ armNow: true, silent: false });
-    }
+    autoEnabled = false;
+    savePref(false);
+    stop();
+    if (toast) toast('🔇 Voz "Picha" pausada (toca 🎤 para reactivar)');
   };
 
   const suspend = () => {

@@ -1,6 +1,6 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
-import { createWakeWordController, isVoiceSupported } from "./voice.js?v=1";
+import { createWakeWordController, isVoiceSupported } from "./voice.js?v=2";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 
@@ -492,8 +492,9 @@ export function initRemoteControl({
       }
       if (els.nowSub) {
         const volPct = typeof st.volume === "number" ? ` · Vol ${Math.round(st.volume * 100)}%` : "";
+        const muteTag = st.muted ? " · 🔇" : "";
         const statusLabel = st.status === "playing" ? "▶ Reproduciendo" : st.status === "paused" ? "⏸ En pausa" : "En espera";
-        els.nowSub.textContent = st.title ? `${statusLabel}${volPct}` : "Mueve el puntero táctil o usa accesos rápidos";
+        els.nowSub.textContent = st.title ? `${statusLabel}${volPct}${muteTag}` : "Mueve el puntero táctil o usa accesos rápidos";
       }
     } catch (_) {}
   }
@@ -510,8 +511,10 @@ export function initRemoteControl({
       els.voiceBtn.textContent = '🎙 "Picha..." → TV';
     } else if (st.blocked) {
       els.voiceBtn.textContent = "🎤 Activar voz para TV";
+    } else if (st.enabled) {
+      els.voiceBtn.textContent = '🎤 Pulsa para activar voz "Picha" → TV';
     } else {
-      els.voiceBtn.textContent = "🎤 Voz TV (off)";
+      els.voiceBtn.textContent = "🎤 Voz TV (pausada)";
     }
   }
 
@@ -559,6 +562,18 @@ export function initRemoteControl({
       },
     });
     els.voiceBtn.addEventListener("click", () => remoteVoiceCtrl?.toggle());
+  } else if (els.voiceBtn) {
+    const insecure = typeof window !== "undefined" && window.isSecureContext === false;
+    els.voiceBtn.textContent = insecure ? "🎤 Voz TV (requiere HTTPS)" : "🎤 Voz TV (no disponible)";
+    els.voiceBtn.addEventListener("click", () => {
+      if (toast) {
+        toast(
+          insecure
+            ? "Para usar el micrófono en el móvil abre PlayWeb por HTTPS (en HTTP local el navegador bloquea el micro)"
+            : "Este navegador móvil no soporta SpeechRecognition (usa Safari o Chrome)"
+        );
+      }
+    });
   }
 
   function closeController() {
@@ -590,8 +605,8 @@ export function initRemoteControl({
     refreshRemoteState();
     if (ctrlPollTimer) clearInterval(ctrlPollTimer);
     ctrlPollTimer = setInterval(refreshRemoteState, 2200);
-    if (els.voiceBar && isVoiceSupported() && remoteVoiceCtrl) {
-      els.voiceBar.classList.remove("hidden");
+    if (els.voiceBar) els.voiceBar.classList.remove("hidden");
+    if (remoteVoiceCtrl) {
       remoteVoiceCtrl.ensureArmedOrAutoStart({ silent: false });
     }
   }
