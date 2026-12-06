@@ -329,9 +329,190 @@ export function triggerRemoteOk() {
   return false;
 }
 
-export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onStopPlayback, onSwitchView } = {}) {
+export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onStopPlayback, onSwitchView, isActivelyPlaying } = {}) {
   let enabled = isTvModeEnabled();
   applyTvModeClasses(enabled);
+
+  // Salvapantallas automático en Modo TV tras 30s sin interactuar mientras reproduce
+  const IDLE_FULLSCREEN_MS = 30000;
+  let idleTimer = null;
+  let screensaverKind = null; // null | "video" | "audio"
+  let wasVideoMinimized = false;
+  let wasAudioExpanded = false;
+  let enteredNativeFullscreen = false;
+  let lastPointerX = null;
+  let lastPointerY = null;
+  let suppressClickUntil = 0;
+
+  const isOverlayBlocking = () => Boolean(
+    document.querySelector(
+      ".modal-backdrop:not(.hidden), .access-gate-overlay:not(.hidden), #carModeOverlay:not(.hidden), #remoteControllerOverlay:not(.hidden)"
+    )
+  );
+
+  const canEnterIdleFullscreen = () => {
+    if (!enabled || screensaverKind !== null) return false;
+    if (typeof isActivelyPlaying === "function" && !isActivelyPlaying()) return false;
+    if (isOverlayBlocking()) return false;
+    return true;
+  };
+
+  const clearIdleTimer = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const scheduleIdleTimer = () => {
+    clearIdleTimer();
+    if (!enabled || screensaverKind !== null) return;
+    if (typeof isActivelyPlaying === "function" && !isActivelyPlaying()) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      enterIdleFullscreen();
+    }, IDLE_FULLSCREEN_MS);
+  };
+
+  const enterIdleFullscreen = () => {
+    if (!canEnterIdleFullscreen()) return;
+    const videoOv = document.getElementById("videoOverlay");
+    if (videoOv && !videoOv.classList.contains("hidden")) {
+      screensaverKind = "video";
+      wasVideoMinimized = videoOv.classList.contains("minimized");
+      videoOv.classList.remove("minimized");
+      videoOv.classList.add("tv-screensaver-video");
+      document.documentElement.classList.add("tv-screensaver-active");
+      const vp = document.getElementById("videoViewport") || videoOv;
+      if (!document.fullscreenElement && typeof vp.requestFullscreen === "function") {
+        vp.requestFullscreen()
+          .then(() => {
+            if (screensaverKind === "video") enteredNativeFullscreen = true;
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    const audioBar = document.getElementById("audioBar");
+    if (audioBar && !audioBar.classList.contains("hidden")) {
+      screensaverKind = "audio";
+      wasAudioExpanded = audioBar.classList.contains("expanded");
+      document.getElementById("audioQueueDrawer")?.classList.add("hidden");
+      document.getElementById("audioSleepMenu")?.classList.add("hidden");
+      audioBar.classList.add("expanded", "tv-screensaver-audio");
+      document.body.classList.add("player-sheet-open");
+      document.documentElement.classList.add("tv-screensaver-active");
+    }
+  };
+
+  const exitIdleFullscreen = ({ reschedule = true } = {}) => {
+    if (!screensaverKind) return false;
+    const prevKind = screensaverKind;
+    screensaverKind = null;
+    document.documentElement.classList.remove("tv-screensaver-active");
+
+    if (prevKind === "video") {
+      const videoOv = document.getElementById("videoOverlay");
+      if (videoOv) {
+        videoOv.classList.remove("tv-screensaver-video");
+        if (wasVideoMinimized) videoOv.classList.add("minimized");
+      }
+      if (enteredNativeFullscreen && document.fullscreenElement && typeof document.exitFullscreen === "function") {
+        document.exitFullscreen().catch(() => {});
+      }
+      enteredNativeFullscreen = false;
+      wasVideoMinimized = false;
+    } else if (prevKind === "audio") {
+      const audioBar = document.getElementById("audioBar");
+      if (audioBar) {
+        audioBar.classList.remove("tv-screensaver-audio");
+        if (!wasAudioExpanded) {
+          audioBar.classList.remove("expanded");
+          document.body.classList.remove("player-sheet-open");
+        }
+      }
+      wasAudioExpanded = false;
+    }
+
+    if (reschedule) scheduleIdleTimer();
+    else clearIdleTimer();
+    return true;
+  };
+
+  const notifyPlaybackChange = () => {
+    const activeNow = typeof isActivelyPlaying === "function" ? isActivelyPlaying() : true;
+    if (!enabled || !activeNow) {
+      if (screensaverKind) exitIdleFullscreen({ reschedule: false });
+      else clearIdleTimer();
+      return;
+    }
+    if (!screensaverKind && !idleTimer) {
+      scheduleIdleTimer();
+    }
+  };
+
+  const notifyActivity = () => {
+    if (screensaverKind) {
+      exitIdleFullscreen({ reschedule: true });
+      return true;
+    }
+    scheduleIdleTimer();
+    return false;
+  };
+
+  const isHardwareMediaKey = (e) => (
+    e.key === "MediaPlayPause" ||
+    e.key === "MediaPlay" ||
+    e.key === "MediaPause" ||
+    e.key === "MediaStop" ||
+    e.key === "MediaRewind" ||
+    e.key === "MediaFastForward" ||
+    e.key === "MediaTrackNext" ||
+    e.key === "MediaTrackPrevious" ||
+    e.key === "ChannelUp" ||
+    e.key === "ChannelDown" ||
+    [415, 19, 413, 412, 417, 427, 428].includes(e.keyCode)
+  );
+
+  document.addEventListener("pointerdown", () => {
+    if (screensaverKind) {
+      suppressClickUntil = Date.now() + 380;
+      exitIdleFullscreen({ reschedule: true });
+    } else {
+      scheduleIdleTimer();
+    }
+  }, true);
+
+  document.addEventListener("click", (e) => {
+    if (Date.now() < suppressClickUntil) {
+      suppressClickUntil = 0;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  document.addEventListener("wheel", () => notifyActivity(), { passive: true, capture: true });
+  document.addEventListener("touchstart", () => notifyActivity(), { passive: true, capture: true });
+
+  const onPointerMove = (e) => {
+    if (lastPointerX !== null && lastPointerY !== null) {
+      if (Math.hypot((e.clientX || 0) - lastPointerX, (e.clientY || 0) - lastPointerY) < 10) {
+        return;
+      }
+    }
+    lastPointerX = e.clientX || 0;
+    lastPointerY = e.clientY || 0;
+    notifyActivity();
+  };
+  document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
+
+  document.addEventListener("fullscreenchange", () => {
+    if (screensaverKind === "video" && !document.fullscreenElement && enteredNativeFullscreen) {
+      enteredNativeFullscreen = false;
+      exitIdleFullscreen({ reschedule: true });
+    }
+  });
 
   let tvZoom = "normal";
   try {
@@ -365,6 +546,10 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     if (enabled) {
       const activeNav = document.querySelector(".nav-item.active") || document.querySelector(".nav-item");
       if (activeNav) activeNav.focus();
+      scheduleIdleTimer();
+    } else {
+      exitIdleFullscreen({ reschedule: false });
+      clearIdleTimer();
     }
     if (toast) {
       toast(enabled ? "📺 Modo Smart TV activado (usa las flechas y OK del mando)" : "Modo Smart TV desactivado");
@@ -375,6 +560,20 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   const topBtn = document.getElementById("tvModeToggleTop");
   if (mobileBtn) mobileBtn.addEventListener("click", toggle);
   if (topBtn) topBtn.addEventListener("click", toggle);
+
+  document.addEventListener("keydown", (e) => {
+    if (screensaverKind !== null) {
+      if (isHardwareMediaKey(e)) {
+        exitIdleFullscreen({ reschedule: true });
+      } else {
+        e.preventDefault();
+        e.stopPropagation();
+        exitIdleFullscreen({ reschedule: true });
+      }
+      return;
+    }
+    scheduleIdleTimer();
+  }, true);
 
   document.addEventListener("keydown", (e) => {
     // Teclas multimedia hardware (mando TV Samsung Tizen / LG webOS / teclado)
@@ -460,5 +659,8 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   return {
     isEnabled: () => enabled,
     toggle,
+    notifyActivity,
+    notifyPlaybackChange,
+    exitIdleFullscreen,
   };
 }

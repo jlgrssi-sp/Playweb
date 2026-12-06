@@ -70,6 +70,7 @@ import {
 installAuthFetchInterceptor();
 
 let mobileCtrl = null;
+let tvRemoteCtrl = null;
 let carModeCtrl = null;
 let remoteCtrl = null;
 let globalVoiceCtrl = null;
@@ -1013,14 +1014,19 @@ async function bootstrap() {
       renderPlaylists();
       if (carModeCtrl) carModeCtrl.sync();
       if (remoteCtrl) remoteCtrl.notifyStateChange();
+      if (tvRemoteCtrl) tvRemoteCtrl.notifyPlaybackChange();
     },
   });
 
   mobileCtrl = initMobileExperience({ switchView, toast });
-  initTvRemote({
+  tvRemoteCtrl = initTvRemote({
     toast,
     onSwitchView: switchView,
     onSeekRelative: seekRelative,
+    isActivelyPlaying: () => {
+      const snap = getFullPlaybackSnapshot();
+      return Boolean(snap && snap.mode && snap.status === "playing");
+    },
     onStopPlayback: () => {
       stopVideo();
       stopAudio();
@@ -1083,6 +1089,7 @@ async function bootstrap() {
   };
 
   const openLocalByVoice = async (rawQuery) => {
+    tvRemoteCtrl?.notifyActivity();
     const q = normalizeVoice(rawQuery);
     if (!q) return;
 
@@ -1179,6 +1186,10 @@ async function bootstrap() {
   };
 
   const runAppCommand = (action, value) => {
+    const wokeFromTvIdle = tvRemoteCtrl?.notifyActivity?.() || false;
+    if (wokeFromTvIdle && ["back", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_ok"].includes(action)) {
+      return;
+    }
     const ytBox = document.getElementById("youtubeContainer");
     const ytIframe = ytBox && !ytBox.classList.contains("hidden") ? ytBox.querySelector("iframe") : null;
 
@@ -1201,6 +1212,7 @@ async function bootstrap() {
           const nextPause = wantPause ? true : wantPlay ? false : !isPaused;
           sendYouTubeIframeCmd(ytIframe, nextPause ? "pauseVideo" : "playVideo");
           ytIframe.dataset.ytPaused = nextPause ? "1" : "0";
+          tvRemoteCtrl?.notifyPlaybackChange();
           toast(nextPause ? "⏸ Vídeo en pausa" : "▶ Reproducir vídeo");
         }
         return;

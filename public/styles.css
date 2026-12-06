@@ -4025,6 +4025,138 @@ html[data-theme="light"] .remote-touchpad-scroll-strip {
   border-left-color: rgba(15, 23, 42, 0.15);
 }
 
+/* ==========================================================================
+   MODO SMART TV: SALVAPANTALLAS A PANTALLA COMPLETA TRAS 30s SIN INTERACCIÓN
+   ========================================================================== */
+html.tv-screensaver-active {
+  cursor: none;
+}
+
+.video-player-overlay.tv-screensaver-video {
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  padding: 0 !important;
+  background: #000000 !important;
+  z-index: 200 !important;
+}
+
+.video-player-overlay.tv-screensaver-video .video-stage {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+}
+
+.video-player-overlay.tv-screensaver-video .video-header,
+.video-player-overlay.tv-screensaver-video .video-vod-quickbar {
+  display: none !important;
+}
+
+.video-player-overlay.tv-screensaver-video .video-viewport {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.video-player-overlay.tv-screensaver-video #html5Video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#audioBar.expanded.tv-screensaver-audio {
+  position: fixed !important;
+  inset: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  border-radius: 0 !important;
+  border: none !important;
+  z-index: 200 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 22px !important;
+  padding: 36px 28px !important;
+  background: radial-gradient(circle at 50% 25%, rgba(99, 102, 241, 0.28), rgba(6, 8, 13, 0.99) 70%) !important;
+  backdrop-filter: blur(26px);
+}
+
+html[data-theme="light"] #audioBar.expanded.tv-screensaver-audio {
+  background: radial-gradient(circle at 50% 25%, rgba(79, 70, 229, 0.16), #edf1fa 72%) !important;
+  color: #0f172a !important;
+}
+
+#audioBar.expanded.tv-screensaver-audio .audio-sheet-header,
+#audioBar.expanded.tv-screensaver-audio .audio-controls,
+#audioBar.expanded.tv-screensaver-audio .audio-right,
+#audioBar.expanded.tv-screensaver-audio .audio-popover,
+#audioBar.expanded.tv-screensaver-audio .audio-queue-drawer {
+  display: none !important;
+}
+
+#audioBar.expanded.tv-screensaver-audio .audio-info {
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 18px;
+  width: min(760px, 92vw);
+}
+
+#audioBar.expanded.tv-screensaver-audio .audio-cover {
+  width: min(320px, 42vh);
+  height: min(320px, 42vh);
+  border-radius: 28px;
+  font-size: 5.5rem;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="light"] #audioBar.expanded.tv-screensaver-audio .audio-cover {
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
+}
+
+#audioBar.expanded.tv-screensaver-audio .audio-title {
+  font-size: clamp(1.45rem, 3vw, 2.3rem);
+  white-space: normal;
+  line-height: 1.2;
+}
+
+#audioBar.expanded.tv-screensaver-audio .audio-subtitle {
+  font-size: clamp(0.95rem, 1.6vw, 1.2rem);
+  margin-top: 6px;
+}
+
+#audioBar.expanded.tv-screensaver-audio .audio-center {
+  flex: 0 0 auto;
+  width: min(560px, 88vw);
+}
+
+#audioBar.expanded.tv-screensaver-audio .audio-progress-wrap {
+  max-width: 100%;
+}
+
+#audioBar.expanded.tv-screensaver-audio::after {
+  content: "Pulsa cualquier tecla o mueve el puntero para volver";
+  font-size: 0.84rem;
+  font-weight: 600;
+  opacity: 0.55;
+  margin-top: 8px;
+}
+
 
 
 

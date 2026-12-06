@@ -1957,12 +1957,16 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
     hideSoonIfPlaying();
     applyPendingResume();
     if (currentVideoItem?.isLive === false) applyVideoSpeed(currentVideoSpeed);
+    callbacks.onPlaybackChange(currentVideoItem);
   };
   els.html5Video.oncanplay = () => {
     hideSoonIfPlaying();
     applyPendingResume();
   };
-  els.html5Video.onpause = () => saveCurrentVideoProgress(true);
+  els.html5Video.onpause = () => {
+    saveCurrentVideoProgress(true);
+    callbacks.onPlaybackChange(currentVideoItem);
+  };
   els.html5Video.onended = () => {
     if (currentVideoItem !== loadingItem) return;
     if (currentVideoItem?.isLive === false && currentVideoItem.favKey) {
@@ -2267,11 +2271,16 @@ export function getFullPlaybackSnapshot() {
   const active = currentVideoItem || currentAudioItem;
   const vol = parseFloat(els.audioVolume?.value ?? "0.9") || 0.9;
   if (currentVideoItem) {
+    const isYtVideo = currentVideoItem.kind === "youtube";
+    const ytIframe = isYtVideo ? els.youtubeContainer?.querySelector("iframe") : null;
+    const isPlaying = isYtVideo
+      ? Boolean(ytIframe && ytIframe.dataset.ytPaused !== "1")
+      : Boolean(els.html5Video && !els.html5Video.paused);
     return {
       title: currentVideoItem.name || "Reproduciendo vídeo",
       subtitle: currentVideoItem.subtitle || "",
       mode: "video",
-      status: els.html5Video && !els.html5Video.paused ? "playing" : "paused",
+      status: isPlaying ? "playing" : "paused",
       volume: els.html5Video ? els.html5Video.volume : vol,
       muted: Boolean(els.html5Video?.muted),
     };
