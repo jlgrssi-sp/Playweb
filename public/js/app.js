@@ -22,9 +22,9 @@ import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=9";
-import { initRemoteControl } from "./remote.js?v=4";
-import { createWakeWordController, isVoiceSupported, normalizeVoice } from "./voice.js?v=2";
+import { initCarMode } from "./car-mode.js?v=10";
+import { initRemoteControl } from "./remote.js?v=5";
+import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord, setWakeWord } from "./voice.js?v=3";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -513,7 +513,10 @@ const appCtx = {
     if (opened) globalVoiceCtrl.suspend();
     else globalVoiceCtrl.resume({ silent: true });
   },
+  openVoiceWakeModal: () => openVoiceWakeModalRef?.(),
 };
+
+let openVoiceWakeModalRef = null;
 
 // Inicialización
 async function bootstrap() {
@@ -1096,6 +1099,78 @@ async function bootstrap() {
     }
   };
 
+  const voiceWakeModal = document.getElementById("voiceWakeModal");
+  const closeVoiceWakeModalBtn = document.getElementById("closeVoiceWakeModalBtn");
+  const voiceWakeCurrentLabel = document.getElementById("voiceWakeCurrentLabel");
+  const voiceWakePresets = document.getElementById("voiceWakePresets");
+  const voiceWakeForm = document.getElementById("voiceWakeForm");
+  const voiceWakeWordInput = document.getElementById("voiceWakeWordInput");
+  const resetVoiceWakeBtn = document.getElementById("resetVoiceWakeBtn");
+  const voiceWakeSettingsBtnTop = document.getElementById("voiceWakeSettingsBtnTop");
+  const mobileVoiceWakeBtn = document.getElementById("mobileVoiceWakeBtn");
+
+  const syncWakeWordLabels = () => {
+    const word = getWakeWord();
+    if (voiceWakeCurrentLabel) voiceWakeCurrentLabel.textContent = `"${word}"`;
+    if (mobileVoiceWakeBtn) mobileVoiceWakeBtn.textContent = `🗣️ Palabra de voz: "${word}"`;
+    if (voiceWakeSettingsBtnTop) voiceWakeSettingsBtnTop.title = `Cambiar palabra de voz (actual: "${word}")`;
+    if (voiceWakePresets) {
+      const normCur = normalizeVoice(word);
+      voiceWakePresets.querySelectorAll("[data-wake-preset]").forEach((btn) => {
+        btn.classList.toggle("active", normalizeVoice(btn.dataset.wakePreset) === normCur);
+      });
+    }
+  };
+
+  const openVoiceWakeModal = () => {
+    syncWakeWordLabels();
+    if (voiceWakeWordInput) voiceWakeWordInput.value = getWakeWord();
+    if (voiceWakeModal) {
+      voiceWakeModal.classList.remove("hidden");
+      setTimeout(() => voiceWakeWordInput?.focus(), 60);
+    }
+  };
+  openVoiceWakeModalRef = openVoiceWakeModal;
+
+  const applyNewWakeWord = (raw) => {
+    const saved = setWakeWord(raw);
+    syncWakeWordLabels();
+    if (voiceWakeModal) voiceWakeModal.classList.add("hidden");
+    toast(`🗣️ Palabra de voz cambiada a "${saved}"`);
+  };
+
+  if (closeVoiceWakeModalBtn && voiceWakeModal) {
+    closeVoiceWakeModalBtn.addEventListener("click", () => voiceWakeModal.classList.add("hidden"));
+    voiceWakeModal.addEventListener("click", (e) => {
+      if (e.target === voiceWakeModal) voiceWakeModal.classList.add("hidden");
+    });
+  }
+  if (voiceWakeForm) {
+    voiceWakeForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      applyNewWakeWord(voiceWakeWordInput?.value || "");
+    });
+  }
+  if (voiceWakePresets) {
+    voiceWakePresets.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-wake-preset]");
+      if (!btn) return;
+      applyNewWakeWord(btn.dataset.wakePreset);
+    });
+  }
+  if (resetVoiceWakeBtn) {
+    resetVoiceWakeBtn.addEventListener("click", () => applyNewWakeWord("Picha"));
+  }
+  if (voiceWakeSettingsBtnTop) voiceWakeSettingsBtnTop.addEventListener("click", openVoiceWakeModal);
+  if (mobileVoiceWakeBtn) {
+    mobileVoiceWakeBtn.addEventListener("click", () => {
+      document.getElementById("mobileMoreMenu")?.classList.add("hidden");
+      openVoiceWakeModal();
+    });
+  }
+  window.addEventListener("playweb:wakeword-changed", syncWakeWordLabels);
+  syncWakeWordLabels();
+
   remoteCtrl = initRemoteControl({
     toast,
     getSnapshot: getFullPlaybackSnapshot,
@@ -1105,32 +1180,36 @@ async function bootstrap() {
       if (opened) globalVoiceCtrl.suspend();
       else globalVoiceCtrl.resume({ silent: true });
     },
+    onOpenVoiceWakeModal: openVoiceWakeModal,
   });
 
-  // Voz manos libres ("Picha") por defecto en Ordenador o Móvil (no en el navegador de la Smart TV)
+  // Voz manos libres personalizable por defecto en Ordenador o Móvil (no en el navegador de la Smart TV)
   const voiceBtnTop = document.getElementById("voiceModeBtnTop");
   const voiceBtnMobile = document.getElementById("voiceModeBtnMobile");
   const isRemoteControllerParam = Boolean(new URLSearchParams(window.location.search).get("remote"));
   if (!isSmartTvUserAgent() && isVoiceSupported() && (voiceBtnTop || voiceBtnMobile)) {
     if (voiceBtnTop) voiceBtnTop.classList.remove("hidden");
     if (voiceBtnMobile) voiceBtnMobile.classList.remove("hidden");
+    if (voiceWakeSettingsBtnTop) voiceWakeSettingsBtnTop.classList.remove("hidden");
 
     const renderGlobalVoiceBtns = (st) => {
+      const word = st.wakeWord || getWakeWord();
       if (voiceBtnTop) {
         voiceBtnTop.classList.toggle("active", st.listening && !st.armed);
         voiceBtnTop.classList.toggle("armed", st.armed);
         voiceBtnTop.innerHTML = st.armed
           ? "👂 <span>Di tu orden...</span>"
           : st.listening && st.enabled
-            ? '🎙 <span>"Picha..."</span>'
+            ? `🎙 <span>"${word}..."</span>`
             : st.blocked || st.enabled
-              ? "🎤 <span>Activar voz</span>"
+              ? `🎤 <span>Activar "${word}"</span>`
               : "🎤 <span>Voz (off)</span>";
       }
       if (voiceBtnMobile) {
         voiceBtnMobile.classList.toggle("active", st.listening && !st.armed);
         voiceBtnMobile.classList.toggle("armed", st.armed);
         voiceBtnMobile.textContent = st.armed ? "👂" : st.listening && st.enabled ? "🎙" : "🎤";
+        voiceBtnMobile.title = `Voz "${word}"`;
       }
     };
 
@@ -1144,7 +1223,7 @@ async function bootstrap() {
         toast(`🎤 "${spoken}"`);
         if (parsed.type === "cmd") {
           if (parsed.action === "help") {
-            toast('🎙 Di "Picha": pausa, siguiente, sube volumen, silencio, TV, radios, favoritos o "pon + canal/canción"');
+            toast(`🎙 Di "${getWakeWord()}": pausa, siguiente, sube volumen, silencio, TV, radios, favoritos o "pon + canal/canción"`);
             return;
           }
           if (parsed.action === "car_close") {

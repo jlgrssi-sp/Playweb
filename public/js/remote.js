@@ -1,6 +1,6 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
-import { createWakeWordController, isVoiceSupported } from "./voice.js?v=2";
+import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=3";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 
@@ -61,6 +61,7 @@ export function initRemoteControl({
   getSnapshot,
   onCommand,
   onControllerToggle,
+  onOpenVoiceWakeModal,
 } = {}) {
   const els = {
     hostBtnTop: document.getElementById("remoteHostBtnTop"),
@@ -80,6 +81,7 @@ export function initRemoteControl({
     nowSub: document.getElementById("remoteNowSub"),
     voiceBar: document.getElementById("remoteVoiceBar"),
     voiceBtn: document.getElementById("remoteVoiceBtn"),
+    voiceEditBtn: document.getElementById("remoteVoiceEditBtn"),
     searchForm: document.getElementById("remoteSearchForm"),
     searchInput: document.getElementById("remoteSearchInput"),
     typeBtn: document.getElementById("remoteTypeBtn"),
@@ -503,19 +505,24 @@ export function initRemoteControl({
 
   function renderRemoteVoiceBtn(st) {
     if (!els.voiceBtn) return;
+    const word = st.wakeWord || getWakeWord();
     els.voiceBtn.classList.toggle("active", st.listening && !st.armed);
     els.voiceBtn.classList.toggle("armed", st.armed);
     if (st.armed) {
       els.voiceBtn.textContent = "👂 Di tu orden para la TV...";
     } else if (st.listening && st.enabled) {
-      els.voiceBtn.textContent = '🎙 "Picha..." → TV';
+      els.voiceBtn.textContent = `🎙 "${word}..." → TV`;
     } else if (st.blocked) {
-      els.voiceBtn.textContent = "🎤 Activar voz para TV";
+      els.voiceBtn.textContent = `🎤 Activar "${word}" → TV`;
     } else if (st.enabled) {
-      els.voiceBtn.textContent = '🎤 Pulsa para activar voz "Picha" → TV';
+      els.voiceBtn.textContent = `🎤 Pulsa para activar "${word}" → TV`;
     } else {
       els.voiceBtn.textContent = "🎤 Voz TV (pausada)";
     }
+  }
+
+  if (els.voiceEditBtn) {
+    els.voiceEditBtn.addEventListener("click", () => onOpenVoiceWakeModal?.());
   }
 
   if (els.voiceBtn && isVoiceSupported()) {
@@ -529,7 +536,7 @@ export function initRemoteControl({
         if (toast) toast(`🎤 → TV: "${spoken}"`);
         if (parsed.type === "cmd") {
           if (parsed.action === "help") {
-            if (toast) toast('🎙 Di "Picha": pausa, siguiente, sube volumen, silencio, TV, radios, favoritos o "pon + canal/canción"');
+            if (toast) toast(`🎙 Di "${getWakeWord()}": pausa, siguiente, sube volumen, silencio, TV, radios, favoritos o "pon + canal/canción"`);
             return;
           }
           const cmdMap = {

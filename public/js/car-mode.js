@@ -15,7 +15,7 @@ import {
   stopAudio,
 } from "./player.js?v=9";
 import { getAllPlaylists } from "./playlists.js?v=18";
-import { createWakeWordController, isVoiceSupported, normalizeVoice } from "./voice.js?v=2";
+import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord } from "./voice.js?v=3";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"
@@ -28,14 +28,15 @@ const CAR_VOICE_AUTO_KEY = "playweb_car_voice_auto_v1";
 
 function renderVoicePill(st) {
   if (!els.voiceBtn) return;
+  const word = st.wakeWord || getWakeWord();
   els.voiceBtn.classList.toggle("active", st.listening && !st.armed);
   els.voiceBtn.classList.toggle("armed", st.armed);
   if (st.armed) {
     els.voiceBtn.textContent = "👂 Di tu orden...";
   } else if (st.listening && st.enabled) {
-    els.voiceBtn.textContent = '🎙 "Picha..."';
+    els.voiceBtn.textContent = `🎙 "${word}..."`;
   } else if (st.blocked || st.enabled) {
-    els.voiceBtn.textContent = "🎤 Activar voz";
+    els.voiceBtn.textContent = `🎤 Activar "${word}"`;
   } else {
     els.voiceBtn.textContent = "🎤 Voz (off)";
   }
@@ -55,6 +56,7 @@ const els = {
   repeatBtn: document.getElementById("carRepeatBtn"),
   retryRadioBtn: document.getElementById("carRetryRadioBtn"),
   voiceBtn: document.getElementById("carVoiceBtn"),
+  voiceWakeBtn: document.getElementById("carVoiceWakeBtn"),
   sleepBtn: document.getElementById("carSleepBtn"),
   tabs: document.getElementById("carSourceTabs"),
   subHeader: document.getElementById("carPlaylistSubHeader"),
@@ -116,7 +118,7 @@ export function syncCarModeUI() {
   if (!item) {
     els.title.textContent = "Elige una lista o emisora";
     els.sub.textContent = isVoiceSupported() && (!carVoiceCtrl || carVoiceCtrl.isEnabled())
-      ? 'Di "Picha" + tu orden o toca abajo'
+      ? `Di "${getWakeWord()}" + tu orden o toca abajo`
       : "Toca abajo para reproducir";
     els.cover.style.background = "linear-gradient(135deg, #6366f1, #ec4899)";
     els.cover.textContent = "🚗";
@@ -421,6 +423,13 @@ export function initCarMode(appCtx) {
 
   if (els.voiceBtn && isVoiceSupported()) {
     els.voiceBtn.classList.remove("hidden");
+    if (els.voiceWakeBtn) {
+      els.voiceWakeBtn.classList.remove("hidden");
+      els.voiceWakeBtn.addEventListener("click", () => ctx.openVoiceWakeModal?.());
+    }
+    window.addEventListener("playweb:wakeword-changed", () => {
+      if (isOpen) syncCarModeUI();
+    });
     carVoiceCtrl = createWakeWordController({
       storageKey: CAR_VOICE_AUTO_KEY,
       defaultAuto: true,
@@ -433,7 +442,7 @@ export function initCarMode(appCtx) {
           const st = getAudioPlaybackState();
           switch (parsed.action) {
             case "help":
-              ctx.toast('🎙 Di "Picha": pausa, continúa, siguiente, sube volumen, silencio, para, radios o una canción');
+              ctx.toast(`🎙 Di "${getWakeWord()}": pausa, continúa, siguiente, sube volumen, silencio, para, radios o una canción`);
               return;
             case "pause":
               if (st.item && !st.isPaused) {

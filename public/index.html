@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=18" />
+  <link rel="stylesheet" href="./styles.css?v=19" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -113,6 +113,7 @@
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
             <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu">
               <button type="button" class="mobile-more-item" id="mobileSyncBtn">🔄 Sincronizar dispositivos</button>
+              <button type="button" class="mobile-more-item" id="mobileVoiceWakeBtn">🗣️ Palabra de voz: "Picha"</button>
               <button type="button" class="mobile-more-item" id="mobileRemoteHostBtn">🎛️ Mando móvil → Pantalla</button>
               <button type="button" class="mobile-more-item hidden" id="mobileAccessBtn">🔐 Acceso privado</button>
               <button type="button" class="mobile-more-item" id="mobileTvModeBtn">📺 Modo Smart TV</button>
@@ -124,7 +125,8 @@
           <button class="btn-pill" id="openNowPlayingBtn" style="display:none;">
             <span class="live-dot"></span> Reproduciendo
           </button>
-          <button class="topbar-mode-btn hidden" id="voiceModeBtnTop" title='Voz manos libres "Picha": di "Picha" + pausa, siguiente, volumen o un canal/canción'>🎤 <span>Voz</span></button>
+          <button class="topbar-mode-btn hidden" id="voiceModeBtnTop" title='Voz manos libres: di tu palabra de inicio + pausa, siguiente, volumen o un canal/canción'>🎤 <span>Voz</span></button>
+          <button class="icon-btn hidden" id="voiceWakeSettingsBtnTop" title="Cambiar palabra de inicio de voz">🗣️</button>
           <button class="topbar-mode-btn" id="carModeBtnTop" title="Modo Coche (Controles grandes y pantalla activa)">🚗 <span>Coche</span></button>
           <button class="topbar-mode-btn" id="tvModeToggleTop" title="Modo Smart TV (Navegación con mando)">📺 <span>Modo TV</span></button>
           <button class="topbar-mode-btn tv-only-btn" id="tvZoomToggleBtn" title="Tamaño de texto para TV desde el sofá">🔍 <span>Zoom</span></button>
@@ -944,6 +946,7 @@
         <button type="button" class="car-pill-btn hidden" id="carRepeatBtn">🔁 Repetir</button>
         <button type="button" class="car-pill-btn hidden" id="carRetryRadioBtn">↻ Reconectar emisora</button>
         <button type="button" class="car-pill-btn hidden" id="carVoiceBtn" title="Voz: controla el reproductor (pausa, siguiente, volumen...) o pide radios, listas y canciones">🎤 Voz</button>
+        <button type="button" class="car-pill-btn car-pill-icon-btn hidden" id="carVoiceWakeBtn" title="Cambiar palabra de activación por voz">⚙️</button>
         <button type="button" class="car-pill-btn" id="carSleepBtn">⏲ Apagado</button>
       </div>
 
@@ -980,6 +983,35 @@
     </div>
   </div>
 
+  <!-- MODAL CAMBIAR PALABRA DE INICIO DE VOZ -->
+  <div class="modal-backdrop hidden" id="voiceWakeModal">
+    <div class="modal-card connect-modal-card">
+      <div class="modal-header">
+        <h3>🗣️ Palabra de inicio de voz</h3>
+        <button class="icon-btn" id="closeVoiceWakeModalBtn">✕</button>
+      </div>
+      <p class="subtitle" style="margin-bottom:10px;">
+        Elige la palabra con la que PlayWeb despierta el micrófono en Ordenador, Móvil, Modo Coche y Mando TV.
+      </p>
+      <div style="font-size:0.86rem;margin-bottom:10px;">
+        Palabra actual: <strong id="voiceWakeCurrentLabel">"Picha"</strong>
+      </div>
+      <div class="chips-bar" id="voiceWakePresets" style="margin-bottom:12px;">
+        <button type="button" class="chip" data-wake-preset="Picha">Picha</button>
+        <button type="button" class="chip" data-wake-preset="Play">Play</button>
+        <button type="button" class="chip" data-wake-preset="Oye">Oye</button>
+        <button type="button" class="chip" data-wake-preset="Jarvis">Jarvis</button>
+        <button type="button" class="chip" data-wake-preset="Tele">Tele</button>
+        <button type="button" class="chip" data-wake-preset="Coche">Coche</button>
+      </div>
+      <form id="voiceWakeForm" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+        <input type="text" id="voiceWakeWordInput" class="input-search" maxlength="24" placeholder="Escribe tu palabra (ej. Picha, Play, Leo...)" style="flex:1;max-width:none;min-width:0;" required />
+        <button type="submit" class="btn btn-primary">Guardar</button>
+      </form>
+      <button type="button" class="btn btn-secondary" id="resetVoiceWakeBtn" style="width:100%;">↺ Restablecer a "Picha"</button>
+    </div>
+  </div>
+
   <!-- OVERLAY MANDO A DISTANCIA EN EL MÓVIL -->
   <div class="remote-ctrl-overlay hidden" id="remoteControllerOverlay" role="dialog" aria-label="Mando a distancia PlayWeb">
     <div class="remote-ctrl-card">
@@ -997,7 +1029,8 @@
       </div>
 
       <div class="remote-voice-bar hidden" id="remoteVoiceBar">
-        <button type="button" class="remote-voice-pill" id="remoteVoiceBtn" title='Controla la TV por voz diciendo "Picha" + tu orden'>🎙 "Picha..."</button>
+        <button type="button" class="remote-voice-pill" id="remoteVoiceBtn" title="Controla la TV por voz diciendo tu palabra de inicio + tu orden">🎙 Voz TV</button>
+        <button type="button" class="remote-voice-edit-btn" id="remoteVoiceEditBtn" title="Cambiar palabra de activación por voz">⚙️</button>
       </div>
 
       <form id="remoteSearchForm" class="remote-search-bar">
@@ -1092,6 +1125,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=26"></script>
+  <script type="module" src="./js/app.js?v=27"></script>
 </body>
 </html>

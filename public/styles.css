@@ -3039,11 +3039,14 @@ html.tv-zoom-xl {
 
 .remote-voice-bar {
   display: flex;
+  gap: 8px;
+  align-items: stretch;
   margin-bottom: 10px;
 }
 
 .remote-voice-pill {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 10px 14px;
   border-radius: 12px;
   border: 1px solid var(--border);
@@ -3053,6 +3056,25 @@ html.tv-zoom-xl {
   font-size: 0.88rem;
   cursor: pointer;
   transition: all 0.16s ease;
+}
+
+.remote-voice-edit-btn {
+  flex: 0 0 44px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.car-pill-icon-btn {
+  flex: 0 0 48px !important;
+  min-width: 48px;
+}
+
+#voiceWakeModal {
+  z-index: 160;
 }
 
 .remote-voice-pill.active {

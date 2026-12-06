@@ -150,7 +150,41 @@ export function parseVoiceAction(rawOrder, { inCarMode = false } = {}) {
   };
 }
 
-const WAKE_WORD_RE = /\b(?:oye\s+|eh\s+|vale\s+)?(?:picha|pisha)\b/i;
+export const WAKE_WORD_STORAGE_KEY = "playweb_wake_word_v1";
+export const DEFAULT_WAKE_WORD = "Picha";
+
+export function getWakeWord() {
+  try {
+    const raw = (localStorage.getItem(WAKE_WORD_STORAGE_KEY) || "").trim();
+    if (raw) return raw.slice(0, 24);
+  } catch (_) {}
+  return DEFAULT_WAKE_WORD;
+}
+
+export function setWakeWord(rawWord) {
+  const cleaned = String(rawWord || "")
+    .replace(/[¡!¿?.,;:"'`~()[\]{}]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 24);
+  const finalWord = cleaned
+    ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+    : DEFAULT_WAKE_WORD;
+  try {
+    localStorage.setItem(WAKE_WORD_STORAGE_KEY, finalWord);
+  } catch (_) {}
+  try {
+    window.dispatchEvent(new CustomEvent("playweb:wakeword-changed", { detail: { wakeWord: finalWord } }));
+  } catch (_) {}
+  return finalWord;
+}
+
+function buildWakeWordRegex(word) {
+  const normW = normalizeVoice(word) || "picha";
+  const escaped = normW.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const core = normW === "picha" ? "(?:picha|pisha)" : escaped;
+  return new RegExp(`(?:^|\\b)(?:oye\\s+|eh\\s+|vale\\s+|hola\\s+)?${core}(?:\\b|$)`, "i");
+}
 
 export function createWakeWordController({
   storageKey = "playweb_voice_auto_v1",
@@ -195,9 +229,14 @@ export function createWakeWordController({
         armed: Date.now() < armedUntil,
         blocked,
         suspended,
+        wakeWord: getWakeWord(),
       });
     }
   };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("playweb:wakeword-changed", notify);
+  }
 
   const detachGestureStarter = () => {
     if (!gestureListener) return;
@@ -225,7 +264,7 @@ export function createWakeWordController({
     if (!norm) return;
 
     const isArmed = Date.now() <= armedUntil;
-    const wakeMatch = norm.match(WAKE_WORD_RE);
+    const wakeMatch = norm.match(buildWakeWordRegex(getWakeWord()));
 
     let commandPart = "";
     if (isArmed) {
@@ -253,7 +292,7 @@ export function createWakeWordController({
       savePref(false);
       autoEnabled = false;
       stop();
-      if (toast) toast('🔇 Escucha "Picha" desactivada');
+      if (toast) toast(`🔇 Escucha "${getWakeWord()}" desactivada`);
       return;
     }
     if (onOrder) {
@@ -325,7 +364,7 @@ export function createWakeWordController({
         blocked = true;
         stop();
         if (!silent && toast) {
-          toast('🎙 Permite el micrófono para usar el modo voz "Picha"');
+          toast(`🎙 Permite el micrófono para usar el modo voz "${getWakeWord()}"`);
         }
       }
     };
@@ -348,7 +387,7 @@ export function createWakeWordController({
       if (armNow) {
         arm(8000);
       } else if (!silent && toast) {
-        toast('🎙 Voz activa: di "Picha" + orden');
+        toast(`🎙 Voz activa: di "${getWakeWord()}" + orden`);
       }
       notify();
       return true;
@@ -417,7 +456,7 @@ export function createWakeWordController({
     autoEnabled = false;
     savePref(false);
     stop();
-    if (toast) toast('🔇 Voz "Picha" pausada (toca 🎤 para reactivar)');
+    if (toast) toast(`🔇 Voz "${getWakeWord()}" pausada (toca 🎤 para reactivar)`);
   };
 
   const suspend = () => {
