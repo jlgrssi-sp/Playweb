@@ -4130,6 +4130,16 @@ html[data-theme="light"] #audioBar.expanded.tv-screensaver-audio {
 #audioBar.expanded.tv-screensaver-audio.has-video {
   background: #000000 !important;
   color: #f8fafc !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.tv-screensaver-active .sidebar,
+html.tv-screensaver-active .topbar,
+html.tv-screensaver-active .view-header,
+html.tv-screensaver-active .playlist-hero {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 #audioBar.expanded.tv-screensaver-audio .audio-sheet-header,
@@ -4162,9 +4172,8 @@ html[data-theme="light"] #audioBar.expanded.tv-screensaver-audio {
   gap: 14px;
   padding: 12px 18px;
   border-radius: 16px;
-  background: rgba(9, 11, 16, 0.72);
+  background: rgba(9, 11, 16, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(12px);
 }
 
 #audioBar.expanded.tv-screensaver-audio .audio-cover {
@@ -4247,27 +4256,6 @@ html[data-theme="light"] #audioBar.expanded.tv-screensaver-audio .audio-cover {
   background: rgba(9, 11, 16, 0.62);
   color: #f8fafc;
   opacity: 0.72;
-}
-
-.tv-screensaver-fs-btn {
-  position: fixed;
-  top: 18px;
-  left: 20px;
-  z-index: 215;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(9, 11, 16, 0.78);
-  color: #f8fafc;
-  font-size: 0.82rem;
-  font-weight: 700;
-  cursor: pointer;
-  backdrop-filter: blur(10px);
-}
-
-.tv-screensaver-fs-btn:hover {
-  background: var(--accent, #6366f1);
-  border-color: transparent;
 }
 
 

@@ -706,7 +706,7 @@ function syncTvSsFrameToHtml5Audio() {
     }
     const targetSec = els.html5Audio.currentTime || 0;
     const ytSec = tvSsPlayer.getCurrentTime?.() || 0;
-    if (Math.abs(targetSec - ytSec) > 1.4) {
+    if (Math.abs(targetSec - ytSec) > 2.5) {
       tvSsPlayer.seekTo(targetSec, true);
     }
   } catch (_) {}
@@ -805,7 +805,7 @@ async function syncTvScreensaverMedia() {
             if (!els.html5Audio?.paused) tvSsPlayer.playVideo();
           } catch (_) {}
           if (tvSsSyncTimer) clearInterval(tvSsSyncTimer);
-          tvSsSyncTimer = setInterval(syncTvSsFrameToHtml5Audio, 1500);
+          tvSsSyncTimer = setInterval(syncTvSsFrameToHtml5Audio, 2500);
         },
         onStateChange: (ev) => {
           if (reqSeq !== tvSsRequestSeq || !tvSsActive) return;

@@ -341,6 +341,9 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   let wasVideoControls = true;
   let wasAudioExpanded = false;
   let enteredNativeFullscreen = false;
+  let tvSessionFullscreen = false;
+  let tvFirstGestureFsTried = false;
+  let tvAutoFsDismissed = false;
   let lastPointerX = null;
   let lastPointerY = null;
   let suppressClickUntil = 0;
@@ -399,58 +402,27 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     }
   };
 
-  const hideFsFallbackBtn = () => {
-    document.getElementById("tvScreensaverFsBtn")?.remove();
-  };
-
-  const showFsFallbackBtn = () => {
-    if (screensaverKind === null || getFullscreenElement() || typeof document.createElement !== "function") return;
-    if (document.getElementById("tvScreensaverFsBtn")) return;
-    const btn = document.createElement("button");
-    btn.id = "tvScreensaverFsBtn";
-    btn.type = "button";
-    btn.className = "tv-screensaver-fs-btn";
-    btn.textContent = "⛶ Pantalla completa";
-    btn.addEventListener("pointerdown", (e) => {
-      e.stopPropagation();
-    });
-    btn.addEventListener("touchstart", (e) => {
-      e.stopPropagation();
-    }, { passive: true });
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      requestDocumentFullscreen()
-        .then(() => {
-          if (screensaverKind !== null) {
-            enteredNativeFullscreen = true;
-            hideFsFallbackBtn();
-          }
-        })
-        .catch(() => {});
-    });
-    document.body?.appendChild(btn);
-  };
-
   const enterNativeFullscreenForScreensaver = () => {
-    if (getFullscreenElement()) {
-      hideFsFallbackBtn();
-      return;
-    }
+    if (getFullscreenElement()) return;
     requestDocumentFullscreen()
       .then(() => {
         if (screensaverKind !== null) {
           enteredNativeFullscreen = true;
-          hideFsFallbackBtn();
         } else {
           exitDocumentFullscreen();
         }
       })
-      .catch(() => {
-        if (screensaverKind !== null && !getFullscreenElement()) {
-          showFsFallbackBtn();
-        }
-      });
+      .catch(() => {});
+  };
+
+  const ensureTvModeFullscreenOnGesture = () => {
+    if (!enabled || tvAutoFsDismissed || tvFirstGestureFsTried || getFullscreenElement()) return;
+    tvFirstGestureFsTried = true;
+    requestDocumentFullscreen()
+      .then(() => {
+        if (enabled) tvSessionFullscreen = true;
+      })
+      .catch(() => {});
   };
 
   const enterIdleFullscreen = () => {
@@ -489,7 +461,6 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     if (!screensaverKind) return false;
     const prevKind = screensaverKind;
     screensaverKind = null;
-    hideFsFallbackBtn();
     document.documentElement.classList.remove("tv-screensaver-active");
 
     if (prevKind === "video") {
@@ -575,18 +546,17 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     [415, 19, 413, 412, 417, 427, 428].includes(e.keyCode)
   );
 
-  document.addEventListener("pointerdown", (e) => {
-    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
+  document.addEventListener("pointerdown", () => {
     if (screensaverKind) {
       suppressClickUntil = Date.now() + 380;
       exitIdleFullscreen({ reschedule: true });
     } else {
+      ensureTvModeFullscreenOnGesture();
       scheduleIdleTimer();
     }
   }, true);
 
   document.addEventListener("click", (e) => {
-    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
     if (Date.now() < suppressClickUntil) {
       suppressClickUntil = 0;
       e.preventDefault();
@@ -595,13 +565,9 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   }, true);
 
   document.addEventListener("wheel", () => notifyActivity(), { passive: true, capture: true });
-  document.addEventListener("touchstart", (e) => {
-    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
-    notifyActivity();
-  }, { passive: true, capture: true });
+  document.addEventListener("touchstart", () => notifyActivity(), { passive: true, capture: true });
 
   const onPointerMove = (e) => {
-    if (e?.target?.closest?.("#tvScreensaverFsBtn")) return;
     if (lastPointerX !== null && lastPointerY !== null) {
       if (Math.hypot((e.clientX || 0) - lastPointerX, (e.clientY || 0) - lastPointerY) < 10) {
         return;
@@ -614,9 +580,15 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
   document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
 
   const onFullscreenChange = () => {
-    if (screensaverKind !== null && !getFullscreenElement() && enteredNativeFullscreen) {
-      enteredNativeFullscreen = false;
-      exitIdleFullscreen({ reschedule: true });
+    if (!getFullscreenElement()) {
+      if (tvSessionFullscreen) {
+        tvSessionFullscreen = false;
+        tvAutoFsDismissed = true;
+      }
+      if (screensaverKind !== null && enteredNativeFullscreen) {
+        enteredNativeFullscreen = false;
+        exitIdleFullscreen({ reschedule: true });
+      }
     }
   };
   document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -652,12 +624,25 @@ export function initTvRemote({ toast, onPlayFavoriteIndex, onSeekRelative, onSto
     } catch (_) {}
     applyTvModeClasses(enabled);
     if (enabled) {
+      tvAutoFsDismissed = false;
+      tvFirstGestureFsTried = true;
       const activeNav = document.querySelector(".nav-item.active") || document.querySelector(".nav-item");
       if (activeNav) activeNav.focus();
+      if (!getFullscreenElement()) {
+        requestDocumentFullscreen()
+          .then(() => {
+            if (enabled) tvSessionFullscreen = true;
+          })
+          .catch(() => {});
+      }
       scheduleIdleTimer();
     } else {
       exitIdleFullscreen({ reschedule: false });
       clearIdleTimer();
+      if (tvSessionFullscreen && getFullscreenElement()) {
+        exitDocumentFullscreen();
+      }
+      tvSessionFullscreen = false;
     }
     if (toast) {
       toast(enabled ? "📺 Modo Smart TV activado (usa las flechas y OK del mando)" : "Modo Smart TV desactivado");
