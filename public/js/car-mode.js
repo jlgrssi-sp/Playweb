@@ -22,7 +22,8 @@ import {
   getWakeWord,
   interpretVoiceWithAI,
   createAiPushToTalk,
-} from "./voice.js?v=6";
+  findTrackInPlaylists,
+} from "./voice.js?v=7";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"
@@ -592,6 +593,20 @@ export function initCarMode(appCtx) {
       return;
     }
 
+    if (parsed.type === "play_track_in_playlist") {
+      const match = findTrackInPlaylists(getAllPlaylists(), parsed.query, parsed.playlist || "", selectedCarPlaylistId);
+      if (!match) {
+        ctx.toast(parsed.playlist
+          ? `No encontré "${parsed.query}" en la lista "${parsed.playlist}"`
+          : `No encontré "${parsed.query}" en tus listas`);
+        return;
+      }
+      playAudioTrack(match.track, match.playlist.items, match.index, match.playlist.id);
+      syncCarModeUI();
+      ctx.toast(`🎵 ${match.track.title} · en "${match.playlist.name}"`);
+      return;
+    }
+
     if (parsed.type === "open_playlist" || parsed.type === "play_playlist") {
       const pq = normalizeVoice(parsed.query);
       const pl = getAllPlaylists().find((p) => normalizeVoice(p.name).includes(pq));
@@ -637,6 +652,14 @@ export function initCarMode(appCtx) {
       return;
     }
 
+    const inPlMatch = findTrackInPlaylists(getAllPlaylists(), q, "", selectedCarPlaylistId);
+    if (inPlMatch) {
+      playAudioTrack(inPlMatch.track, inPlMatch.playlist.items, inPlMatch.index, inPlMatch.playlist.id);
+      syncCarModeUI();
+      ctx.toast(`🎵 ${inPlMatch.track.title} · en "${inPlMatch.playlist.name}"`);
+      return;
+    }
+
     if (parsed.type !== "search_ui") {
       ctx.toast(`No encontré "${q}" en tus emisoras o listas. Di "buscar ${q}" para buscar fuera.`);
       return;
@@ -664,6 +687,10 @@ export function initCarMode(appCtx) {
     }
     if (ai.action === "open_playlist" || ai.action === "play_playlist") {
       await executeCarParsedOrder({ type: ai.action, query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
+    } else if (ai.action === "play_track_in_playlist") {
+      const song = typeof ai.value === "object" ? (ai.value?.song || "") : String(ai.value || "");
+      const playlist = typeof ai.value === "object" ? (ai.value?.playlist || "") : "";
+      await executeCarParsedOrder({ type: "play_track_in_playlist", query: song, playlist }, song, "", { allowAiFallback: false });
     } else if (ai.action === "open_local") {
       await executeCarParsedOrder({ type: "open_local", query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
     } else if (ai.action === "search_ui") {

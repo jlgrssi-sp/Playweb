@@ -227,6 +227,30 @@ export function parseVoiceAction(rawOrder, { inCarMode = false } = {}) {
     }
   }
 
+  // Canción o artista concreto dentro de una lista ("reproduce Taylor Swift dentro de la lista pop-rock", "pon Taylor Swift de mis listas")
+  const inPlMatch = clean.match(
+    /^(?:pon|ponme|poner|reproduce|reproducir|escucha|escuchar|busca|buscar|abre|abrir)\s+(?:a\s+|la\s+cancion\s+de\s+|canciones\s+de\s+|tema\s+de\s+)?(.+?)\s+(?:dentro\s+de|en|de)\s+(?:(?:la|mi|esta)\s+)?(?:lista|playlist)(?:\s+de)?(?:\s+(.+))?$/
+  );
+  if (inPlMatch && inPlMatch[1].trim()) {
+    return {
+      type: "play_track_in_playlist",
+      query: inPlMatch[1].trim(),
+      playlist: (inPlMatch[2] || "").trim(),
+      raw: rawOrder,
+    };
+  }
+  const inAnyPlMatch = clean.match(
+    /^(?:pon|ponme|poner|reproduce|reproducir|escucha|escuchar|busca|buscar)\s+(?:a\s+)?(.+?)\s+(?:de|en)\s+(?:mis|las)\s+(?:listas|playlists)$/
+  );
+  if (inAnyPlMatch && inAnyPlMatch[1].trim()) {
+    return {
+      type: "play_track_in_playlist",
+      query: inAnyPlMatch[1].trim(),
+      playlist: "",
+      raw: rawOrder,
+    };
+  }
+
   // Abrir o reproducir una lista concreta ("abrir lista pop-rock", "pon la lista pop rock", "lista pop rock")
   const playPlMatch = clean.match(
     /^(?:pon|ponme|poner|reproduce|reproducir|escucha|escuchar)\s+(?:la\s+|mi\s+)?(?:lista|playlist)(?:\s+de)?\s+(.+)$/
@@ -863,4 +887,83 @@ export function createAiPushToTalk({
     trigger,
     getState: () => state,
   };
+}
+
+function editDistanceAtMost2(a, b) {
+  if (a === b) return true;
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 2) return false;
+  const dp = Array.from({ length: lb + 1 }, (_, j) => j);
+  for (let i = 1; i <= la; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= lb; j++) {
+      const tmp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = tmp;
+    }
+  }
+  return dp[lb] <= (Math.min(la, lb) >= 6 ? 2 : 1);
+}
+
+export function findTrackInPlaylists(playlists, songQuery, playlistQuery = "", preferredPlaylistId = null) {
+  const sq = normalizeVoice(songQuery);
+  const pq = normalizeVoice(playlistQuery);
+  if (!sq || !Array.isArray(playlists) || !playlists.length) return null;
+
+  let candidates = playlists.filter((p) => Array.isArray(p.items) && p.items.length > 0);
+  if (pq) {
+    const exactPl = candidates.filter((p) => normalizeVoice(p.name).includes(pq));
+    if (exactPl.length) {
+      candidates = exactPl;
+    } else {
+      const pWords = pq.split(" ").filter((w) => w.length >= 2);
+      const fuzzyPl = candidates.filter((p) => {
+        const pn = normalizeVoice(p.name);
+        return pWords.some((w) => pn.includes(w));
+      });
+      if (!fuzzyPl.length) return null;
+      candidates = fuzzyPl;
+    }
+  } else if (preferredPlaylistId) {
+    candidates = [
+      ...candidates.filter((p) => p.id === preferredPlaylistId),
+      ...candidates.filter((p) => p.id !== preferredPlaylistId),
+    ];
+  }
+
+  const qWords = sq.split(" ").filter((w) => w.length >= 2);
+  let best = null;
+  let bestScore = 0;
+
+  for (const pl of candidates) {
+    for (let i = 0; i < pl.items.length; i++) {
+      const item = pl.items[i];
+      const hay = normalizeVoice(`${item.title || ""} ${item.channel || ""}`);
+      if (!hay) continue;
+
+      if (hay.includes(sq)) {
+        return { playlist: pl, index: i, track: item };
+      }
+
+      if (qWords.length) {
+        const hayWords = hay.split(" ");
+        let hits = 0;
+        for (const qw of qWords) {
+          if (hay.includes(qw) || (qw.length >= 4 && hayWords.some((hw) => hw.length >= 4 && editDistanceAtMost2(qw, hw)))) {
+            hits += 1;
+          }
+        }
+        const ratio = hits / qWords.length;
+        if (hits >= Math.max(1, Math.ceil(qWords.length * 0.6)) && ratio > bestScore) {
+          bestScore = ratio;
+          best = { playlist: pl, index: i, track: item };
+        }
+      }
+    }
+  }
+
+  return best;
 }

@@ -2483,6 +2483,7 @@ def _ask_free_ai_playlist(prompt, count):
 
 ALLOWED_VOICE_ACTIONS = {
     "switch_view", "iptv_tab", "car_tab", "open_playlist", "play_playlist",
+    "play_track_in_playlist",
     "open_local", "search_ui", "scroll_up", "scroll_down", "scroll_top",
     "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_ok", "back",
     "open_index", "play_fav_index", "play_pause", "pause", "play", "stop",
@@ -2513,6 +2514,10 @@ def _parse_ai_voice_json(text, user_text=""):
     value = obj.get("value")
     if isinstance(value, str):
         value = value.strip()[:160]
+    elif isinstance(value, dict) and action == "play_track_in_playlist":
+        song = str(value.get("song") or value.get("query") or "").strip()[:120]
+        pl = str(value.get("playlist") or "").strip()[:80]
+        value = {"song": song, "playlist": pl}
     elif isinstance(value, (int, float, bool)) or value is None:
         pass
     else:
@@ -2561,6 +2566,8 @@ def interpret_voice_command(text, context=None):
         "- USA action='search_ui' SOLO si el usuario dice explícitamente 'buscar', 'búscame' o 'encuentra'.\n"
         "- Para ir a secciones: switch_view con value en [home, radios, tv, iptv, search, playlists, favorites].\n"
         "- Para listas del usuario: open_playlist (abrir/ver lista) o play_playlist (poner/reproducir lista) con el nombre real más cercano de 'playlists'.\n"
+        '- Si pide una canción o artista concreto dentro de una lista o de sus listas (ej. "reproduce Taylor Swift dentro de Pop-Rock", "pon Shakira en esta lista"), '
+        'usa action=\'play_track_in_playlist\' con value={"song":"nombre corregido de canción o artista","playlist":"nombre real de playlists o cadena vacía"}.\n'
         "- Para canales/emisoras/favoritos/botones locales: open_local con el nombre real más cercano de 'tvChannels', 'radios' o 'favorites'.\n"
         "- Otras acciones válidas: iptv_tab (live|vod|series), car_tab (playlists|favorites|recents|radios), "
         "scroll_up, scroll_down, scroll_top, dpad_up, dpad_down, dpad_left, dpad_right, dpad_ok, back, "

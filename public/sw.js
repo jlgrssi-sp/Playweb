@@ -1,5 +1,5 @@
 // Service Worker de PlayWeb: caché rápida del cascarón PWA sin interceptar APIs ni streams en directo
-const CACHE_NAME = "playweb-shell-v30";
+const CACHE_NAME = "playweb-shell-v31";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

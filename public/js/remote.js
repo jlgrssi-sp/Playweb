@@ -1,6 +1,6 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
-import { createWakeWordController, isVoiceSupported, getWakeWord, createAiPushToTalk } from "./voice.js?v=6";
+import { createWakeWordController, isVoiceSupported, getWakeWord, createAiPushToTalk } from "./voice.js?v=7";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 
@@ -603,6 +603,11 @@ export function initRemoteControl({
       setTimeout(refreshRemoteState, 400);
       return;
     }
+    if (parsed.type === "play_track_in_playlist") {
+      await sendCmd("play_track_in_playlist", { song: parsed.query, playlist: parsed.playlist || "" });
+      setTimeout(refreshRemoteState, 400);
+      return;
+    }
     await sendCmd("voice_open_local", parsed.query || spoken);
     setTimeout(refreshRemoteState, 400);
   };
@@ -648,11 +653,14 @@ export function initRemoteControl({
           await sendParsedRemoteOrder(parsed, transcript, transcript);
         } else if (ai && ai.action && ai.action !== "unknown") {
           if (reply && toast) toast(`🤖 → TV: ${reply}`);
-          await sendCmd("voice_ai_exec", {
+          const flatPayload = {
             action: ai.action,
-            value: ai.value ?? null,
+            value: typeof ai.value === "string" || typeof ai.value === "number" ? ai.value : null,
+            song: ai.value && typeof ai.value === "object" ? (ai.value.song || "") : "",
+            playlist: ai.value && typeof ai.value === "object" ? (ai.value.playlist || "") : "",
             reply: reply || "",
-          });
+          };
+          await sendCmd("voice_ai_exec", flatPayload);
           setTimeout(refreshRemoteState, 400);
         } else if (transcript) {
           await sendCmd("voice_ai", transcript);

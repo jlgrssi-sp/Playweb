@@ -26,8 +26,8 @@ import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=13";
-import { initRemoteControl } from "./remote.js?v=8";
+import { initCarMode } from "./car-mode.js?v=14";
+import { initRemoteControl } from "./remote.js?v=9";
 import {
   createWakeWordController,
   isVoiceSupported,
@@ -36,7 +36,8 @@ import {
   setWakeWord,
   interpretVoiceWithAI,
   createAiPushToTalk,
-} from "./voice.js?v=6";
+  findTrackInPlaylists,
+} from "./voice.js?v=7";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -1003,6 +1004,15 @@ async function bootstrap() {
       return;
     }
 
+    // 6. Canción / artista dentro de cualquiera de tus listas locales
+    const inPlMatch = findTrackInPlaylists(getAllPlaylists(), rawQuery, "");
+    if (inPlMatch) {
+      revealScreenForRemote({ closeCar: true, minimizeVideo: true });
+      playAudioTrack(inPlMatch.track, inPlMatch.playlist.items, inPlMatch.index, inPlMatch.playlist.id);
+      toast(`🎵 ${inPlMatch.track.title} · en "${inPlMatch.playlist.name}"`);
+      return;
+    }
+
     toast(`No encontré "${rawQuery}" en la web. Para buscar fuera di "buscar ${rawQuery}".`);
   };
 
@@ -1131,6 +1141,19 @@ async function bootstrap() {
         openPlaylistById(plMatch.id);
         toast(`📂 Lista "${plMatch.name}"`);
       }
+    } else if (action === "play_track_in_playlist" && value) {
+      const songQ = typeof value === "object" ? (value.song || value.query || "") : String(value);
+      const plQ = typeof value === "object" ? (value.playlist || "") : "";
+      const match = findTrackInPlaylists(getAllPlaylists(), songQ, plQ);
+      if (!match) {
+        toast(plQ
+          ? `No encontré "${songQ}" dentro de la lista "${plQ}"`
+          : `No encontré "${songQ}" en tus listas`);
+        return;
+      }
+      revealScreenForRemote({ closeCar: true, minimizeVideo: true });
+      playAudioTrack(match.track, match.playlist.items, match.index, match.playlist.id);
+      toast(`🎵 ${match.track.title} · en "${match.playlist.name}"`);
     } else if (action === "iptv_tab" && value) {
       revealScreenForRemote({ closeCar: true, minimizeVideo: true });
       switchView("iptv");
@@ -1366,6 +1389,13 @@ async function bootstrap() {
       openLocalByVoice(String(ai.value || fallbackText));
       return;
     }
+    if (ai.action === "play_track_in_playlist") {
+      const val = (ai.value && typeof ai.value === "object")
+        ? ai.value
+        : (ai.song ? { song: ai.song, playlist: ai.playlist || "" } : { song: String(ai.value || fallbackText), playlist: "" });
+      runAppCommand("play_track_in_playlist", val);
+      return;
+    }
     runAppCommand(ai.action, ai.value);
   };
 
@@ -1428,6 +1458,10 @@ async function bootstrap() {
           runAppCommand(parsed.type, parsed.query);
           return;
         }
+        if (parsed.type === "play_track_in_playlist") {
+          runAppCommand("play_track_in_playlist", { song: parsed.query, playlist: parsed.playlist || "" });
+          return;
+        }
         await openLocalByVoice(parsed.query || spoken);
       },
     });
@@ -1476,6 +1510,8 @@ async function bootstrap() {
             runAppCommand("search_play", parsed.query);
           } else if (parsed.type === "open_playlist" || parsed.type === "play_playlist") {
             runAppCommand(parsed.type, parsed.query);
+          } else if (parsed.type === "play_track_in_playlist") {
+            runAppCommand("play_track_in_playlist", { song: parsed.query, playlist: parsed.playlist || "" });
           } else {
             await openLocalByVoice(parsed.query || transcript);
           }
