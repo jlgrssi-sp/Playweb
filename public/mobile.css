@@ -1081,14 +1081,16 @@
 
   /* Adaptación móvil/tablet al Modo Claro */
   html[data-theme="light"] .topbar {
-    background: rgba(248, 250, 252, 0.94);
-    border-bottom-color: rgba(15, 23, 42, 0.1);
+    background: rgba(236, 241, 249, 0.94);
+    border-bottom-color: rgba(15, 23, 42, 0.13);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
   }
 
   html[data-theme="light"] .mobile-icon-pill {
-    background: rgba(15, 23, 42, 0.055);
-    border-color: rgba(15, 23, 42, 0.12);
+    background: #ffffff;
+    border-color: rgba(15, 23, 42, 0.14);
     color: #0f172a;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
   }
 
   html[data-theme="light"] .mobile-icon-pill:active {
