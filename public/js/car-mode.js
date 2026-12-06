@@ -15,7 +15,14 @@ import {
   stopAudio,
 } from "./player.js?v=9";
 import { getAllPlaylists } from "./playlists.js?v=18";
-import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord } from "./voice.js?v=4";
+import {
+  createWakeWordController,
+  isVoiceSupported,
+  normalizeVoice,
+  getWakeWord,
+  interpretVoiceWithAI,
+  createAiPushToTalk,
+} from "./voice.js?v=6";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"
@@ -56,6 +63,7 @@ const els = {
   repeatBtn: document.getElementById("carRepeatBtn"),
   retryRadioBtn: document.getElementById("carRetryRadioBtn"),
   voiceBtn: document.getElementById("carVoiceBtn"),
+  aiVoiceBtn: document.getElementById("carAiVoiceBtn"),
   voiceWakeBtn: document.getElementById("carVoiceWakeBtn"),
   sleepBtn: document.getElementById("carSleepBtn"),
   tabs: document.getElementById("carSourceTabs"),
@@ -421,6 +429,250 @@ export function initCarMode(appCtx) {
     }
   };
 
+  const buildCarAiContext = () => ({
+    view: "car",
+    inCarMode: true,
+    playlists: getAllPlaylists().map((p) => p.name).slice(0, 25),
+    favorites: (ctx.getFavorites ? ctx.getFavorites() : []).map((f) => f.name).slice(0, 20),
+    radios: cachedStations.map((s) => s.name).slice(0, 30),
+  });
+
+  const executeCarParsedOrder = async (parsed, spoken, commandPart = "", { allowAiFallback = true } = {}) => {
+    if (!parsed) return;
+    if (parsed.type === "cmd") {
+      const st = getAudioPlaybackState();
+      switch (parsed.action) {
+        case "help":
+          ctx.toast(`🎙 Di "${getWakeWord()}": radios, listas, favoritos, pausa, siguiente, sube volumen, baja, abre el 1 o "buscar ..."`);
+          return;
+        case "play_pause":
+          toggleAudioPlayPause();
+          syncCarModeUI();
+          return;
+        case "pause":
+          if (st.item && !st.isPaused) {
+            toggleAudioPlayPause();
+            ctx.toast("⏸ En pausa");
+          } else {
+            ctx.toast(st.item ? "Ya estaba en pausa" : "No hay nada reproduciéndose");
+          }
+          syncCarModeUI();
+          return;
+        case "play":
+          if (st.item) {
+            if (st.isPaused) toggleAudioPlayPause();
+            ctx.toast("▶ Reproduciendo");
+          } else {
+            await stepCarFavoriteOrStation(1);
+          }
+          syncCarModeUI();
+          return;
+        case "stop":
+          stopAudio();
+          ctx.toast("⏹ Reproducción detenida");
+          syncCarModeUI();
+          return;
+        case "next":
+          if (st.mode === "music" && st.queueLength > 1) {
+            nextAudioTrack();
+            ctx.toast("⏭ Siguiente");
+          } else {
+            await stepCarFavoriteOrStation(1);
+          }
+          syncCarModeUI();
+          return;
+        case "prev":
+          if (st.mode === "music" && st.queueLength > 1) {
+            prevAudioTrack();
+            ctx.toast("⏮ Anterior");
+          } else {
+            await stepCarFavoriteOrStation(-1);
+          }
+          syncCarModeUI();
+          return;
+        case "seek_fwd":
+          seekRelative(15);
+          ctx.toast("⏩ +15s");
+          return;
+        case "seek_back":
+          seekRelative(-15);
+          ctx.toast("⏪ -15s");
+          return;
+        case "vol_up": {
+          const v = adjustVolume(0.15);
+          ctx.toast(`🔊 Volumen ${Math.round(v * 100)}%`);
+          return;
+        }
+        case "vol_down": {
+          const v = adjustVolume(-0.15);
+          ctx.toast(`🔉 Volumen ${Math.round(v * 100)}%`);
+          return;
+        }
+        case "mute": {
+          const muted = toggleMute();
+          ctx.toast(muted ? "🔇 Silenciado" : "🔊 Sonido activado");
+          return;
+        }
+        case "unmute": {
+          adjustVolume(0);
+          const audioEl = document.getElementById("html5Audio");
+          if (audioEl && audioEl.muted) toggleMute();
+          ctx.toast("🔊 Sonido activado");
+          return;
+        }
+        case "shuffle":
+          toggleAudioShuffle();
+          syncCarModeUI();
+          return;
+        case "repeat":
+          toggleAudioRepeat();
+          syncCarModeUI();
+          return;
+        case "retry_radio":
+          retryCurrentRadio();
+          return;
+        case "sleep":
+          cycleSleepTimer();
+          syncCarModeUI();
+          return;
+        case "car_tab": {
+          const btn = els.tabs?.querySelector(`[data-tab="${parsed.value}"]`);
+          if (btn) btn.click();
+          ctx.toast(`📂 Pestaña ${parsed.label || parsed.value}`);
+          return;
+        }
+        case "scroll_down":
+          if (els.grid) els.grid.scrollBy({ top: 320, behavior: "smooth" });
+          return;
+        case "scroll_up":
+          if (els.grid) els.grid.scrollBy({ top: -320, behavior: "smooth" });
+          return;
+        case "scroll_top":
+          if (els.grid) els.grid.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        case "open_index": {
+          const tiles = els.grid ? Array.from(els.grid.querySelectorAll(".car-tile")) : [];
+          const target = tiles[(parsed.value || 1) - 1];
+          if (target) target.click();
+          else ctx.toast(`No hay elemento ${parsed.value} en esta lista`);
+          return;
+        }
+        case "play_fav_index": {
+          const favs = (ctx.getFavorites ? ctx.getFavorites() : []).filter(
+            (f) => f.kind === "radio" || f.kind === "music" || f.kind === "youtube"
+          );
+          const f = favs[(parsed.value || 1) - 1];
+          if (!f) {
+            ctx.toast(`No hay favorito ${parsed.value}`);
+            return;
+          }
+          if (f.kind === "radio") playRadio(f);
+          else if (f.videoId) playAudioTrack({ videoId: f.videoId, title: f.name, channel: f.channel || f.subtitle });
+          syncCarModeUI();
+          return;
+        }
+        case "car_close":
+        case "back":
+          closeCarMode();
+          return;
+      }
+    }
+
+    if (parsed.type === "unknown") {
+      if (allowAiFallback && (commandPart || spoken)) {
+        await ensureRadiosLoaded();
+        const ai = await interpretVoiceWithAI(commandPart || spoken, buildCarAiContext());
+        if (ai && ai.action && ai.action !== "unknown") {
+          if (ai.reply) ctx.toast(`🤖 ${ai.reply}`);
+          await executeCarAiDecision(ai);
+          return;
+        }
+      }
+      ctx.toast(`No entendí "${spoken}". Di "ayuda" o "buscar ..."`);
+      return;
+    }
+
+    if (parsed.type === "open_playlist" || parsed.type === "play_playlist") {
+      const pq = normalizeVoice(parsed.query);
+      const pl = getAllPlaylists().find((p) => normalizeVoice(p.name).includes(pq));
+      if (!pl) {
+        ctx.toast(`No encontré la lista "${parsed.query}"`);
+        return;
+      }
+      if (parsed.type === "open_playlist") {
+        currentTab = "playlists";
+        selectedCarPlaylistId = pl.id;
+        els.tabs?.querySelectorAll(".car-tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "playlists"));
+        renderCarGrid();
+        ctx.toast(`📂 Lista "${pl.name}"`);
+      } else if (pl.items?.length) {
+        playAudioTrack(pl.items[0], pl.items, 0, pl.id);
+        syncCarModeUI();
+        ctx.toast(`🎶 Reproduciendo "${pl.name}"`);
+      }
+      return;
+    }
+
+    const q = parsed.query || normalizeVoice(spoken);
+    await ensureRadiosLoaded();
+    const radioMatch = cachedStations.find((s) => normalizeVoice(s.name).includes(q));
+    if (radioMatch) {
+      playRadio({ ...radioMatch, favKey: `radio:${radioMatch.id || radioMatch.stream}`, kind: "radio" });
+      syncCarModeUI();
+      return;
+    }
+    const plMatch = getAllPlaylists().find((p) => normalizeVoice(p.name).includes(q) && p.items?.length);
+    if (plMatch) {
+      playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
+      syncCarModeUI();
+      return;
+    }
+    const favMatch = (ctx.getFavorites ? ctx.getFavorites() : []).find(
+      (f) => (f.kind === "radio" || f.kind === "music" || f.kind === "youtube") && normalizeVoice(f.name).includes(q)
+    );
+    if (favMatch) {
+      if (favMatch.kind === "radio") playRadio(favMatch);
+      else if (favMatch.videoId) playAudioTrack({ videoId: favMatch.videoId, title: favMatch.name, channel: favMatch.channel || favMatch.subtitle });
+      syncCarModeUI();
+      return;
+    }
+
+    if (parsed.type !== "search_ui") {
+      ctx.toast(`No encontré "${q}" en tus emisoras o listas. Di "buscar ${q}" para buscar fuera.`);
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=music`);
+      const data = await res.json();
+      const first = (data.results || [])[0];
+      if (first) {
+        playAudioTrack(first, data.results.slice(0, 10), 0);
+        syncCarModeUI();
+      } else {
+        ctx.toast(`No encontré "${q}"`);
+      }
+    } catch {
+      ctx.toast("Error buscando por voz");
+    }
+  };
+
+  const executeCarAiDecision = async (ai) => {
+    if (!ai || !ai.action || ai.action === "unknown") {
+      ctx.toast(ai?.reply || "No entendí la orden en Modo Coche");
+      return;
+    }
+    if (ai.action === "open_playlist" || ai.action === "play_playlist") {
+      await executeCarParsedOrder({ type: ai.action, query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
+    } else if (ai.action === "open_local") {
+      await executeCarParsedOrder({ type: "open_local", query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
+    } else if (ai.action === "search_ui") {
+      await executeCarParsedOrder({ type: "search_ui", query: ai.value || "" }, ai.value || "", "", { allowAiFallback: false });
+    } else {
+      await executeCarParsedOrder({ type: "cmd", action: ai.action, value: ai.value }, "", "", { allowAiFallback: false });
+    }
+  };
+
   if (els.voiceBtn && isVoiceSupported()) {
     els.voiceBtn.classList.remove("hidden");
     if (els.voiceWakeBtn) {
@@ -436,197 +688,39 @@ export function initCarMode(appCtx) {
       inCarMode: true,
       toast: (msg) => ctx.toast(msg),
       onStateChange: renderVoicePill,
-      onOrder: async (parsed, spoken) => {
+      onOrder: async (parsed, spoken, commandPart) => {
         ctx.toast(`🎤 "${spoken}"`);
-        if (parsed.type === "cmd") {
-          const st = getAudioPlaybackState();
-          switch (parsed.action) {
-            case "help":
-              ctx.toast(`🎙 Di "${getWakeWord()}": radios, listas, favoritos, pausa, siguiente, sube volumen, baja, abre el 1 o "buscar ..."`);
-              return;
-            case "pause":
-              if (st.item && !st.isPaused) {
-                toggleAudioPlayPause();
-                ctx.toast("⏸ En pausa");
-              } else {
-                ctx.toast(st.item ? "Ya estaba en pausa" : "No hay nada reproduciéndose");
-              }
-              syncCarModeUI();
-              return;
-            case "play":
-              if (st.item) {
-                if (st.isPaused) toggleAudioPlayPause();
-                ctx.toast("▶ Reproduciendo");
-              } else {
-                await stepCarFavoriteOrStation(1);
-              }
-              syncCarModeUI();
-              return;
-            case "stop":
-              stopAudio();
-              ctx.toast("⏹ Reproducción detenida");
-              syncCarModeUI();
-              return;
-            case "next":
-              if (st.mode === "music" && st.queueLength > 1) {
-                nextAudioTrack();
-                ctx.toast("⏭ Siguiente");
-              } else {
-                await stepCarFavoriteOrStation(1);
-              }
-              syncCarModeUI();
-              return;
-            case "prev":
-              if (st.mode === "music" && st.queueLength > 1) {
-                prevAudioTrack();
-                ctx.toast("⏮ Anterior");
-              } else {
-                await stepCarFavoriteOrStation(-1);
-              }
-              syncCarModeUI();
-              return;
-            case "seek_fwd":
-              seekRelative(15);
-              ctx.toast("⏩ +15s");
-              return;
-            case "seek_back":
-              seekRelative(-15);
-              ctx.toast("⏪ -15s");
-              return;
-            case "vol_up": {
-              const v = adjustVolume(0.15);
-              ctx.toast(`🔊 Volumen ${Math.round(v * 100)}%`);
-              return;
-            }
-            case "vol_down": {
-              const v = adjustVolume(-0.15);
-              ctx.toast(`🔉 Volumen ${Math.round(v * 100)}%`);
-              return;
-            }
-            case "mute": {
-              const muted = toggleMute();
-              ctx.toast(muted ? "🔇 Silenciado" : "🔊 Sonido activado");
-              return;
-            }
-            case "unmute": {
-              adjustVolume(0);
-              const audioEl = document.getElementById("html5Audio");
-              if (audioEl && audioEl.muted) toggleMute();
-              ctx.toast("🔊 Sonido activado");
-              return;
-            }
-            case "shuffle":
-              toggleAudioShuffle();
-              syncCarModeUI();
-              return;
-            case "repeat":
-              toggleAudioRepeat();
-              syncCarModeUI();
-              return;
-            case "retry_radio":
-              retryCurrentRadio();
-              return;
-            case "sleep":
-              cycleSleepTimer();
-              syncCarModeUI();
-              return;
-            case "car_tab": {
-              const btn = els.tabs?.querySelector(`[data-tab="${parsed.value}"]`);
-              if (btn) btn.click();
-              ctx.toast(`📂 Pestaña ${parsed.label || parsed.value}`);
-              return;
-            }
-            case "scroll_down":
-              if (els.grid) els.grid.scrollBy({ top: 320, behavior: "smooth" });
-              return;
-            case "scroll_up":
-              if (els.grid) els.grid.scrollBy({ top: -320, behavior: "smooth" });
-              return;
-            case "scroll_top":
-              if (els.grid) els.grid.scrollTo({ top: 0, behavior: "smooth" });
-              return;
-            case "open_index": {
-              const tiles = els.grid ? Array.from(els.grid.querySelectorAll(".car-tile")) : [];
-              const target = tiles[(parsed.value || 1) - 1];
-              if (target) target.click();
-              else ctx.toast(`No hay elemento ${parsed.value} en esta lista`);
-              return;
-            }
-            case "play_fav_index": {
-              const favs = (ctx.getFavorites ? ctx.getFavorites() : []).filter(
-                (f) => f.kind === "radio" || f.kind === "music" || f.kind === "youtube"
-              );
-              const f = favs[(parsed.value || 1) - 1];
-              if (!f) {
-                ctx.toast(`No hay favorito ${parsed.value}`);
-                return;
-              }
-              if (f.kind === "radio") playRadio(f);
-              else if (f.videoId) playAudioTrack({ videoId: f.videoId, title: f.name, channel: f.channel || f.subtitle });
-              syncCarModeUI();
-              return;
-            }
-            case "car_close":
-            case "back":
-              closeCarMode();
-              return;
-          }
-        }
-
-        if (parsed.type === "unknown") {
-          ctx.toast(`No entendí "${spoken}". Di "ayuda" o "buscar ..."`);
-          return;
-        }
-
-        const q = parsed.query || normalizeVoice(spoken);
-        // 1. Buscar primero en emisoras locales, listas o favoritos
-        await ensureRadiosLoaded();
-        const radioMatch = cachedStations.find((s) => normalizeVoice(s.name).includes(q));
-        if (radioMatch) {
-          playRadio({ ...radioMatch, favKey: `radio:${radioMatch.id || radioMatch.stream}`, kind: "radio" });
-          syncCarModeUI();
-          return;
-        }
-        const plMatch = getAllPlaylists().find(
-          (p) => normalizeVoice(p.name).includes(q) && p.items?.length
-        );
-        if (plMatch) {
-          playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
-          syncCarModeUI();
-          return;
-        }
-        const favMatch = (ctx.getFavorites ? ctx.getFavorites() : []).find(
-          (f) => (f.kind === "radio" || f.kind === "music" || f.kind === "youtube") && normalizeVoice(f.name).includes(q)
-        );
-        if (favMatch) {
-          if (favMatch.kind === "radio") playRadio(favMatch);
-          else if (favMatch.videoId) playAudioTrack({ videoId: favMatch.videoId, title: favMatch.name, channel: favMatch.channel || favMatch.subtitle });
-          syncCarModeUI();
-          return;
-        }
-
-        if (parsed.type !== "search_ui") {
-          ctx.toast(`No encontré "${q}" en tus emisoras o listas. Di "buscar ${q}" para buscar fuera.`);
-          return;
-        }
-
-        // Solo buscar en YouTube si el usuario antepuso "buscar"
-        try {
-          const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=music`);
-          const data = await res.json();
-          const first = (data.results || [])[0];
-          if (first) {
-            playAudioTrack(first, data.results.slice(0, 10), 0);
-            syncCarModeUI();
-          } else {
-            ctx.toast(`No encontré "${q}"`);
-          }
-        } catch {
-          ctx.toast("Error buscando por voz");
-        }
+        await executeCarParsedOrder(parsed, spoken, commandPart, { allowAiFallback: true });
       },
     });
     els.voiceBtn.addEventListener("click", () => carVoiceCtrl?.toggle());
+  }
+
+  if (els.aiVoiceBtn) {
+    const carAiCtrl = createAiPushToTalk({
+      inCarMode: true,
+      toast: (msg) => ctx.toast(msg),
+      getContext: buildCarAiContext,
+      beforeListen: () => {
+        ensureRadiosLoaded();
+        carVoiceCtrl?.suspend();
+      },
+      afterListen: () => carVoiceCtrl?.resume({ silent: true }),
+      onStateChange: (st) => {
+        els.aiVoiceBtn.classList.toggle("ai-recording", st === "recording");
+        els.aiVoiceBtn.classList.toggle("ai-thinking", st === "thinking");
+        els.aiVoiceBtn.textContent = st === "recording" ? "🎙 Habla..." : st === "thinking" ? "🤖..." : "🤖 IA";
+      },
+      onResolved: async ({ source, transcript, parsed, ai, reply }) => {
+        if (source === "local" && parsed) {
+          await executeCarParsedOrder(parsed, transcript, transcript, { allowAiFallback: true });
+        } else if (ai) {
+          if (reply) ctx.toast(`🤖 ${reply}`);
+          await executeCarAiDecision(ai);
+        }
+      },
+    });
+    els.aiVoiceBtn.addEventListener("click", () => carAiCtrl.trigger());
   }
 
   if (els.tabs) {

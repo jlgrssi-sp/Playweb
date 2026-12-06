@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=19" />
+  <link rel="stylesheet" href="./styles.css?v=20" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -108,6 +108,7 @@
             <span class="mobile-pill-badge hidden" id="mobileFavBadge">0</span>
           </button>
           <button class="mobile-icon-pill hidden" id="voiceModeBtnMobile" aria-label='Voz "Picha"' title='Voz "Picha"'>🎤</button>
+          <button class="mobile-icon-pill" id="aiVoiceBtnMobile" aria-label="Asistente IA de voz" title="Asistente IA (toca y habla o escribe)">🤖</button>
           <button class="mobile-icon-pill" id="carModeBtnMobile" aria-label="Modo Coche" title="Modo Coche">🚗</button>
           <div class="mobile-more-wrap">
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
@@ -126,6 +127,7 @@
             <span class="live-dot"></span> Reproduciendo
           </button>
           <button class="topbar-mode-btn hidden" id="voiceModeBtnTop" title='Voz manos libres: di tu palabra de inicio + pausa, siguiente, volumen o un canal/canción'>🎤 <span>Voz</span></button>
+          <button class="topbar-mode-btn" id="aiVoiceBtnTop" title="Asistente IA por voz (un toque, entiende lenguaje natural)">🤖 <span>IA</span></button>
           <button class="icon-btn hidden" id="voiceWakeSettingsBtnTop" title="Cambiar palabra de inicio de voz">🗣️</button>
           <button class="topbar-mode-btn" id="carModeBtnTop" title="Modo Coche (Controles grandes y pantalla activa)">🚗 <span>Coche</span></button>
           <button class="topbar-mode-btn" id="tvModeToggleTop" title="Modo Smart TV (Navegación con mando)">📺 <span>Modo TV</span></button>
@@ -946,6 +948,7 @@
         <button type="button" class="car-pill-btn hidden" id="carRepeatBtn">🔁 Repetir</button>
         <button type="button" class="car-pill-btn hidden" id="carRetryRadioBtn">↻ Reconectar emisora</button>
         <button type="button" class="car-pill-btn hidden" id="carVoiceBtn" title="Voz: controla el reproductor (pausa, siguiente, volumen...) o pide radios, listas y canciones">🎤 Voz</button>
+        <button type="button" class="car-pill-btn" id="carAiVoiceBtn" title="Asistente IA (toca y di cualquier orden en lenguaje natural)">🤖 IA</button>
         <button type="button" class="car-pill-btn car-pill-icon-btn hidden" id="carVoiceWakeBtn" title="Cambiar palabra de activación por voz">⚙️</button>
         <button type="button" class="car-pill-btn" id="carSleepBtn">⏲ Apagado</button>
       </div>
@@ -1030,6 +1033,7 @@
 
       <div class="remote-voice-bar hidden" id="remoteVoiceBar">
         <button type="button" class="remote-voice-pill" id="remoteVoiceBtn" title="Controla la TV por voz diciendo tu palabra de inicio + tu orden">🎙 Voz TV</button>
+        <button type="button" class="remote-voice-ai-btn" id="remoteAiVoiceBtn" title="Asistente IA directo para controlar la TV">🤖 IA</button>
         <button type="button" class="remote-voice-edit-btn" id="remoteVoiceEditBtn" title="Cambiar palabra de activación por voz">⚙️</button>
       </div>
 
@@ -1125,6 +1129,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=28"></script>
+  <script type="module" src="./js/app.js?v=30"></script>
 </body>
 </html>

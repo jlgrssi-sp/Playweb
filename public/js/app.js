@@ -26,9 +26,17 @@ import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=11";
-import { initRemoteControl } from "./remote.js?v=6";
-import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord, setWakeWord } from "./voice.js?v=4";
+import { initCarMode } from "./car-mode.js?v=13";
+import { initRemoteControl } from "./remote.js?v=8";
+import {
+  createWakeWordController,
+  isVoiceSupported,
+  normalizeVoice,
+  getWakeWord,
+  setWakeWord,
+  interpretVoiceWithAI,
+  createAiPushToTalk,
+} from "./voice.js?v=6";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -1107,6 +1115,22 @@ async function bootstrap() {
       performSearch(String(value));
     } else if (action === "voice_open_local" && value) {
       openLocalByVoice(String(value));
+    } else if ((action === "open_playlist" || action === "play_playlist") && value) {
+      const q = normalizeVoice(value);
+      const plMatch = getAllPlaylists().find((p) => normalizeVoice(p.name).includes(q));
+      if (!plMatch) {
+        toast(`No encontré la lista "${value}"`);
+        return;
+      }
+      revealScreenForRemote({ closeCar: true, minimizeVideo: true });
+      if (action === "play_playlist" && plMatch.items?.length) {
+        playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
+        toast(`🎶 Reproduciendo lista "${plMatch.name}"`);
+      } else {
+        switchView("playlists");
+        openPlaylistById(plMatch.id);
+        toast(`📂 Lista "${plMatch.name}"`);
+      }
     } else if (action === "iptv_tab" && value) {
       revealScreenForRemote({ closeCar: true, minimizeVideo: true });
       switchView("iptv");
@@ -1185,6 +1209,13 @@ async function bootstrap() {
       document.getElementById("tvZoomToggleBtn")?.click();
     } else if (action === "open_remote") {
       document.getElementById("remoteHostBtnTop")?.click();
+    } else if (action === "voice_ai" && value) {
+      Promise.resolve().then(async () => {
+        const ai = await interpretVoiceWithAI(String(value), buildVoiceContext());
+        executeVoiceAiDecision(ai, String(value));
+      });
+    } else if (action === "voice_ai_exec" && value && typeof value === "object") {
+      executeVoiceAiDecision(value);
     } else if (action === "toggle_car") {
       const carOv = document.getElementById("carModeOverlay");
       const isOpen = carOv && !carOv.classList.contains("hidden");
@@ -1302,6 +1333,42 @@ async function bootstrap() {
   const voiceBtnTop = document.getElementById("voiceModeBtnTop");
   const voiceBtnMobile = document.getElementById("voiceModeBtnMobile");
   const isRemoteControllerParam = Boolean(new URLSearchParams(window.location.search).get("remote"));
+  const buildVoiceContext = () => {
+    const activeViewEl = document.querySelector(".view.active");
+    const curView = activeViewEl?.id?.replace(/^view-/, "") || "home";
+    const carOv = document.getElementById("carModeOverlay");
+    return {
+      view: curView,
+      inCarMode: Boolean(carOv && !carOv.classList.contains("hidden")),
+      playlists: getAllPlaylists().map((p) => p.name).slice(0, 25),
+      favorites: favorites.map((f) => f.name).slice(0, 20),
+      radios: cachedVoiceStations.map((s) => s.name).slice(0, 30),
+      tvChannels: cachedVoiceTvChannels.map((c) => c.name).slice(0, 30),
+    };
+  };
+
+  const executeVoiceAiDecision = (ai, fallbackText = "") => {
+    if (!ai || !ai.action || ai.action === "unknown") {
+      const msg = ai?.reply || (fallbackText ? `No entendí "${fallbackText}". Di "ayuda" o empieza por "buscar ..."` : "No entendí la orden");
+      toast(msg);
+      return;
+    }
+    if (ai.reply) toast(`🤖 ${ai.reply}`);
+    if (ai.action === "car_close") {
+      carModeCtrl?.close();
+      return;
+    }
+    if (ai.action === "search_ui") {
+      runAppCommand("search_play", ai.value || fallbackText);
+      return;
+    }
+    if (ai.action === "open_local") {
+      openLocalByVoice(String(ai.value || fallbackText));
+      return;
+    }
+    runAppCommand(ai.action, ai.value);
+  };
+
   if (!isSmartTvUserAgent() && isVoiceSupported() && (voiceBtnTop || voiceBtnMobile)) {
     if (voiceBtnTop) voiceBtnTop.classList.remove("hidden");
     if (voiceBtnMobile) voiceBtnMobile.classList.remove("hidden");
@@ -1334,12 +1401,13 @@ async function bootstrap() {
       inCarMode: false,
       toast,
       onStateChange: renderGlobalVoiceBtns,
-      onOrder: async (parsed, spoken) => {
+      onOrder: async (parsed, spoken, commandPart) => {
+        toast(`🎤 "${spoken}"`);
         if (parsed.type === "unknown") {
-          toast(`No entendí "${spoken}". Di "ayuda" o antepón "buscar ..."`);
+          const ai = await interpretVoiceWithAI(commandPart || spoken, buildVoiceContext());
+          executeVoiceAiDecision(ai, spoken);
           return;
         }
-        toast(`🎤 "${spoken}"`);
         if (parsed.type === "cmd") {
           if (parsed.action === "help") {
             toast(`🎙 Di "${getWakeWord()}": radios, TV, IPTV, listas, baja, sube, abre el 1, pausa, siguiente, volumen, minimiza o "buscar + tema"`);
@@ -1356,12 +1424,68 @@ async function bootstrap() {
           runAppCommand("search_play", parsed.query);
           return;
         }
+        if (parsed.type === "open_playlist" || parsed.type === "play_playlist") {
+          runAppCommand(parsed.type, parsed.query);
+          return;
+        }
         await openLocalByVoice(parsed.query || spoken);
       },
     });
 
     if (voiceBtnTop) voiceBtnTop.addEventListener("click", () => globalVoiceCtrl?.toggle());
     if (voiceBtnMobile) voiceBtnMobile.addEventListener("click", () => globalVoiceCtrl?.toggle());
+  }
+
+  // Botón directo Asistente IA (1 toque: Whisper/Gemini audio, reconocimiento 1-disparo o texto + IA)
+  const aiVoiceBtnTop = document.getElementById("aiVoiceBtnTop");
+  const aiVoiceBtnMobile = document.getElementById("aiVoiceBtnMobile");
+  if (aiVoiceBtnTop || aiVoiceBtnMobile) {
+    const globalAiPushCtrl = createAiPushToTalk({
+      inCarMode: false,
+      toast,
+      getContext: buildVoiceContext,
+      beforeListen: () => globalVoiceCtrl?.suspend(),
+      afterListen: () => globalVoiceCtrl?.resume({ silent: true }),
+      onStateChange: (st) => {
+        if (aiVoiceBtnTop) {
+          aiVoiceBtnTop.classList.toggle("ai-recording", st === "recording");
+          aiVoiceBtnTop.classList.toggle("ai-thinking", st === "thinking");
+          aiVoiceBtnTop.innerHTML = st === "recording"
+            ? "🎙 <span>Habla...</span>"
+            : st === "thinking"
+              ? "🤖 <span>Pensando...</span>"
+              : "🤖 <span>IA</span>";
+        }
+        if (aiVoiceBtnMobile) {
+          aiVoiceBtnMobile.classList.toggle("ai-recording", st === "recording");
+          aiVoiceBtnMobile.classList.toggle("ai-thinking", st === "thinking");
+          aiVoiceBtnMobile.textContent = st === "recording" ? "🎙" : "🤖";
+        }
+      },
+      onResolved: async ({ source, transcript, parsed, ai }) => {
+        if (source === "local" && parsed) {
+          if (parsed.type === "cmd") {
+            if (parsed.action === "help") {
+              toast(`🤖 Puedes pedir cualquier sección, lista ("abrir lista pop-rock"), canal, control del reproductor o "buscar ..."`);
+            } else if (parsed.action === "car_close") {
+              carModeCtrl?.close();
+            } else {
+              runAppCommand(parsed.action, parsed.value);
+            }
+          } else if (parsed.type === "search_ui") {
+            runAppCommand("search_play", parsed.query);
+          } else if (parsed.type === "open_playlist" || parsed.type === "play_playlist") {
+            runAppCommand(parsed.type, parsed.query);
+          } else {
+            await openLocalByVoice(parsed.query || transcript);
+          }
+          return;
+        }
+        executeVoiceAiDecision(ai, transcript);
+      },
+    });
+    if (aiVoiceBtnTop) aiVoiceBtnTop.addEventListener("click", () => globalAiPushCtrl.trigger());
+    if (aiVoiceBtnMobile) aiVoiceBtnMobile.addEventListener("click", () => globalAiPushCtrl.trigger());
   }
 
   // Sincronizar badge móvil de listas de reproducción

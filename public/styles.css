@@ -3068,6 +3068,38 @@ html.tv-zoom-xl {
   cursor: pointer;
 }
 
+.remote-voice-ai-btn {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  background: rgba(124, 58, 237, 0.16);
+  color: #f3f0ff;
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.remote-voice-ai-btn.recording,
+.topbar-mode-btn.ai-recording,
+.mobile-icon-pill.ai-recording,
+.car-pill-btn.ai-recording {
+  background: rgba(239, 68, 68, 0.28) !important;
+  border-color: #f87171 !important;
+  color: #fef2f2 !important;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+}
+
+.remote-voice-ai-btn.thinking,
+.topbar-mode-btn.ai-thinking,
+.mobile-icon-pill.ai-thinking,
+.car-pill-btn.ai-thinking {
+  background: rgba(245, 158, 11, 0.25) !important;
+  border-color: #fbbf24 !important;
+  color: #fffbeb !important;
+}
+
 .car-pill-icon-btn {
   flex: 0 0 48px !important;
   min-width: 48px;

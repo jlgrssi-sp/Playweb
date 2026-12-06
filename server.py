@@ -2373,20 +2373,11 @@ def _parse_ai_playlist_json(raw_text, prompt, target_count):
     return None
 
 
-def _ask_free_ai_playlist(prompt, count):
-    ask_n = min(count + 5, 40)
-    sys_msg = (
-        "Eres un DJ y curador musical experto. Responde SOLO con JSON válido con las claves exactas: "
-        '{"title":"Título breve en español","description":"Descripción en 1 frase corta","songs":["Artista - Canción", ...]}. '
-        f"Propón exactamente {ask_n} canciones reales variadas y muy representativas que encajen con la petición del usuario, "
-        "en formato 'Artista - Título de la canción', sin recopilar mixes largos ni álbumes completos salvo que lo pida."
-    )
-    user_msg = f"Crea una lista musical para: {prompt}"
-
+def _call_free_ai_text(sys_msg, user_msg, temperature=0.4, timeout=12):
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
-    # 1) Groq (si está configurado en Render - capa gratuita rápida)
+    # 1) Groq (si está configurado - capa gratuita ultrarrápida)
     if groq_key:
         try:
             payload = json.dumps({
@@ -2395,7 +2386,7 @@ def _ask_free_ai_playlist(prompt, count):
                     {"role": "system", "content": sys_msg},
                     {"role": "user", "content": user_msg},
                 ],
-                "temperature": 0.8,
+                "temperature": temperature,
                 "response_format": {"type": "json_object"},
             }).encode("utf-8")
             req = urllib.request.Request(
@@ -2404,13 +2395,11 @@ def _ask_free_ai_playlist(prompt, count):
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {groq_key}"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=12, context=SSL_CTX) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=STRICT_SSL_CTX) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             content = data["choices"][0]["message"]["content"]
-            parsed = _parse_ai_playlist_json(content, prompt, count)
-            if parsed:
-                parsed["provider"] = "Groq Llama 3 (Gratis)"
-                return parsed
+            if content:
+                return content, "Groq Llama 3 (Gratis)"
         except Exception:
             pass
 
@@ -2419,7 +2408,7 @@ def _ask_free_ai_playlist(prompt, count):
         try:
             payload = json.dumps({
                 "contents": [{"parts": [{"text": f"{sys_msg}\n\n{user_msg}"}]}],
-                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.8},
+                "generationConfig": {"responseMimeType": "application/json", "temperature": temperature},
             }).encode("utf-8")
             req = urllib.request.Request(
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={urllib.parse.quote(gemini_key, safe='')}",
@@ -2427,13 +2416,11 @@ def _ask_free_ai_playlist(prompt, count):
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=12, context=SSL_CTX) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=STRICT_SSL_CTX) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             content = data["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = _parse_ai_playlist_json(content, prompt, count)
-            if parsed:
-                parsed["provider"] = "Gemini Flash (Gratis)"
-                return parsed
+            if content:
+                return content, "Gemini Flash (Gratis)"
         except Exception:
             pass
 
@@ -2457,7 +2444,7 @@ def _ask_free_ai_playlist(prompt, count):
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=14, context=SSL_CTX) as resp:
+        with urllib.request.urlopen(req, timeout=max(timeout, 14), context=STRICT_SSL_CTX) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
         try:
             data = json.loads(raw)
@@ -2468,14 +2455,188 @@ def _ask_free_ai_playlist(prompt, count):
             )
         except Exception:
             content = raw
-        parsed = _parse_ai_playlist_json(content, prompt, count)
-        if parsed:
-            parsed["provider"] = "IA Gratuita (Pollinations)"
-            return parsed
+        if content:
+            return content, "IA Gratuita (Pollinations)"
     except Exception:
         pass
 
+    return None, None
+
+
+def _ask_free_ai_playlist(prompt, count):
+    ask_n = min(count + 5, 40)
+    sys_msg = (
+        "Eres un DJ y curador musical experto. Responde SOLO con JSON válido con las claves exactas: "
+        '{"title":"Título breve en español","description":"Descripción en 1 frase corta","songs":["Artista - Canción", ...]}. '
+        f"Propón exactamente {ask_n} canciones reales variadas y muy representativas que encajen con la petición del usuario, "
+        "en formato 'Artista - Título de la canción', sin recopilar mixes largos ni álbumes completos salvo que lo pida."
+    )
+    user_msg = f"Crea una lista musical para: {prompt}"
+    content, provider = _call_free_ai_text(sys_msg, user_msg, temperature=0.8, timeout=12)
+    if content:
+        parsed = _parse_ai_playlist_json(content, prompt, count)
+        if parsed:
+            parsed["provider"] = provider
+            return parsed
     return None
+
+
+ALLOWED_VOICE_ACTIONS = {
+    "switch_view", "iptv_tab", "car_tab", "open_playlist", "play_playlist",
+    "open_local", "search_ui", "scroll_up", "scroll_down", "scroll_top",
+    "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_ok", "back",
+    "open_index", "play_fav_index", "play_pause", "pause", "play", "stop",
+    "next", "prev", "seek_fwd", "seek_back", "vol_up", "vol_down", "mute",
+    "unmute", "shuffle", "repeat", "retry_radio", "sleep", "toggle_favorite",
+    "minimize_player", "expand_player", "fullscreen", "close_player",
+    "toggle_queue", "toggle_car", "car_close", "toggle_tv", "tv_zoom",
+    "open_remote", "unknown",
+}
+
+
+def _parse_ai_voice_json(text, user_text=""):
+    if not text:
+        return None
+    m = re.search(r"\{.*\}", str(text), re.S)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+
+    action = str(obj.get("action") or "unknown").strip()[:32]
+    if action not in ALLOWED_VOICE_ACTIONS:
+        action = "unknown"
+    value = obj.get("value")
+    if isinstance(value, str):
+        value = value.strip()[:160]
+    elif isinstance(value, (int, float, bool)) or value is None:
+        pass
+    else:
+        value = str(value)[:160]
+
+    # Nunca convertir en búsqueda externa si el usuario no pidió explícitamente buscar
+    if action == "search_ui":
+        low = str(user_text or "").lower()
+        if not re.search(r"\b(busca|buscar|buscame|búscame|encuentra)\b", low):
+            action = "open_local" if value else "unknown"
+
+    if action == "switch_view" and value not in ("home", "radios", "tv", "iptv", "search", "playlists", "favorites"):
+        value = "home"
+    if action == "iptv_tab" and value not in ("live", "vod", "series"):
+        value = "live"
+    if action == "car_tab" and value not in ("playlists", "favorites", "recents", "radios"):
+        value = "playlists"
+    if action in ("open_index", "play_fav_index"):
+        try:
+            value = max(1, min(50, int(value or 1)))
+        except Exception:
+            value = 1
+
+    reply = str(obj.get("reply") or "").strip()[:140]
+    return {"action": action, "value": value, "reply": reply}
+
+
+def interpret_voice_command(text, context=None):
+    clean_text = re.sub(r"\s+", " ", str(text or "").strip())[:300]
+    if not clean_text:
+        raise ValueError("Texto de voz vacío.")
+    ctx = context if isinstance(context, dict) else {}
+
+    playlists = [str(x)[:48] for x in (ctx.get("playlists") or [])[:25]]
+    radios = [str(x)[:40] for x in (ctx.get("radios") or [])[:30]]
+    tvs = [str(x)[:40] for x in (ctx.get("tvChannels") or [])[:30]]
+    favs = [str(x)[:40] for x in (ctx.get("favorites") or [])[:20]]
+    cur_view = str(ctx.get("view") or "home")[:24]
+    in_car = bool(ctx.get("inCarMode"))
+
+    sys_msg = (
+        "Eres el asistente de voz inteligente de PlayWeb (app multimedia de TV, Radio, IPTV, Música y Listas). "
+        "Interpreta peticiones habladas en español (incluso con errores de transcripción por voz) y devuélvelas "
+        'ESTRICTO en JSON: {"action":"...","value":null o texto/numero,"reply":"confirmación breve en español"}.\n'
+        "Reglas estrictas:\n"
+        "- USA action='search_ui' SOLO si el usuario dice explícitamente 'buscar', 'búscame' o 'encuentra'.\n"
+        "- Para ir a secciones: switch_view con value en [home, radios, tv, iptv, search, playlists, favorites].\n"
+        "- Para listas del usuario: open_playlist (abrir/ver lista) o play_playlist (poner/reproducir lista) con el nombre real más cercano de 'playlists'.\n"
+        "- Para canales/emisoras/favoritos/botones locales: open_local con el nombre real más cercano de 'tvChannels', 'radios' o 'favorites'.\n"
+        "- Otras acciones válidas: iptv_tab (live|vod|series), car_tab (playlists|favorites|recents|radios), "
+        "scroll_up, scroll_down, scroll_top, dpad_up, dpad_down, dpad_left, dpad_right, dpad_ok, back, "
+        "open_index (1..50), play_fav_index (1..50), play_pause, pause, play, stop, next, prev, seek_fwd, seek_back, "
+        "vol_up, vol_down, mute, unmute, shuffle, repeat, retry_radio, sleep, toggle_favorite, minimize_player, "
+        "expand_player, fullscreen, close_player, toggle_queue, toggle_car, car_close, toggle_tv, tv_zoom, open_remote, unknown."
+    )
+    user_msg = (
+        f"Vista actual: {cur_view} | Modo Coche: {in_car}\n"
+        f"Listas del usuario: {json.dumps(playlists, ensure_ascii=False)}\n"
+        f"Favoritos: {json.dumps(favs, ensure_ascii=False)}\n"
+        f"Radios ejemplo: {json.dumps(radios, ensure_ascii=False)}\n"
+        f"TV ejemplo: {json.dumps(tvs, ensure_ascii=False)}\n"
+        f"Frase del usuario: {clean_text}"
+    )
+
+    content, provider = _call_free_ai_text(sys_msg, user_msg, temperature=0.15, timeout=9)
+    parsed = _parse_ai_voice_json(content, clean_text)
+    if parsed:
+        return {"ok": True, "provider": provider, **parsed}
+    return {"ok": True, "provider": "none", "action": "unknown", "value": None, "reply": ""}
+
+
+def _transcribe_audio_with_ai(audio_bytes, mime_type="audio/webm"):
+    if not audio_bytes or len(audio_bytes) > 3 * 1024 * 1024:
+        raise ValueError("Audio vacío o demasiado grande (máx 3 MB).")
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    ext = "mp4" if "mp4" in mime_type or "m4a" in mime_type else ("ogg" if "ogg" in mime_type else "webm")
+
+    if groq_key:
+        boundary = f"----PlayWebAudio{uuid.uuid4().hex}"
+        parts = [
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n".encode("utf-8"),
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nes\r\n".encode("utf-8"),
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.{ext}\"\r\nContent-Type: {mime_type}\r\n\r\n".encode("utf-8"),
+            audio_bytes,
+            f"\r\n--{boundary}--\r\n".encode("utf-8"),
+        ]
+        body = b"".join(parts)
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            data=body,
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Authorization": f"Bearer {groq_key}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=14, context=STRICT_SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return str(data.get("text") or "").strip(), "Groq Whisper"
+
+    if gemini_key:
+        b64 = base64.b64encode(audio_bytes).decode("ascii")
+        payload = json.dumps({
+            "contents": [{
+                "parts": [
+                    {"text": "Transcribe literalmente en español lo que dice este audio. Responde SOLO con el texto transcrito, sin comillas ni explicaciones."},
+                    {"inlineData": {"mimeType": mime_type.split(";")[0] or "audio/webm", "data": b64}},
+                ]
+            }],
+            "generationConfig": {"temperature": 0.0},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={urllib.parse.quote(gemini_key, safe='')}",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=14, context=STRICT_SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        return str(text or "").strip(), "Gemini Flash Audio"
+
+    return None, None
 
 
 def generate_ai_playlist(prompt, count=15):
@@ -3260,6 +3421,15 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo cargar perfil sincronizado: {e}"})
 
+        if path == "/api/voice/capabilities":
+            has_groq = bool(os.environ.get("GROQ_API_KEY", "").strip())
+            has_gemini = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+            return self.send_json(200, {
+                "aiInterpret": True,
+                "aiAudio": has_groq or has_gemini,
+                "audioProvider": "Groq Whisper" if has_groq else ("Gemini Flash" if has_gemini else ""),
+            })
+
         if path == "/api/search":
             client_ip = self._get_client_ip()
             if not _check_rate_limit("search_get", client_ip, max_requests=45, window_seconds=60):
@@ -3449,6 +3619,43 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo generar la lista con IA: {e}"})
+
+        if path == "/api/voice/interpret":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("voice_ai", client_ip, max_requests=45, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas consultas de voz IA seguidas."})
+            try:
+                body = self.read_json_body()
+                text = (body.get("text") or "").strip()
+                data = interpret_voice_command(text, context=body.get("context"))
+                return self.send_json(200, data)
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"Error interpretando voz con IA: {e}"})
+
+        if path == "/api/voice/audio":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("voice_audio", client_ip, max_requests=20, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas grabaciones de voz seguidas."})
+            try:
+                body = self.read_json_body()
+                b64 = str(body.get("audioBase64") or "").strip()
+                mime = str(body.get("mimeType") or "audio/webm").strip()[:60]
+                if not b64:
+                    return self.send_json(400, {"error": "Falta el audio grabado."})
+                audio_bytes = base64.b64decode(b64, validate=True)
+                transcript, audio_provider = _transcribe_audio_with_ai(audio_bytes, mime_type=mime)
+                if not transcript:
+                    return self.send_json(503, {"error": "Configura GROQ_API_KEY o GEMINI_API_KEY para transcripción de audio por IA."})
+                interpreted = interpret_voice_command(transcript, context=body.get("context"))
+                interpreted["transcript"] = transcript
+                interpreted["audioProvider"] = audio_provider
+                return self.send_json(200, interpreted)
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"Error procesando audio con IA: {e}"})
 
         if path == "/api/sync/claim":
             client_ip = self._get_client_ip()

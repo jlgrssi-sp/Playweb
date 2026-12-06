@@ -1,6 +1,6 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
-import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=4";
+import { createWakeWordController, isVoiceSupported, getWakeWord, createAiPushToTalk } from "./voice.js?v=6";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 
@@ -81,6 +81,7 @@ export function initRemoteControl({
     nowSub: document.getElementById("remoteNowSub"),
     voiceBar: document.getElementById("remoteVoiceBar"),
     voiceBtn: document.getElementById("remoteVoiceBtn"),
+    aiVoiceBtn: document.getElementById("remoteAiVoiceBtn"),
     voiceEditBtn: document.getElementById("remoteVoiceEditBtn"),
     searchForm: document.getElementById("remoteSearchForm"),
     searchInput: document.getElementById("remoteSearchInput"),
@@ -525,6 +526,87 @@ export function initRemoteControl({
     els.voiceEditBtn.addEventListener("click", () => onOpenVoiceWakeModal?.());
   }
 
+  const sendParsedRemoteOrder = async (parsed, spoken, commandPart = "") => {
+    if (!parsed) return;
+    if (parsed.type === "unknown") {
+      if (commandPart || spoken) {
+        await sendCmd("voice_ai", commandPart || spoken);
+        setTimeout(refreshRemoteState, 500);
+      } else if (toast) {
+        toast(`No entendí "${spoken}". Di "ayuda" o empieza por "buscar ..."`);
+      }
+      return;
+    }
+    if (toast) toast(`🎤 → TV: "${spoken}"`);
+    if (parsed.type === "cmd") {
+      if (parsed.action === "help") {
+        if (toast) toast(`🎙 Di "${getWakeWord()}": TV, radios, IPTV, listas, baja, sube, abre el 1, pausa, volumen, minimiza o "buscar + tema"`);
+        return;
+      }
+      if (parsed.action === "scroll_up") {
+        await sendCmd("cursor_scroll", { dy: -340 });
+        return;
+      }
+      if (parsed.action === "scroll_down") {
+        await sendCmd("cursor_scroll", { dy: 340 });
+        return;
+      }
+      const cmdMap = {
+        pause: "pause",
+        play: "play",
+        stop: "stop",
+        next: "next",
+        prev: "prev",
+        seek_fwd: "seek_fwd",
+        seek_back: "seek_back",
+        vol_up: "vol_up",
+        vol_down: "vol_down",
+        mute: "mute",
+        unmute: "unmute",
+        shuffle: "shuffle",
+        repeat: "repeat",
+        retry_radio: "retry_radio",
+        sleep: "sleep",
+        toggle_favorite: "toggle_favorite",
+        minimize_player: "minimize_player",
+        expand_player: "expand_player",
+        fullscreen: "fullscreen",
+        close_player: "close_player",
+        toggle_queue: "toggle_queue",
+        scroll_top: "scroll_top",
+        dpad_up: "dpad_up",
+        dpad_down: "dpad_down",
+        dpad_left: "dpad_left",
+        dpad_right: "dpad_right",
+        dpad_ok: "dpad_ok",
+        back: "back",
+        toggle_car: "toggle_car",
+        car_close: "back",
+        toggle_tv: "toggle_tv",
+        tv_zoom: "tv_zoom",
+      };
+      if (parsed.action === "switch_view" || parsed.action === "iptv_tab" || parsed.action === "open_index" || parsed.action === "play_fav_index") {
+        await sendCmd(parsed.action, parsed.value);
+      } else if (cmdMap[parsed.action]) {
+        await sendCmd(cmdMap[parsed.action]);
+      }
+      setTimeout(refreshRemoteState, 320);
+      return;
+    }
+    if (parsed.type === "search_ui") {
+      await sendCmd("search_play", parsed.query);
+      setTimeout(refreshRemoteState, 500);
+      return;
+    }
+    if (parsed.type === "open_playlist" || parsed.type === "play_playlist") {
+      await sendCmd(parsed.type, parsed.query);
+      setTimeout(refreshRemoteState, 400);
+      return;
+    }
+    await sendCmd("voice_open_local", parsed.query || spoken);
+    setTimeout(refreshRemoteState, 400);
+  };
+
   if (els.voiceBtn && isVoiceSupported()) {
     remoteVoiceCtrl = createWakeWordController({
       storageKey: "playweb_remote_voice_auto_v1",
@@ -532,75 +614,7 @@ export function initRemoteControl({
       inCarMode: false,
       toast,
       onStateChange: renderRemoteVoiceBtn,
-      onOrder: async (parsed, spoken) => {
-        if (parsed.type === "unknown") {
-          if (toast) toast(`No entendí "${spoken}". Di "ayuda" o empieza por "buscar ..."`);
-          return;
-        }
-        if (toast) toast(`🎤 → TV: "${spoken}"`);
-        if (parsed.type === "cmd") {
-          if (parsed.action === "help") {
-            if (toast) toast(`🎙 Di "${getWakeWord()}": TV, radios, IPTV, listas, baja, sube, abre el 1, pausa, volumen, minimiza o "buscar + tema"`);
-            return;
-          }
-          if (parsed.action === "scroll_up") {
-            await sendCmd("cursor_scroll", { dy: -340 });
-            return;
-          }
-          if (parsed.action === "scroll_down") {
-            await sendCmd("cursor_scroll", { dy: 340 });
-            return;
-          }
-          const cmdMap = {
-            pause: "pause",
-            play: "play",
-            stop: "stop",
-            next: "next",
-            prev: "prev",
-            seek_fwd: "seek_fwd",
-            seek_back: "seek_back",
-            vol_up: "vol_up",
-            vol_down: "vol_down",
-            mute: "mute",
-            unmute: "unmute",
-            shuffle: "shuffle",
-            repeat: "repeat",
-            retry_radio: "retry_radio",
-            sleep: "sleep",
-            toggle_favorite: "toggle_favorite",
-            minimize_player: "minimize_player",
-            expand_player: "expand_player",
-            fullscreen: "fullscreen",
-            close_player: "close_player",
-            toggle_queue: "toggle_queue",
-            scroll_top: "scroll_top",
-            dpad_up: "dpad_up",
-            dpad_down: "dpad_down",
-            dpad_left: "dpad_left",
-            dpad_right: "dpad_right",
-            dpad_ok: "dpad_ok",
-            back: "back",
-            toggle_car: "toggle_car",
-            car_close: "back",
-            toggle_tv: "toggle_tv",
-            tv_zoom: "tv_zoom",
-          };
-          if (parsed.action === "switch_view" || parsed.action === "iptv_tab" || parsed.action === "open_index" || parsed.action === "play_fav_index") {
-            await sendCmd(parsed.action, parsed.value);
-          } else if (cmdMap[parsed.action]) {
-            await sendCmd(cmdMap[parsed.action]);
-          }
-          setTimeout(refreshRemoteState, 320);
-          return;
-        }
-        if (parsed.type === "search_ui") {
-          await sendCmd("search_play", parsed.query);
-          setTimeout(refreshRemoteState, 500);
-          return;
-        }
-        await sendCmd("voice_open_local", parsed.query || spoken);
-        setTimeout(refreshRemoteState, 400);
-      },
+      onOrder: sendParsedRemoteOrder,
     });
     els.voiceBtn.addEventListener("click", () => remoteVoiceCtrl?.toggle());
   } else if (els.voiceBtn) {
@@ -611,10 +625,42 @@ export function initRemoteControl({
         toast(
           insecure
             ? "Para usar el micrófono en el móvil abre PlayWeb por HTTPS (en HTTP local el navegador bloquea el micro)"
-            : "Este navegador móvil no soporta SpeechRecognition (usa Safari o Chrome)"
+            : "Este navegador móvil no soporta SpeechRecognition (usa Safari, Chrome o 🤖 IA)"
         );
       }
     });
+  }
+
+  if (els.aiVoiceBtn) {
+    const remoteAiCtrl = createAiPushToTalk({
+      inCarMode: false,
+      toast,
+      getContext: () => ({ view: "remote_tv", inCarMode: false }),
+      beforeListen: () => remoteVoiceCtrl?.suspend(),
+      afterListen: () => remoteVoiceCtrl?.resume({ silent: true }),
+      onStateChange: (st) => {
+        els.aiVoiceBtn.classList.toggle("recording", st === "recording");
+        els.aiVoiceBtn.classList.toggle("thinking", st === "thinking");
+        els.aiVoiceBtn.textContent = st === "recording" ? "🎙 Habla..." : st === "thinking" ? "🤖..." : "🤖 IA";
+      },
+      onResolved: async ({ source, transcript, parsed, ai, reply }) => {
+        if (source === "local" && parsed) {
+          await sendParsedRemoteOrder(parsed, transcript, transcript);
+        } else if (ai && ai.action && ai.action !== "unknown") {
+          if (reply && toast) toast(`🤖 → TV: ${reply}`);
+          await sendCmd("voice_ai_exec", {
+            action: ai.action,
+            value: ai.value ?? null,
+            reply: reply || "",
+          });
+          setTimeout(refreshRemoteState, 400);
+        } else if (transcript) {
+          await sendCmd("voice_ai", transcript);
+          setTimeout(refreshRemoteState, 500);
+        }
+      },
+    });
+    els.aiVoiceBtn.addEventListener("click", () => remoteAiCtrl.trigger());
   }
 
   function closeController() {

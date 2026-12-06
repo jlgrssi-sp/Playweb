@@ -12,7 +12,7 @@ export function normalizeVoice(s) {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[¡!¿?.,;:]/g, " ")
+    .replace(/[-_/¡!¿?.,;:]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -227,9 +227,23 @@ export function parseVoiceAction(rawOrder, { inCarMode = false } = {}) {
     }
   }
 
+  // Abrir o reproducir una lista concreta ("abrir lista pop-rock", "pon la lista pop rock", "lista pop rock")
+  const playPlMatch = clean.match(
+    /^(?:pon|ponme|poner|reproduce|reproducir|escucha|escuchar)\s+(?:la\s+|mi\s+)?(?:lista|playlist)(?:\s+de)?\s+(.+)$/
+  );
+  if (playPlMatch && playPlMatch[1].trim()) {
+    return { type: "play_playlist", query: playPlMatch[1].trim(), raw: rawOrder };
+  }
+  const openPlMatch = clean.match(
+    /^(?:(?:abre|abrir|entra en|entra a|ver|muestra|ir a|ve a|vete a)\s+)?(?:la\s+|mi\s+)?(?:lista|playlist)(?:\s+de)?\s+(.+)$/
+  );
+  if (openPlMatch && openPlMatch[1].trim()) {
+    return { type: "open_playlist", query: openPlMatch[1].trim(), raw: rawOrder };
+  }
+
   // Abrir/pulsar algo local ya presente en la web ("abre Cadena SER", "pon La 1", "pulsa Guardar")
   const openLocalMatch = clean.match(
-    /^(?:abre|abrir|pon|ponme|poner|reproduce|reproducir|entra en|entra a|pulsa|selecciona|elige|ver)\s+(?:el |la |los |las )?(.+)$/
+    /^(?:abre|abrir|pon|ponme|poner|reproduce|reproducir|entra en|entra a|pulsa|selecciona|elige|ver)\s+(?:el |la |los |las )?(?:(?:emisora|radio|canal de tv|canal|favorito)\s+)?(?:de\s+)?(.+)$/
   );
   if (openLocalMatch && openLocalMatch[1].trim()) {
     return { type: "open_local", query: openLocalMatch[1].trim(), raw: rawOrder };
@@ -346,28 +360,47 @@ export function createWakeWordController({
     }, durationMs + 60);
   };
 
-  const processTranscript = async (rawTranscript) => {
-    const spoken = String(rawTranscript || "").trim();
-    if (!spoken) return;
-    const norm = normalizeVoice(spoken);
-    if (!norm) return;
+  let lastSpokenNorm = "";
+  let lastSpokenAt = 0;
+
+  const processTranscriptAlternatives = async (alts) => {
+    const candidates = (Array.isArray(alts) ? alts : [alts]).map((x) => String(x || "").trim()).filter(Boolean);
+    if (!candidates.length) return;
+    const primary = candidates[0];
+    const primaryNorm = normalizeVoice(primary);
+    const now = Date.now();
+    if (primaryNorm && primaryNorm === lastSpokenNorm && now - lastSpokenAt < 1200) {
+      return;
+    }
+    lastSpokenNorm = primaryNorm;
+    lastSpokenAt = now;
 
     const isArmed = Date.now() <= armedUntil;
-    const wakeMatch = norm.match(buildWakeWordRegex(getWakeWord()));
+    const wakeRe = buildWakeWordRegex(getWakeWord());
 
+    let chosenSpoken = primary;
     let commandPart = "";
+
     if (isArmed) {
       armedUntil = 0;
       if (armTimer) clearTimeout(armTimer);
       notify();
-      commandPart = wakeMatch ? norm.slice(wakeMatch.index + wakeMatch[0].length).trim() : norm;
+      const matched = candidates.find((c) => wakeRe.test(normalizeVoice(c))) || primary;
+      chosenSpoken = matched;
+      const mn = normalizeVoice(matched);
+      const wm = mn.match(wakeRe);
+      commandPart = wm ? mn.slice(wm.index + wm[0].length).trim() : mn;
       if (!commandPart) {
         arm(8000, { chime: false, showToast: false });
         return;
       }
     } else {
-      if (!wakeMatch) return;
-      commandPart = norm.slice(wakeMatch.index + wakeMatch[0].length).trim();
+      const wakeCandidate = candidates.find((c) => wakeRe.test(normalizeVoice(c)));
+      if (!wakeCandidate) return;
+      chosenSpoken = wakeCandidate;
+      const wn = normalizeVoice(wakeCandidate);
+      const wm = wn.match(wakeRe);
+      commandPart = wm ? wn.slice(wm.index + wm[0].length).trim() : "";
       if (!commandPart) {
         arm(8000, { chime: true, showToast: true });
         return;
@@ -385,7 +418,7 @@ export function createWakeWordController({
       return;
     }
     if (onOrder) {
-      await onOrder(parsed, spoken);
+      await onOrder(parsed, chosenSpoken, commandPart);
     }
   };
 
@@ -431,7 +464,7 @@ export function createWakeWordController({
     rec.lang = lang;
     rec.continuous = true;
     rec.interimResults = false;
-    rec.maxAlternatives = 1;
+    rec.maxAlternatives = 3;
     let handledIdx = 0;
 
     rec.onresult = (ev) => {
@@ -440,7 +473,11 @@ export function createWakeWordController({
         const res = ev.results[i];
         if (res && res.isFinal) {
           handledIdx = i + 1;
-          processTranscript(res[0]?.transcript || "");
+          const alts = [];
+          for (let j = 0; j < Math.min(3, res.length || 0); j++) {
+            if (res[j]?.transcript) alts.push(res[j].transcript);
+          }
+          processTranscriptAlternatives(alts);
         }
       }
     };
@@ -575,5 +612,255 @@ export function createWakeWordController({
     isListening: () => Boolean(recognition),
     isArmed: () => Date.now() < armedUntil,
     isBlocked: () => blocked,
+  };
+}
+
+let cachedVoiceCaps = null;
+
+export async function getVoiceCapabilities({ force = false } = {}) {
+  if (cachedVoiceCaps && !force) return cachedVoiceCaps;
+  try {
+    const res = await fetch("/api/voice/capabilities");
+    if (res.ok) {
+      cachedVoiceCaps = await res.json();
+      return cachedVoiceCaps;
+    }
+  } catch (_) {}
+  return { aiInterpret: true, aiAudio: false, audioProvider: "" };
+}
+
+export async function interpretVoiceWithAI(text, context = {}) {
+  const clean = String(text || "").trim();
+  if (!clean) return { action: "unknown", value: null, reply: "" };
+  try {
+    const res = await fetch("/api/voice/interpret", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean, context }),
+    });
+    if (!res.ok) return { action: "unknown", value: null, reply: "" };
+    return await res.json();
+  } catch (_) {
+    return { action: "unknown", value: null, reply: "" };
+  }
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const s = String(reader.result || "");
+      const idx = s.indexOf(",");
+      resolve(idx >= 0 ? s.slice(idx + 1) : s);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function createAiPushToTalk({
+  inCarMode = false,
+  getContext,
+  beforeListen,
+  afterListen,
+  onResolved,
+  onStateChange,
+  toast,
+  lang = "es-ES",
+} = {}) {
+  let state = "idle"; // "idle" | "recording" | "thinking"
+  let activeRecorder = null;
+  let activeStream = null;
+  let stopTimer = null;
+  let activeRec = null;
+
+  const setState = (next) => {
+    state = next;
+    onStateChange?.(next);
+  };
+
+  const cleanupMedia = () => {
+    if (stopTimer) {
+      clearTimeout(stopTimer);
+      stopTimer = null;
+    }
+    if (activeStream) {
+      try { activeStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      activeStream = null;
+    }
+    activeRecorder = null;
+  };
+
+  const finishTextWithRulesOrAI = async (spoken) => {
+    const text = String(spoken || "").trim();
+    if (!text) return;
+    if (toast) toast(`🤖 "${text}"`);
+    const local = parseVoiceAction(text, { inCarMode });
+    if (local && local.type !== "unknown") {
+      await onResolved?.({
+        source: "local",
+        transcript: text,
+        parsed: local,
+        reply: "",
+      });
+      return;
+    }
+    setState("thinking");
+    if (toast) toast("🤖 Pensando...");
+    const ctxObj = getContext ? getContext() : {};
+    const ai = await interpretVoiceWithAI(text, ctxObj);
+    await onResolved?.({
+      source: "ai",
+      transcript: text,
+      ai,
+      reply: ai.reply || "",
+    });
+  };
+
+  const trigger = async () => {
+    if (state === "recording") {
+      if (activeRecorder && activeRecorder.state !== "inactive") {
+        try { activeRecorder.stop(); } catch (_) {}
+      } else if (activeRec) {
+        try { activeRec.stop(); } catch (_) {}
+      }
+      return;
+    }
+    if (state === "thinking") return;
+
+    beforeListen?.();
+    const caps = await getVoiceCapabilities();
+
+    // Ruta 1: Audio real -> Groq Whisper / Gemini Audio (cuando el servidor tiene clave IA de audio)
+    if (caps.aiAudio && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        activeStream = stream;
+        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "audio/webm";
+        const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+        activeRecorder = rec;
+        const chunks = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        rec.onstop = async () => {
+          const blob = new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" });
+          cleanupMedia();
+          if (blob.size < 600) {
+            setState("idle");
+            afterListen?.();
+            return;
+          }
+          setState("thinking");
+          if (toast) toast("🤖 Procesando voz con IA...");
+          try {
+            const audioBase64 = await blobToBase64(blob);
+            const res = await fetch("/api/voice/audio", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                audioBase64,
+                mimeType: blob.type || "audio/webm",
+                context: getContext ? getContext() : {},
+              }),
+            });
+            const data = await res.json();
+            if (res.ok && data.action) {
+              await onResolved?.({
+                source: "ai_audio",
+                transcript: data.transcript || "",
+                ai: data,
+                reply: data.reply || "",
+              });
+            } else {
+              if (toast) toast(data.error || "No se pudo interpretar el audio");
+            }
+          } catch (_) {
+            if (toast) toast("Error enviando audio a la IA");
+          }
+          setState("idle");
+          afterListen?.();
+        };
+
+        playWakeChime();
+        setState("recording");
+        if (toast) toast("🤖🎙 Habla ahora (toca otra vez al terminar, máx 5s)");
+        rec.start();
+        stopTimer = setTimeout(() => {
+          if (activeRecorder && activeRecorder.state !== "inactive") {
+            try { activeRecorder.stop(); } catch (_) {}
+          }
+        }, 5000);
+        return;
+      } catch (_) {
+        cleanupMedia();
+      }
+    }
+
+    // Ruta 2: SpeechRecognition 1-disparo (continuous=false, mucho más estable en móviles) + IA
+    if (SpeechRecClass) {
+      const rec = new SpeechRecClass();
+      activeRec = rec;
+      rec.lang = lang;
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.maxAlternatives = 3;
+      let done = false;
+
+      rec.onresult = async (ev) => {
+        if (done) return;
+        done = true;
+        const transcript = ev.results?.[0]?.[0]?.transcript || "";
+        activeRec = null;
+        await finishTextWithRulesOrAI(transcript);
+        setState("idle");
+        afterListen?.();
+      };
+      rec.onerror = (ev) => {
+        if (done) return;
+        done = true;
+        activeRec = null;
+        setState("idle");
+        afterListen?.();
+        const err = ev?.error || "";
+        if (err !== "no-speech" && err !== "aborted" && toast) {
+          toast("No se pudo usar el micrófono; escribe tu orden");
+        }
+      };
+      rec.onend = () => {
+        activeRec = null;
+        if (!done && state === "recording") {
+          setState("idle");
+          afterListen?.();
+        }
+      };
+      try {
+        playWakeChime();
+        setState("recording");
+        if (toast) toast("🤖🎙 Dime qué quieres hacer en PlayWeb...");
+        rec.start();
+        return;
+      } catch (_) {
+        activeRec = null;
+        setState("idle");
+      }
+    }
+
+    // Ruta 3: Cuadro de texto rápido hacia el asistente IA (funciona en cualquier navegador o HTTP)
+    const typed = window.prompt("🤖 Asistente IA PlayWeb: escribe qué quieres hacer (ej. 'abrir lista pop rock', 'vete a radios', 'baja el volumen', 'buscar Queen')");
+    if (typed && typed.trim()) {
+      await finishTextWithRulesOrAI(typed.trim());
+    }
+    setState("idle");
+    afterListen?.();
+  };
+
+  return {
+    trigger,
+    getState: () => state,
   };
 }
