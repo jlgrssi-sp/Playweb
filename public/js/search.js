@@ -138,7 +138,7 @@ export function renderResults() {
       </div>
     `;
 
-    els.grid.onclick = (e) => {
+    els.grid.onclick = async (e) => {
       const row = e.target.closest(".song-row");
       if (!row) return;
       const idx = parseInt(row.dataset.idx, 10);
