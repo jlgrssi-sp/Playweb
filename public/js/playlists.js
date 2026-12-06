@@ -1601,7 +1601,7 @@ function renderModalList() {
             <strong>🎶 ${ctx.escapeHtml(pl.name)} ${renderVisBadge(vis, pl)}</strong>
             <div style="font-size:0.76rem;color:var(--text-muted);">${(pl.items || []).length} pista${(pl.items || []).length === 1 ? "" : "s"}</div>
           </div>
-          <span style="color:#a5b4fc;font-size:0.82rem;font-weight:600;flex-shrink:0;margin-left:8px;">+ Añadir</span>
+          <span style="color:var(--accent, #6366f1);font-size:0.82rem;font-weight:600;flex-shrink:0;margin-left:8px;">+ Añadir</span>
         </div>
       `;
     })
@@ -2175,7 +2175,7 @@ function renderPlaylistDetail(pl) {
         inlineSearchResults = data.results || [];
         renderPlaylistDetail(pl);
       } catch (err) {
-        inlineResultsEl.innerHTML = `<div style="padding:12px;color:#fca5a5;">Error buscando: ${ctx.escapeHtml(err.message)}</div>`;
+        inlineResultsEl.innerHTML = `<div style="padding:12px;color:var(--danger, #ef4444);font-size:0.86rem;">Error buscando: ${ctx.escapeHtml(err.message)}</div>`;
       }
     };
 
