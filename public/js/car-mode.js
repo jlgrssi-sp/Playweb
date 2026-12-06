@@ -15,7 +15,7 @@ import {
   stopAudio,
 } from "./player.js?v=9";
 import { getAllPlaylists } from "./playlists.js?v=18";
-import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord } from "./voice.js?v=3";
+import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord } from "./voice.js?v=4";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"
@@ -442,7 +442,7 @@ export function initCarMode(appCtx) {
           const st = getAudioPlaybackState();
           switch (parsed.action) {
             case "help":
-              ctx.toast(`🎙 Di "${getWakeWord()}": pausa, continúa, siguiente, sube volumen, silencio, para, radios o una canción`);
+              ctx.toast(`🎙 Di "${getWakeWord()}": radios, listas, favoritos, pausa, siguiente, sube volumen, baja, abre el 1 o "buscar ..."`);
               return;
             case "pause":
               if (st.item && !st.isPaused) {
@@ -536,6 +536,36 @@ export function initCarMode(appCtx) {
               ctx.toast(`📂 Pestaña ${parsed.label || parsed.value}`);
               return;
             }
+            case "scroll_down":
+              if (els.grid) els.grid.scrollBy({ top: 320, behavior: "smooth" });
+              return;
+            case "scroll_up":
+              if (els.grid) els.grid.scrollBy({ top: -320, behavior: "smooth" });
+              return;
+            case "scroll_top":
+              if (els.grid) els.grid.scrollTo({ top: 0, behavior: "smooth" });
+              return;
+            case "open_index": {
+              const tiles = els.grid ? Array.from(els.grid.querySelectorAll(".car-tile")) : [];
+              const target = tiles[(parsed.value || 1) - 1];
+              if (target) target.click();
+              else ctx.toast(`No hay elemento ${parsed.value} en esta lista`);
+              return;
+            }
+            case "play_fav_index": {
+              const favs = (ctx.getFavorites ? ctx.getFavorites() : []).filter(
+                (f) => f.kind === "radio" || f.kind === "music" || f.kind === "youtube"
+              );
+              const f = favs[(parsed.value || 1) - 1];
+              if (!f) {
+                ctx.toast(`No hay favorito ${parsed.value}`);
+                return;
+              }
+              if (f.kind === "radio") playRadio(f);
+              else if (f.videoId) playAudioTrack({ videoId: f.videoId, title: f.name, channel: f.channel || f.subtitle });
+              syncCarModeUI();
+              return;
+            }
             case "car_close":
             case "back":
               closeCarMode();
@@ -543,17 +573,22 @@ export function initCarMode(appCtx) {
           }
         }
 
-        // Búsqueda inteligente en emisoras, listas, favoritos y YouTube Music
-        const searchQuery = parsed.query || normalizeVoice(spoken);
+        if (parsed.type === "unknown") {
+          ctx.toast(`No entendí "${spoken}". Di "ayuda" o "buscar ..."`);
+          return;
+        }
+
+        const q = parsed.query || normalizeVoice(spoken);
+        // 1. Buscar primero en emisoras locales, listas o favoritos
         await ensureRadiosLoaded();
-        const radioMatch = cachedStations.find((s) => normalizeVoice(s.name).includes(searchQuery));
+        const radioMatch = cachedStations.find((s) => normalizeVoice(s.name).includes(q));
         if (radioMatch) {
           playRadio({ ...radioMatch, favKey: `radio:${radioMatch.id || radioMatch.stream}`, kind: "radio" });
           syncCarModeUI();
           return;
         }
         const plMatch = getAllPlaylists().find(
-          (p) => normalizeVoice(p.name).includes(searchQuery) && p.items?.length
+          (p) => normalizeVoice(p.name).includes(q) && p.items?.length
         );
         if (plMatch) {
           playAudioTrack(plMatch.items[0], plMatch.items, 0, plMatch.id);
@@ -561,7 +596,7 @@ export function initCarMode(appCtx) {
           return;
         }
         const favMatch = (ctx.getFavorites ? ctx.getFavorites() : []).find(
-          (f) => (f.kind === "radio" || f.kind === "music" || f.kind === "youtube") && normalizeVoice(f.name).includes(searchQuery)
+          (f) => (f.kind === "radio" || f.kind === "music" || f.kind === "youtube") && normalizeVoice(f.name).includes(q)
         );
         if (favMatch) {
           if (favMatch.kind === "radio") playRadio(favMatch);
@@ -569,15 +604,22 @@ export function initCarMode(appCtx) {
           syncCarModeUI();
           return;
         }
+
+        if (parsed.type !== "search_ui") {
+          ctx.toast(`No encontré "${q}" en tus emisoras o listas. Di "buscar ${q}" para buscar fuera.`);
+          return;
+        }
+
+        // Solo buscar en YouTube si el usuario antepuso "buscar"
         try {
-          const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}&mode=music`);
+          const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=music`);
           const data = await res.json();
           const first = (data.results || [])[0];
           if (first) {
             playAudioTrack(first, data.results.slice(0, 10), 0);
             syncCarModeUI();
           } else {
-            ctx.toast(`No encontré "${searchQuery}"`);
+            ctx.toast(`No encontré "${q}"`);
           }
         } catch {
           ctx.toast("Error buscando por voz");

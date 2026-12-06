@@ -42,112 +42,201 @@ export function playWakeChime() {
   } catch (_) {}
 }
 
+const SPANISH_NUMBERS = {
+  1: 1, uno: 1, una: 1, primero: 1, primera: 1,
+  2: 2, dos: 2, segundo: 2, segunda: 2,
+  3: 3, tres: 3, tercero: 3, tercera: 3,
+  4: 4, cuatro: 4, cuarto: 4, cuarta: 4,
+  5: 5, cinco: 5, quinto: 5, quinta: 5,
+  6: 6, seis: 6, sexto: 6, sexta: 6,
+  7: 7, siete: 7, septimo: 7, septima: 7,
+  8: 8, ocho: 8, octavo: 8, octava: 8,
+  9: 9, nueve: 9, noveno: 9, novena: 9,
+  10: 10, diez: 10, decimo: 10, decima: 10,
+};
+
 export function parseVoiceAction(rawOrder, { inCarMode = false } = {}) {
   const norm = normalizeVoice(rawOrder);
   if (!norm) return null;
 
-  if (/^(ayuda|comandos|que puedo decir|como funciona)$/.test(norm)) {
+  const clean = norm.replace(/^(?:por favor |me puedes |puedes |quiero )+/g, "").trim();
+  if (!clean) return null;
+
+  if (/^(ayuda|comandos|que puedo decir|como funciona)$/.test(clean)) {
     return { type: "cmd", action: "help" };
   }
-  if (/^(desactiva voz|apaga voz|apaga micro|silencia micro|desactiva micro|callate micro)$/.test(norm)) {
+  if (/^(desactiva voz|apaga voz|apaga micro|silencia micro|desactiva micro|callate micro)$/.test(clean)) {
     return { type: "cmd", action: "voice_off" };
   }
-  if (/^(pausa|pausar|pausa la musica|en pausa|espera)$/.test(norm)) {
-    return { type: "cmd", action: "pause" };
+
+  // Búsqueda explícita SOLO si antepone "buscar" o "busca"
+  const explicitSearch = clean.match(/^(?:busca|buscar)(?:\s+(?:en\s+)?(?:youtube|musica|videos))?\s+(.+)$/);
+  if (explicitSearch && explicitSearch[1].trim()) {
+    return { type: "search_ui", query: explicitSearch[1].trim(), raw: rawOrder };
   }
-  if (/^(reproduce|reproducir|continua|continuar|reanuda|reanudar|play|sigue|pon la musica)$/.test(norm)) {
-    return { type: "cmd", action: "play" };
-  }
-  if (/^(para|parar|deten|detener|stop|callate|apaga|apagar)$/.test(norm)) {
-    return { type: "cmd", action: "stop" };
-  }
-  if (/^(siguiente|pasa|pasar|salta|saltar|proxima|siguiente cancion|otra|cambia|siguiente canal)$/.test(norm)) {
-    return { type: "cmd", action: "next" };
-  }
-  if (/^(anterior|cancion anterior|canal anterior|previa|retrocede canal)$/.test(norm)) {
-    return { type: "cmd", action: "prev" };
-  }
-  if (/^(adelanta|adelantar|avanza|avanzar)/.test(norm)) {
-    return { type: "cmd", action: "seek_fwd" };
-  }
-  if (/^(retrocede|retroceder|rebobina|rebobinar)/.test(norm)) {
-    return { type: "cmd", action: "seek_back" };
-  }
-  if (/(sube|subir|mas alto|aumenta).*volumen|^(sube|mas alto|mas volumen)$/.test(norm)) {
+
+  // Volumen y silencio (comprobar antes de sube/baja de scroll)
+  if (/(sube|subir|aumenta|mas).*volumen|^(mas alto|mas volumen|sube el audio|sube audio)$/.test(clean)) {
     return { type: "cmd", action: "vol_up" };
   }
-  if (/(baja|bajar|mas bajo|disminuye).*volumen|^(baja|mas bajo|menos volumen)$/.test(norm)) {
+  if (/(baja|bajar|disminuye|menos).*volumen|^(mas bajo|menos volumen|baja el audio|baja audio)$/.test(clean)) {
     return { type: "cmd", action: "vol_down" };
   }
-  if (/^(silencio|silencia|silenciar|mute|calla)$/.test(norm)) {
+  if (/^(silencio|silencia|silenciar|mute|calla)$/.test(clean)) {
     return { type: "cmd", action: "mute" };
   }
-  if (/^(quita el silencio|quitar silencio|activa sonido|con sonido|desilenciar)$/.test(norm)) {
+  if (/^(quita el silencio|quitar silencio|activa el sonido|activa sonido|con sonido|desilenciar)$/.test(clean)) {
     return { type: "cmd", action: "unmute" };
   }
-  if (/^(aleatorio|modo aleatorio|mezcla)$/.test(norm)) {
+
+  // Control del reproductor
+  if (/^(pausa|pausar|en pausa|pausa el video|pausa la musica|pausa la radio)$/.test(clean)) {
+    return { type: "cmd", action: "pause" };
+  }
+  if (/^(reproduce|reproducir|continua|continuar|reanuda|reanudar|play|sigue|dale al play|pon la musica|pon el video)$/.test(clean)) {
+    return { type: "cmd", action: "play" };
+  }
+  if (/^(para|parar|deten|detener|stop|callate|apaga|apagar|para todo|deten todo)$/.test(clean)) {
+    return { type: "cmd", action: "stop" };
+  }
+  if (/^(siguiente|pasa|pasar|salta|saltar|proxima|siguiente cancion|siguiente canal|otra|cambia de canal|cambia de cancion)$/.test(clean)) {
+    return { type: "cmd", action: "next" };
+  }
+  if (/^(anterior|cancion anterior|canal anterior|previa|retrocede canal)$/.test(clean)) {
+    return { type: "cmd", action: "prev" };
+  }
+  if (/^(adelanta|adelantar|avanza|avanzar)/.test(clean)) {
+    return { type: "cmd", action: "seek_fwd" };
+  }
+  if (/^(retrocede|retroceder|rebobina|rebobinar)/.test(clean)) {
+    return { type: "cmd", action: "seek_back" };
+  }
+  if (/^(aleatorio|modo aleatorio|mezcla)$/.test(clean)) {
     return { type: "cmd", action: "shuffle" };
   }
-  if (/^(repetir|bucle|repite)$/.test(norm)) {
+  if (/^(repetir|bucle|repite)$/.test(clean)) {
     return { type: "cmd", action: "repeat" };
   }
-  if (/^(reconecta|reconectar|reintenta|reintentar)$/.test(norm)) {
+  if (/^(reconecta|reconectar|reintenta|reintentar)$/.test(clean)) {
     return { type: "cmd", action: "retry_radio" };
   }
-  if (/^(temporizador|apagado automatico|duerme)$/.test(norm)) {
+  if (/^(temporizador|apagado automatico|duerme)$/.test(clean)) {
     return { type: "cmd", action: "sleep" };
   }
-  if (/^(?:abre |activa |pon )?(modo coche)$/.test(norm)) {
+  if (/^(favorito|me gusta|anade a favoritos|anadir a favoritos|guarda en favoritos|quita de favoritos)$/.test(clean)) {
+    return { type: "cmd", action: "toggle_favorite" };
+  }
+  if (/^(minimiza|minimizar|reproductor pequeno|hazlo pequeno|encoge)$/.test(clean)) {
+    return { type: "cmd", action: "minimize_player" };
+  }
+  if (/^(expande|expandir|maximiza|maximizar|hazlo grande|ver video|abre reproductor|abre el reproductor)$/.test(clean)) {
+    return { type: "cmd", action: "expand_player" };
+  }
+  if (/^(pantalla completa|fullscreen)$/.test(clean)) {
+    return { type: "cmd", action: "fullscreen" };
+  }
+  if (/^(cierra el video|cierra video|cierra el reproductor|cerrar reproductor)$/.test(clean)) {
+    return { type: "cmd", action: "close_player" };
+  }
+  if (/^(cola|ver cola|abre la cola|lista actual)$/.test(clean)) {
+    return { type: "cmd", action: "toggle_queue" };
+  }
+
+  // Modos y herramientas
+  if (/^(?:abre |activa |pon |ir a |ve a )?(modo coche)$/.test(clean)) {
     return { type: "cmd", action: "toggle_car", value: true };
   }
-  if (/^(?:cierra|salir|sal)(?: del)? modo coche$/.test(norm) || (inCarMode && /^(salir|cerrar)$/.test(norm))) {
+  if (/^(?:cierra|salir|sal)(?: del)? modo coche$/.test(clean) || (inCarMode && /^(salir|cerrar)$/.test(clean))) {
     return { type: "cmd", action: "car_close" };
   }
-  if (/^(?:abre |activa |cambia a )?(modo tv|modo smart tv)$/.test(norm)) {
+  if (/^(?:abre |activa |cambia a )?(modo tv|modo smart tv)$/.test(clean)) {
     return { type: "cmd", action: "toggle_tv" };
   }
-  if (/^(atras|volver|vuelve|cierra|cerrar|minimiza)$/.test(norm)) {
+  if (/^(?:zoom|zoom tv|cambia zoom|tamano tv)$/.test(clean)) {
+    return { type: "cmd", action: "tv_zoom" };
+  }
+  if (/^(?:abre |ver |muestra )?(?:el )?(mando|mando movil|codigo qr)$/.test(clean)) {
+    return { type: "cmd", action: "open_remote" };
+  }
+
+  // Scroll, cruceta y selección en la web
+  if (/^(?:al principio|inicio de pagina|arriba del todo)$/.test(clean)) {
+    return { type: "cmd", action: "scroll_top" };
+  }
+  if (/^(?:baja|bajar|scroll abajo|desliza abajo|pagina abajo|baja pagina|baja la pagina)$/.test(clean)) {
+    return { type: "cmd", action: "scroll_down" };
+  }
+  if (/^(?:sube|subir|scroll arriba|desliza arriba|pagina arriba|sube pagina|sube la pagina)$/.test(clean)) {
+    return { type: "cmd", action: "scroll_up" };
+  }
+  if (/^(?:flecha |foco |mueve )?arriba$/.test(clean)) {
+    return { type: "cmd", action: "dpad_up" };
+  }
+  if (/^(?:flecha |foco |mueve )?abajo$/.test(clean)) {
+    return { type: "cmd", action: "dpad_down" };
+  }
+  if (/^(?:flecha |foco |mueve )?izquierda$/.test(clean)) {
+    return { type: "cmd", action: "dpad_left" };
+  }
+  if (/^(?:flecha |foco |mueve )?derecha$/.test(clean)) {
+    return { type: "cmd", action: "dpad_right" };
+  }
+  if (/^(?:ok|aceptar|acepta|entra|entrar|selecciona|seleccionar|pulsa|pulsar|clic|click)$/.test(clean)) {
+    return { type: "cmd", action: "dpad_ok" };
+  }
+  if (/^(atras|volver|vuelve|cierra|cerrar)$/.test(clean)) {
     return { type: "cmd", action: "back" };
   }
 
-  const viewMatch = norm.match(
-    /^(?:ver |ir a |abre |pon )?(inicio|radios|tv|tele|television|iptv|musica|buscar|listas|mis listas|favoritos|recientes)$/
+  // Navegación por vistas y pestañas de la web
+  const viewMatch = clean.match(
+    /^(?:ir a |ve a |vete a |cambia a |cambiate a |entra en |entra a |abre |ver |muestra |pon )?(?:la |el |las |los |mi |mis )?(inicio|home|principal|portada|radios?|emisoras?|tv|tele|television|canales|iptv|smarters|videos?|musica|buscador|buscar|listas?|playlists?|favoritos?|preferidos?|recientes|directo|en vivo|cine|peliculas|pelis|series)$/
   );
   if (viewMatch) {
     const rawView = viewMatch[1];
-    if (inCarMode && (rawView === "recientes" || rawView === "listas" || rawView === "mis listas" || rawView === "favoritos" || rawView === "radios")) {
-      const carTabMap = { listas: "playlists", "mis listas": "playlists", favoritos: "favorites", recientes: "recents", radios: "radios" };
-      return { type: "cmd", action: "car_tab", value: carTabMap[rawView], label: rawView };
+    if (!inCarMode && /^(directo|en vivo|cine|peliculas|pelis|series)$/.test(rawView)) {
+      const iptvMap = { directo: "live", "en vivo": "live", cine: "vod", peliculas: "vod", pelis: "vod", series: "series" };
+      return { type: "cmd", action: "iptv_tab", value: iptvMap[rawView], label: rawView };
     }
-    const viewMap = {
-      inicio: "home",
-      radios: "radios",
-      tv: "tv",
-      tele: "tv",
-      television: "tv",
-      iptv: "iptv",
-      musica: "search",
-      buscar: "search",
-      listas: "playlists",
-      "mis listas": "playlists",
-      favoritos: "favorites",
-      recientes: "home",
-    };
-    return { type: "cmd", action: "switch_view", value: viewMap[rawView] || "home", label: rawView };
+    if (inCarMode && /^(recientes|listas?|playlists?|favoritos?|preferidos?|radios?|emisoras?)$/.test(rawView)) {
+      let carTab = "playlists";
+      if (/^(favoritos?|preferidos?)$/.test(rawView)) carTab = "favorites";
+      else if (rawView === "recientes") carTab = "recents";
+      else if (/^(radios?|emisoras?)$/.test(rawView)) carTab = "radios";
+      return { type: "cmd", action: "car_tab", value: carTab, label: rawView };
+    }
+    let view = "home";
+    if (/^(radios?|emisoras?)$/.test(rawView)) view = "radios";
+    else if (/^(tv|tele|television|canales)$/.test(rawView)) view = "tv";
+    else if (/^(iptv|smarters)$/.test(rawView)) view = "iptv";
+    else if (/^(videos?|musica|buscador|buscar)$/.test(rawView)) view = "search";
+    else if (/^(listas?|playlists?)$/.test(rawView)) view = "playlists";
+    else if (/^(favoritos?|preferidos?)$/.test(rawView)) view = "favorites";
+    return { type: "cmd", action: "switch_view", value: view, label: rawView };
   }
 
-  const stripped = norm
-    .replace(
-      /^(por favor )?(ponme|pon|poner|reproduce|reproducir|busca|buscar|escucha|escuchar|quiero escuchar|quiero oir|abre) /,
-      ""
-    )
-    .trim();
+  // Seleccionar tarjeta/opción por número ("abre el 1", "segundo", "favorito 3")
+  const numMatch = clean.match(
+    /^(?:(?:abre|pon|selecciona|reproduce|elige|pulsa|ver|favorito)\s+)?(?:el\s+|la\s+|numero\s+)?(\d+|uno|una|primero|primera|dos|segundo|segunda|tres|tercero|tercera|cuatro|cuarto|cuarta|cinco|quinto|quinta|seis|sexto|sexta|siete|septimo|septima|ocho|octavo|octava|nueve|noveno|novena|diez|decimo|decima)$/
+  );
+  if (numMatch) {
+    const idx = SPANISH_NUMBERS[numMatch[1]] || parseInt(numMatch[1], 10);
+    if (idx >= 1 && idx <= 50) {
+      const isFav = clean.startsWith("favorito");
+      return { type: "cmd", action: isFav ? "play_fav_index" : "open_index", value: idx };
+    }
+  }
 
-  return {
-    type: "voice_play",
-    query: stripped || norm,
-    raw: rawOrder,
-  };
+  // Abrir/pulsar algo local ya presente en la web ("abre Cadena SER", "pon La 1", "pulsa Guardar")
+  const openLocalMatch = clean.match(
+    /^(?:abre|abrir|pon|ponme|poner|reproduce|reproducir|entra en|entra a|pulsa|selecciona|elige|ver)\s+(?:el |la |los |las )?(.+)$/
+  );
+  if (openLocalMatch && openLocalMatch[1].trim()) {
+    return { type: "open_local", query: openLocalMatch[1].trim(), raw: rawOrder };
+  }
+
+  // Nunca buscar en YouTube si no antepuso "buscar"
+  return { type: "unknown", raw: rawOrder };
 }
 
 export const WAKE_WORD_STORAGE_KEY = "playweb_wake_word_v1";

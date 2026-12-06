@@ -14,6 +14,10 @@ import {
   adjustVolume,
   toggleMute,
   getFullPlaybackSnapshot,
+  toggleAudioShuffle,
+  toggleAudioRepeat,
+  retryCurrentRadio,
+  cycleSleepTimer,
 } from "./player.js?v=9";
 import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
@@ -22,9 +26,9 @@ import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=10";
-import { initRemoteControl } from "./remote.js?v=5";
-import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord, setWakeWord } from "./voice.js?v=3";
+import { initCarMode } from "./car-mode.js?v=11";
+import { initRemoteControl } from "./remote.js?v=6";
+import { createWakeWordController, isVoiceSupported, normalizeVoice, getWakeWord, setWakeWord } from "./voice.js?v=4";
 import {
   installAuthFetchInterceptor,
   getAccessToken,
@@ -886,11 +890,52 @@ async function bootstrap() {
     }
   };
 
-  const playBestMatchByVoice = async (rawQuery) => {
+  const scrollActiveContainer = (dy, { toTop = false } = {}) => {
+    const candidates = [
+      document.querySelector(".modal-backdrop:not(.hidden) .modal-card"),
+      document.getElementById("carModeOverlay")?.classList.contains("hidden") ? null : document.getElementById("carItemsGrid"),
+      document.querySelector(".view.active .iptv-items-area"),
+      document.getElementById("mainContent"),
+      document.scrollingElement || document.documentElement,
+    ].filter(Boolean);
+    const target =
+      candidates.find((el) => el.scrollHeight > el.clientHeight + 8 && window.getComputedStyle(el).overflowY !== "visible") ||
+      document.scrollingElement ||
+      document.documentElement;
+    try {
+      if (toTop) target.scrollTo({ top: 0, behavior: "smooth" });
+      else target.scrollBy({ top: dy, behavior: "smooth" });
+    } catch (_) {
+      if (toTop) window.scrollTo(0, 0);
+      else window.scrollBy(0, dy);
+    }
+  };
+
+  const openLocalByVoice = async (rawQuery) => {
     const q = normalizeVoice(rawQuery);
     if (!q) return;
 
-    // 1. Canales de TV España
+    // 1. Buscar elemento visible clicable en la pantalla actual (botones, pestañas, tarjetas, menú)
+    const rootScope =
+      document.querySelector(".modal-backdrop:not(.hidden)") ||
+      (!document.getElementById("carModeOverlay")?.classList.contains("hidden") ? document.getElementById("carModeOverlay") : null) ||
+      document;
+    const clickables = Array.from(
+      rootScope.querySelectorAll(
+        ".view.active button, .view.active .media-card, .view.active .playlist-card, .view.active .iptv-card, .view.active .channel-row, .view.active .quick-card, .nav-item, .seg-btn, .chip, .car-tile, .modal-card button"
+      )
+    ).filter((el) => el.offsetParent !== null && !el.disabled);
+    const uiMatch = clickables.find((el) => {
+      const label = normalizeVoice(el.getAttribute("aria-label") || el.textContent || "");
+      return label && (label === q || label.includes(q));
+    });
+    if (uiMatch) {
+      uiMatch.click();
+      toast(`👆 ${(uiMatch.textContent || q).trim().slice(0, 40)}`);
+      return;
+    }
+
+    // 2. Canales de TV España locales
     try {
       if (!cachedVoiceTvChannels.length) {
         const res = await fetch("/api/tv");
@@ -916,7 +961,7 @@ async function bootstrap() {
       }
     } catch (_) {}
 
-    // 2. Emisoras de radio
+    // 3. Emisoras de radio locales
     try {
       if (!cachedVoiceStations.length) {
         const res = await fetch("/api/radios");
@@ -932,7 +977,7 @@ async function bootstrap() {
       }
     } catch (_) {}
 
-    // 3. Listas de reproducción locales
+    // 4. Listas de reproducción locales
     const plMatch = getAllPlaylists().find((p) => normalizeVoice(p.name).includes(q) && p.items?.length);
     if (plMatch) {
       revealScreenForRemote({ closeCar: true, minimizeVideo: true });
@@ -941,7 +986,7 @@ async function bootstrap() {
       return;
     }
 
-    // 4. Favoritos guardados (IPTV / TV / Radio / Música)
+    // 5. Favoritos guardados (IPTV / TV / Radio / Música)
     const favMatch = favorites.find((f) => normalizeVoice(f.name).includes(q));
     if (favMatch) {
       revealScreenForRemote({ closeCar: favMatch.kind === "radio" || favMatch.kind === "music", minimizeVideo: false });
@@ -950,21 +995,7 @@ async function bootstrap() {
       return;
     }
 
-    // 5. Búsqueda y reproducción directa en YouTube
-    try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&mode=music`);
-      const data = await res.json();
-      const first = (data.results || [])[0];
-      if (first) {
-        revealScreenForRemote({ closeCar: true, minimizeVideo: true });
-        playAudioTrack(first, data.results.slice(0, 10), 0);
-        toast(`🎵 ${first.title || q}`);
-      } else {
-        toast(`No encontré "${rawQuery}"`);
-      }
-    } catch (_) {
-      toast("Error buscando por voz");
-    }
+    toast(`No encontré "${rawQuery}" en la web. Para buscar fuera di "buscar ${rawQuery}".`);
   };
 
   const runAppCommand = (action, value) => {
@@ -1074,8 +1105,86 @@ async function bootstrap() {
       switchView("search");
       if (els.globalSearchInput) els.globalSearchInput.value = String(value);
       performSearch(String(value));
-    } else if (action === "voice_play" && value) {
-      playBestMatchByVoice(String(value));
+    } else if (action === "voice_open_local" && value) {
+      openLocalByVoice(String(value));
+    } else if (action === "iptv_tab" && value) {
+      revealScreenForRemote({ closeCar: true, minimizeVideo: true });
+      switchView("iptv");
+      const tabBtn = document.querySelector(`#iptvSectionTabs [data-section="${value}"]`);
+      if (tabBtn) tabBtn.click();
+    } else if (action === "open_index") {
+      const idx = Math.max(1, parseInt(value, 10) || 1) - 1;
+      const cards = Array.from(
+        document.querySelectorAll(
+          ".view.active .media-card, .view.active .playlist-card, .view.active .iptv-card, .view.active .channel-row, .view.active .search-item, .view.active .quick-card"
+        )
+      ).filter((el) => el.offsetParent !== null);
+      if (cards[idx]) {
+        cards[idx].scrollIntoView({ behavior: "smooth", block: "center" });
+        cards[idx].click();
+      } else {
+        toast(`No hay elemento ${idx + 1} visible en esta vista`);
+      }
+    } else if (action === "play_fav_index") {
+      const idx = Math.max(1, parseInt(value, 10) || 1) - 1;
+      if (favorites[idx]) {
+        toast(`⭐ ${idx + 1}. ${favorites[idx].name}`);
+        playSavedItem(favorites[idx]);
+      } else {
+        toast(`No hay favorito ${idx + 1}`);
+      }
+    } else if (action === "scroll_down") {
+      scrollActiveContainer(380);
+    } else if (action === "scroll_up") {
+      scrollActiveContainer(-380);
+    } else if (action === "scroll_top") {
+      scrollActiveContainer(0, { toTop: true });
+    } else if (action === "toggle_favorite") {
+      const videoOv = document.getElementById("videoOverlay");
+      if (videoOv && !videoOv.classList.contains("hidden")) {
+        document.getElementById("videoFavBtn")?.click();
+      } else if (!document.getElementById("audioBar")?.classList.contains("hidden")) {
+        document.getElementById("audioFavBtn")?.click();
+      }
+    } else if (action === "minimize_player") {
+      const videoOv = document.getElementById("videoOverlay");
+      if (videoOv && !videoOv.classList.contains("hidden") && !videoOv.classList.contains("minimized")) {
+        document.getElementById("videoMinimizeBtn")?.click();
+      } else {
+        document.getElementById("audioCollapseBtn")?.click();
+      }
+    } else if (action === "expand_player") {
+      const videoOv = document.getElementById("videoOverlay");
+      if (videoOv && !videoOv.classList.contains("hidden") && videoOv.classList.contains("minimized")) {
+        document.getElementById("videoMinimizeBtn")?.click();
+      } else {
+        const nowBtn = document.getElementById("openNowPlayingBtn");
+        if (nowBtn && nowBtn.style.display !== "none") nowBtn.click();
+      }
+    } else if (action === "fullscreen") {
+      const vp = document.getElementById("videoViewport");
+      if (vp && vp.requestFullscreen) vp.requestFullscreen().catch(() => {});
+    } else if (action === "close_player") {
+      const videoOv = document.getElementById("videoOverlay");
+      if (videoOv && !videoOv.classList.contains("hidden")) {
+        document.getElementById("videoCloseBtn")?.click();
+      } else {
+        document.getElementById("audioCloseBtn")?.click();
+      }
+    } else if (action === "toggle_queue") {
+      document.getElementById("audioQueueBtn")?.click();
+    } else if (action === "shuffle") {
+      toggleAudioShuffle();
+    } else if (action === "repeat") {
+      toggleAudioRepeat();
+    } else if (action === "retry_radio") {
+      retryCurrentRadio();
+    } else if (action === "sleep") {
+      cycleSleepTimer();
+    } else if (action === "tv_zoom") {
+      document.getElementById("tvZoomToggleBtn")?.click();
+    } else if (action === "open_remote") {
+      document.getElementById("remoteHostBtnTop")?.click();
     } else if (action === "toggle_car") {
       const carOv = document.getElementById("carModeOverlay");
       const isOpen = carOv && !carOv.classList.contains("hidden");
@@ -1092,7 +1201,13 @@ async function bootstrap() {
       document.getElementById("tvModeToggleTop")?.click();
     } else if (action === "back") {
       if (!triggerRemoteBack()) switchView("home");
-    } else if (action === "dpad_up" || action === "dpad_down" || action === "dpad_left" || action === "dpad_right") {
+    } else if (action === "dpad_up" || action === "dpad_down") {
+      if (document.documentElement.classList.contains("tv-remote-mode")) {
+        triggerRemoteDirection(action.replace("dpad_", ""));
+      } else {
+        scrollActiveContainer(action === "dpad_down" ? 340 : -340);
+      }
+    } else if (action === "dpad_left" || action === "dpad_right") {
       triggerRemoteDirection(action.replace("dpad_", ""));
     } else if (action === "dpad_ok") {
       triggerRemoteOk();
@@ -1220,10 +1335,14 @@ async function bootstrap() {
       toast,
       onStateChange: renderGlobalVoiceBtns,
       onOrder: async (parsed, spoken) => {
+        if (parsed.type === "unknown") {
+          toast(`No entendí "${spoken}". Di "ayuda" o antepón "buscar ..."`);
+          return;
+        }
         toast(`🎤 "${spoken}"`);
         if (parsed.type === "cmd") {
           if (parsed.action === "help") {
-            toast(`🎙 Di "${getWakeWord()}": pausa, siguiente, sube volumen, silencio, TV, radios, favoritos o "pon + canal/canción"`);
+            toast(`🎙 Di "${getWakeWord()}": radios, TV, IPTV, listas, baja, sube, abre el 1, pausa, siguiente, volumen, minimiza o "buscar + tema"`);
             return;
           }
           if (parsed.action === "car_close") {
@@ -1233,7 +1352,11 @@ async function bootstrap() {
           runAppCommand(parsed.action, parsed.value);
           return;
         }
-        await playBestMatchByVoice(parsed.query || spoken);
+        if (parsed.type === "search_ui") {
+          runAppCommand("search_play", parsed.query);
+          return;
+        }
+        await openLocalByVoice(parsed.query || spoken);
       },
     });
 

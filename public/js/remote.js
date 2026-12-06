@@ -1,6 +1,6 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
-import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=3";
+import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=4";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 
@@ -533,10 +533,22 @@ export function initRemoteControl({
       toast,
       onStateChange: renderRemoteVoiceBtn,
       onOrder: async (parsed, spoken) => {
+        if (parsed.type === "unknown") {
+          if (toast) toast(`No entendí "${spoken}". Di "ayuda" o empieza por "buscar ..."`);
+          return;
+        }
         if (toast) toast(`🎤 → TV: "${spoken}"`);
         if (parsed.type === "cmd") {
           if (parsed.action === "help") {
-            if (toast) toast(`🎙 Di "${getWakeWord()}": pausa, siguiente, sube volumen, silencio, TV, radios, favoritos o "pon + canal/canción"`);
+            if (toast) toast(`🎙 Di "${getWakeWord()}": TV, radios, IPTV, listas, baja, sube, abre el 1, pausa, volumen, minimiza o "buscar + tema"`);
+            return;
+          }
+          if (parsed.action === "scroll_up") {
+            await sendCmd("cursor_scroll", { dy: -340 });
+            return;
+          }
+          if (parsed.action === "scroll_down") {
+            await sendCmd("cursor_scroll", { dy: 340 });
             return;
           }
           const cmdMap = {
@@ -551,21 +563,43 @@ export function initRemoteControl({
             vol_down: "vol_down",
             mute: "mute",
             unmute: "unmute",
+            shuffle: "shuffle",
+            repeat: "repeat",
+            retry_radio: "retry_radio",
+            sleep: "sleep",
+            toggle_favorite: "toggle_favorite",
+            minimize_player: "minimize_player",
+            expand_player: "expand_player",
+            fullscreen: "fullscreen",
+            close_player: "close_player",
+            toggle_queue: "toggle_queue",
+            scroll_top: "scroll_top",
+            dpad_up: "dpad_up",
+            dpad_down: "dpad_down",
+            dpad_left: "dpad_left",
+            dpad_right: "dpad_right",
+            dpad_ok: "dpad_ok",
             back: "back",
             toggle_car: "toggle_car",
             car_close: "back",
             toggle_tv: "toggle_tv",
+            tv_zoom: "tv_zoom",
           };
-          if (parsed.action === "switch_view") {
-            await sendCmd("switch_view", parsed.value);
+          if (parsed.action === "switch_view" || parsed.action === "iptv_tab" || parsed.action === "open_index" || parsed.action === "play_fav_index") {
+            await sendCmd(parsed.action, parsed.value);
           } else if (cmdMap[parsed.action]) {
             await sendCmd(cmdMap[parsed.action]);
           }
           setTimeout(refreshRemoteState, 320);
           return;
         }
-        await sendCmd("voice_play", parsed.query || spoken);
-        setTimeout(refreshRemoteState, 500);
+        if (parsed.type === "search_ui") {
+          await sendCmd("search_play", parsed.query);
+          setTimeout(refreshRemoteState, 500);
+          return;
+        }
+        await sendCmd("voice_open_local", parsed.query || spoken);
+        setTimeout(refreshRemoteState, 400);
       },
     });
     els.voiceBtn.addEventListener("click", () => remoteVoiceCtrl?.toggle());
