@@ -192,7 +192,8 @@ function closeNewsReader() {
 async function openNewsReader(item) {
   if (!els.readerModal) return;
   activeReaderItem = item;
-  activeReaderParagraphs = [];
+  const initialRssParas = Array.isArray(item.rssParagraphs) ? item.rssParagraphs : [];
+  activeReaderParagraphs = initialRssParas;
   els.readerSource.textContent = item.source || "Prensa";
   els.readerDate.textContent = item.publishedLabel || "";
   els.readerTitle.textContent = item.title || "Noticia";
@@ -208,15 +209,23 @@ async function openNewsReader(item) {
   } else {
     els.readerImageWrap.classList.add("hidden");
   }
-  els.readerBody.innerHTML = `
-    ${item.summary ? `<p class="news-reader-lead">${ctx.escapeHtml(item.summary)}</p>` : ""}
-    <div class="news-reader-notice">Cargando cuerpo completo del artículo...</div>
-  `;
+  if (initialRssParas.length > 0) {
+    els.readerBody.innerHTML =
+      initialRssParas.map((p) => `<p>${ctx.escapeHtml(p)}</p>`).join("") +
+      `<div class="news-reader-notice">Comprobando texto ampliado del medio...</div>`;
+  } else {
+    els.readerBody.innerHTML = `
+      ${item.summary ? `<p class="news-reader-lead">${ctx.escapeHtml(item.summary)}</p>` : ""}
+      <div class="news-reader-notice">Cargando cuerpo completo del artículo...</div>
+    `;
+  }
   els.readerModal.classList.remove("hidden");
   syncSpeechUI();
 
   if (!item.url) {
-    els.readerBody.innerHTML = item.summary
+    els.readerBody.innerHTML = initialRssParas.length > 0
+      ? initialRssParas.map((p) => `<p>${ctx.escapeHtml(p)}</p>`).join("")
+      : item.summary
       ? `<p>${ctx.escapeHtml(item.summary)}</p>`
       : `<div class="news-reader-notice">Este elemento no dispone de texto ampliado.</div>`;
     return;
@@ -234,11 +243,15 @@ async function openNewsReader(item) {
       els.readerImage.src = data.image;
       els.readerImageWrap.classList.remove("hidden");
     }
+    if (data.source && !item.source) {
+      els.readerSource.textContent = data.source;
+    }
     if (data.sourceUrl) {
       els.readerOriginalLink.href = data.sourceUrl;
     }
 
-    const paras = Array.isArray(data.paragraphs) ? data.paragraphs : [];
+    const webParas = Array.isArray(data.paragraphs) ? data.paragraphs : [];
+    const paras = webParas.length >= initialRssParas.length ? webParas : initialRssParas;
     activeReaderParagraphs = paras;
 
     if (paras.length > 0) {
@@ -252,12 +265,16 @@ async function openNewsReader(item) {
       els.readerBody.innerHTML = `
         ${desc ? `<p class="news-reader-lead">${ctx.escapeHtml(desc)}</p>` : ""}
         <div class="news-reader-notice">
-          Este medio restringe la lectura integrada o requiere abrir su página web. Usa el botón <strong>"↗ Abrir en el medio"</strong> para leer el artículo completo.
+          Este medio protege el texto completo bajo suscripción o muro JavaScript estricto. Puedes pulsar <strong>"🎙️ Escuchar artículo"</strong> o abrir el enlace directo arriba.
         </div>
       `;
     }
   } catch (err) {
     if (!activeReaderItem || activeReaderItem.id !== item.id) return;
+    if (initialRssParas.length > 0) {
+      els.readerBody.innerHTML = initialRssParas.map((p) => `<p>${ctx.escapeHtml(p)}</p>`).join("");
+      return;
+    }
     els.readerBody.innerHTML = `
       ${item.summary ? `<p class="news-reader-lead">${ctx.escapeHtml(item.summary)}</p>` : ""}
       <div class="news-reader-notice">

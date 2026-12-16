@@ -1617,7 +1617,14 @@ def fetch_radio_browser(query="", tag="", limit=80):
 # Búsqueda de Vídeos y Canciones en YouTube (sin API key; parsers en pw_server.youtube)
 # ---------------------------------------------------------------------------
 
-def _search_youtube_innertube(effective_q):
+_YT_PERIOD_SP = {
+    "day": "EgIIAg==",
+    "week": "EgIIAw==",
+    "month": "EgIIBA==",
+}
+
+
+def _search_youtube_innertube(effective_q, sp=""):
     clients = [
         (
             {"clientName": "WEB", "clientVersion": "2.20250301.00.00", "hl": "es", "gl": "ES"},
@@ -1635,10 +1642,13 @@ def _search_youtube_innertube(effective_q):
     last_err = None
     for client_ctx, ua, cid, cver in clients:
         try:
-            body = json.dumps({
+            payload_obj = {
                 "query": effective_q,
                 "context": {"client": client_ctx},
-            }).encode("utf-8")
+            }
+            if sp:
+                payload_obj["params"] = sp
+            body = json.dumps(payload_obj).encode("utf-8")
             req = urllib.request.Request(
                 "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
                 data=body,
@@ -1666,7 +1676,7 @@ def _search_youtube_innertube(effective_q):
     return []
 
 
-def search_youtube(query, mode="all"):
+def search_youtube(query, mode="all", period=""):
     q = query.strip()
     if not q:
         return {"query": q, "mode": mode, "results": []}
@@ -1675,18 +1685,21 @@ def search_youtube(query, mode="all"):
     if mode == "music" and not any(w in q.lower() for w in ("audio", "song", "cancion", "canción", "music", "música", "official", "letra")):
         effective_q = f"{q} audio oficial"
 
-    cache_key = f"yt:{mode}:{effective_q.lower()}"
+    sp = _YT_PERIOD_SP.get(str(period or "").strip().lower(), "")
+    cache_key = f"yt:{mode}:{sp}:{effective_q.lower()}"
     cached = cache_get(cache_key, 300)
     if cached:
         return cached
 
     # 1) Método principal: API JSON Innertube (sin redirecciones 302 de consentimiento en Render/cloud)
-    results = _search_youtube_innertube(effective_q)
+    results = _search_youtube_innertube(effective_q, sp=sp)
 
     # 2) Respaldo HTML con cookie SOCS moderna si Innertube no devolvió resultados
     if not results:
         try:
             url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(effective_q) + "&ucbcb=1"
+            if sp:
+                url += "&sp=" + urllib.parse.quote(sp)
             raw, _, _ = http_fetch(
                 url,
                 headers={
