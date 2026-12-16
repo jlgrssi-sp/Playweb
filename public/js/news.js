@@ -384,6 +384,29 @@ function speakSingleItem(item, customParagraphs = null) {
   if (speechQueue.length) speakChunkAt(0);
 }
 
+function openArticlePopupWindow(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!/^https?:\/\//i.test(url)) return;
+  const isDesktopLike = (window.innerWidth || 1024) > 760;
+  if (!isDesktopLike) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  const availW = window.screen?.availWidth || window.innerWidth || 1280;
+  const availH = window.screen?.availHeight || window.innerHeight || 900;
+  const w = Math.min(1120, Math.max(760, Math.round(availW * 0.86)));
+  const h = Math.min(860, Math.max(600, Math.round(availH * 0.88)));
+  const left = Math.max(0, Math.round((availW - w) / 2));
+  const top = Math.max(0, Math.round((availH - h) / 2));
+  const features = `width=${w},height=${h},left=${left},top=${top},scrollbars=yes,resizable=yes,noopener,noreferrer`;
+  const win = window.open(url, "playweb_news_reader_win", features);
+  if (win && typeof win.focus === "function") {
+    try { win.focus(); } catch (_) {}
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
 function closeNewsReader() {
   if (!els.readerModal) return;
   els.readerModal.classList.add("hidden");
@@ -457,22 +480,28 @@ async function openNewsReader(item) {
     const webParas = Array.isArray(data.paragraphs) ? data.paragraphs : [];
     const paras = webParas.length >= initialRssParas.length ? webParas : initialRssParas;
     activeReaderParagraphs = paras;
+    const extUrl = data.sourceUrl || item.url || "";
+    const srcName = data.source || item.source || "el periódico";
 
     if (paras.length > 0) {
       const lead = item.summary && !paras[0].startsWith(item.summary.slice(0, 30))
         ? `<p class="news-reader-lead">${ctx.escapeHtml(item.summary)}</p>`
         : "";
+      const popupPrompt = webParas.length === 0 && extUrl
+        ? `<div class="news-reader-notice">
+             <div>Avance disponible del resumen editorial. Para leer el artículo completo con tus cookies del navegador:</div>
+             <div style="margin-top:10px;"><button type="button" class="btn btn-primary news-popup-btn" data-popup-url="${ctx.escapeHtml(extUrl)}">🪟 Leer completo en ventana emergente (${ctx.escapeHtml(srcName)})</button></div>
+           </div>`
+        : "";
       els.readerBody.innerHTML =
-        lead + paras.map((p) => `<p>${ctx.escapeHtml(p)}</p>`).join("");
+        lead + paras.map((p) => `<p>${ctx.escapeHtml(p)}</p>`).join("") + popupPrompt;
     } else {
       const desc = data.description || item.summary || "";
-      const extUrl = data.sourceUrl || item.url || "";
-      const srcName = data.source || item.source || "el periódico";
       els.readerBody.innerHTML = `
         ${desc ? `<p class="news-reader-lead">${ctx.escapeHtml(desc)}</p>` : ""}
         <div class="news-reader-notice">
-          <div>${ctx.escapeHtml(srcName)} limita la descarga automática desde el servidor (acceso editorial o protección anti-bot).</div>
-          ${extUrl ? `<div style="margin-top:10px;"><a href="${ctx.escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none;">↗ Leer artículo completo en ${ctx.escapeHtml(srcName)}</a></div>` : ""}
+          <div>${ctx.escapeHtml(srcName)} requiere abrir su página en el navegador para mostrar el texto completo. Se abrirá en una ventana cómoda conservando tus cookies; ciérrala para volver a PlayWeb.</div>
+          ${extUrl ? `<div style="margin-top:10px;"><button type="button" class="btn btn-primary news-popup-btn" data-popup-url="${ctx.escapeHtml(extUrl)}">🪟 Abrir ventana de lectura en ${ctx.escapeHtml(srcName)}</button></div>` : ""}
         </div>
       `;
     }
@@ -482,10 +511,13 @@ async function openNewsReader(item) {
       els.readerBody.innerHTML = initialRssParas.map((p) => `<p>${ctx.escapeHtml(p)}</p>`).join("");
       return;
     }
+    const extUrl = item.url || "";
+    const srcName = item.source || "el periódico";
     els.readerBody.innerHTML = `
       ${item.summary ? `<p class="news-reader-lead">${ctx.escapeHtml(item.summary)}</p>` : ""}
       <div class="news-reader-notice">
-        No se pudo extraer el texto completo (${ctx.escapeHtml(err.message)}). Puedes abrir el medio original arriba o escucharlo pulsando "🎙️ Escuchar artículo".
+        <div>No se pudo extraer el texto directamente (${ctx.escapeHtml(err.message)}).</div>
+        ${extUrl ? `<div style="margin-top:10px;"><button type="button" class="btn btn-primary news-popup-btn" data-popup-url="${ctx.escapeHtml(extUrl)}">🪟 Abrir ventana de lectura en ${ctx.escapeHtml(srcName)}</button></div>` : ""}
       </div>
     `;
   }
@@ -772,6 +804,20 @@ export function initNews(appCtx) {
   els.readerSpeakBtn?.addEventListener("click", () => {
     if (!activeReaderItem) return;
     speakSingleItem(activeReaderItem, activeReaderParagraphs);
+  });
+
+  els.readerOriginalLink?.addEventListener("click", (e) => {
+    const href = els.readerOriginalLink.href || "";
+    if (/^https?:\/\//i.test(href)) {
+      e.preventDefault();
+      openArticlePopupWindow(href);
+    }
+  });
+
+  els.readerBody?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-popup-url]");
+    if (!btn) return;
+    openArticlePopupWindow(btn.dataset.popupUrl);
   });
 
   els.closeReaderBtn?.addEventListener("click", closeNewsReader);

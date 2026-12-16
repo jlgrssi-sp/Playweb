@@ -457,6 +457,18 @@ def _extract_paragraphs_from_html_fragment(raw_html, max_paragraphs=45):
     return paras
 
 
+def _rss_elem_html(child):
+    parts = [child.text or ""]
+    for sub in list(child):
+        try:
+            parts.append(ET.tostring(sub, encoding="unicode", method="html"))
+        except Exception:
+            parts.append(" ".join(sub.itertext()))
+        if sub.tail:
+            parts.append(sub.tail)
+    return "".join(parts).strip()
+
+
 def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_audio=False):
     items = []
     if not xml_bytes:
@@ -492,12 +504,14 @@ def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_aud
                     link = href
                 elif ctext and not link:
                     link = ctext
-            elif ctag in ("encoded", "content") and ctext:
-                if len(ctext) > len(raw_encoded):
-                    raw_encoded = ctext
+            elif ctag in ("encoded", "content"):
+                inner = _rss_elem_html(child)
+                if len(inner) > len(raw_encoded):
+                    raw_encoded = inner
             elif ctag in ("description", "summary") and not raw_desc:
-                if ctext:
-                    raw_desc = ctext
+                inner = _rss_elem_html(child)
+                if inner:
+                    raw_desc = inner
             elif ctag in ("pubdate", "published", "updated", "date") and not pub_raw:
                 pub_raw = ctext
             elif ctag == "source" and ctext:
@@ -544,7 +558,7 @@ def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_aud
             "id": _make_item_id(media_type, title, link or audio_url),
             "title": title,
             "summary": summary,
-            "rssParagraphs": rss_paragraphs if len(rss_paragraphs) >= 2 else [],
+            "rssParagraphs": rss_paragraphs,
             "source": source_name or default_source,
             "category": category,
             "publishedTs": pub_ts,
@@ -601,7 +615,7 @@ def fetch_news(
         med = "all"
     clean_q = re.sub(r"\s+", " ", str(query or "").strip())[:100]
 
-    cache_key = f"news_v4:{cat}:{per}:{med}:{clean_q.lower()}"
+    cache_key = f"news_v5:{cat}:{per}:{med}:{clean_q.lower()}"
     cached = cache_get_fn(cache_key, 240)
     if cached is not None:
         return cached
