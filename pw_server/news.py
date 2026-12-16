@@ -6,6 +6,7 @@ import html
 import json
 import re
 import ssl
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -43,26 +44,36 @@ PERIOD_LABELS = {
     "month": "Este mes",
 }
 
-# Cabeceras estándar de consentimiento CMP/Google para evitar muros de cookies al extraer texto público
-_ARTICLE_FETCH_HEADERS = {
+# Cookies de consentimiento EXCLUSIVAS para dominios de Google (no enviarlas a periódicos)
+_GOOGLE_CONSENT_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "es-ES,es;q=0.9,en;q=0.7",
     "Referer": "https://www.google.com/",
     "Cookie": (
         "SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVzIAEaBgiA_LyaBg; "
-        "CONSENT=YES+es.es+V14+BX; "
-        "OptanonAlertBoxClosed=2026-12-01T10:00:00.000Z; "
-        "cookiesAccepted=true; gdpr_consent=1"
+        "CONSENT=YES+es.es+V14+BX"
     ),
 }
 
-# Cabeceras limpias equivalentes a un navegador sin JS ni cookies previas
+# Cabeceras HTTP limpias estándar para periódicos (sin cookies ajenas que disparen 403 en WAF)
 _PLAIN_BROWSER_HEADERS = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "es-ES,es;q=0.9,en;q=0.7",
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+    "Cache-Control": "no-cache",
+    "Pragma": "no-cache",
     "Referer": "https://www.google.com/",
     "Upgrade-Insecure-Requests": "1",
 }
+
+def _headers_for_url(url):
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if "google." in host:
+        return _GOOGLE_CONSENT_HEADERS
+    return _PLAIN_BROWSER_HEADERS
 
 _SSL_CTX = ssl._create_unverified_context()
 
@@ -601,7 +612,7 @@ def fetch_news(
     def _run_rss(job):
         src_name, src_url, force_audio = job
         try:
-            data, _, _ = http_fetch_fn(src_url, headers=_ARTICLE_FETCH_HEADERS, timeout=8)
+            data, _, _ = http_fetch_fn(src_url, headers=_headers_for_url(src_url), timeout=8)
             return _parse_rss_feed(data, src_name, cat, max_items=24, force_audio=force_audio)
         except TypeError:
             try:
@@ -785,7 +796,7 @@ def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
 
     try:
         try:
-            raw_bytes, ct, final_url = http_fetch_fn(url, headers=_ARTICLE_FETCH_HEADERS, timeout=8)
+            raw_bytes, ct, final_url = http_fetch_fn(url, headers=_GOOGLE_CONSENT_HEADERS, timeout=8)
         except TypeError:
             raw_bytes, ct, final_url = http_fetch_fn(url, timeout=8)
         if final_url and "news.google.com" not in final_url and "consent.google." not in final_url:
@@ -828,8 +839,8 @@ def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
                 data=body,
                 headers={
                     "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-                    "Cookie": _ARTICLE_FETCH_HEADERS["Cookie"],
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Cookie": _GOOGLE_CONSENT_HEADERS["Cookie"],
                 },
                 method="POST",
             )
@@ -1074,6 +1085,83 @@ def extract_article_content(html_text, base_url):
     }
 
 
+def _parse_curl_http_response(raw_bytes):
+    """Separa cabeceras y cuerpo tras saltar túneles proxy ('Connection established') o respuestas 1xx."""
+    rem = raw_bytes
+    for _ in range(5):
+        sep_idx = rem.find(b"\r\n\r\n")
+        sep_len = 4
+        nl_idx = rem.find(b"\n\n")
+        if nl_idx != -1 and (sep_idx == -1 or nl_idx < sep_idx):
+            sep_idx = nl_idx
+            sep_len = 2
+        if sep_idx == -1:
+            raise RuntimeError("Respuesta HTTP inválida")
+        hdr_block = rem[:sep_idx].decode("iso-8859-1", errors="ignore")
+        body = rem[sep_idx + sep_len :]
+        lines = hdr_block.splitlines()
+        status_line = lines[0] if lines else ""
+        status_m = re.search(r"\s(\d{3})(?:\s|$)", status_line)
+        status_code = int(status_m.group(1)) if status_m else 0
+        if (100 <= status_code < 200) or (status_code == 200 and ("connection established" in status_line.lower() or body.lstrip().startswith(b"HTTP/"))):
+            rem = body
+            continue
+        hdrs = {}
+        for ln in lines[1:]:
+            k, sep, v = ln.partition(":")
+            if sep:
+                hdrs[k.strip().lower()] = v.strip()
+        return status_code, hdrs, body
+    raise RuntimeError("Respuesta HTTP inválida")
+
+
+def _curl_fetch_safe_html(url, *, is_safe_url_fn, timeout=10, max_redirects=4):
+    """Petición HTTP/2 estándar mediante curl validando cada salto de redirección con is_safe_url_fn."""
+    current = url
+    for _ in range(max_redirects + 1):
+        if not is_safe_url_fn(current):
+            raise ValueError("La redirección de la noticia apunta a una URL no permitida.")
+        cmd = [
+            "curl",
+            "-sS",
+            "--compressed",
+            "--max-redirs",
+            "0",
+            "--max-time",
+            str(timeout),
+            "-i",
+            "-H",
+            f"User-Agent: {_PLAIN_BROWSER_HEADERS['User-Agent']}",
+            "-H",
+            f"Accept: {_PLAIN_BROWSER_HEADERS['Accept']}",
+            "-H",
+            f"Accept-Language: {_PLAIN_BROWSER_HEADERS['Accept-Language']}",
+            "-H",
+            f"Referer: {_PLAIN_BROWSER_HEADERS['Referer']}",
+            "-H",
+            "Sec-Fetch-Dest: document",
+            "-H",
+            "Sec-Fetch-Mode: navigate",
+            "-H",
+            "Sec-Fetch-Site: cross-site",
+            current,
+        ]
+        res = subprocess.run(cmd, capture_output=True, timeout=timeout + 2)
+        if res.returncode != 0 or not res.stdout:
+            raise RuntimeError(res.stderr.decode("utf-8", errors="ignore").strip() or "curl failed")
+        status_code, hdrs, body = _parse_curl_http_response(res.stdout)
+        if status_code in (301, 302, 303, 307, 308) and hdrs.get("location"):
+            current = urllib.parse.urljoin(current, hdrs["location"])
+            continue
+        if status_code >= 400:
+            raise RuntimeError(f"HTTP Error {status_code}")
+        ct = hdrs.get("content-type", "")
+        if ct and "html" not in ct.lower() and "xml" not in ct.lower():
+            raise ValueError("El enlace no corresponde a un artículo legible.")
+        return _decode_html_bytes(body, ct), current
+    raise RuntimeError("Demasiadas redirecciones")
+
+
 def _fetch_article_html(url, *, headers, http_fetch_fn, is_safe_url_fn):
     try:
         raw_bytes, ct, final_url = http_fetch_fn(url, headers=headers, timeout=10)
@@ -1094,12 +1182,13 @@ def fetch_news_article(
     is_safe_url_fn,
     cache_get_fn,
     cache_set_fn,
+    enable_curl_fallback=True,
 ):
     target = str(url or "").strip()
     if not is_safe_url_fn(target):
         raise ValueError("URL de noticia no válida o no permitida.")
 
-    cache_key = f"news_article_v3:{target}"
+    cache_key = f"news_article_v4:{target}"
     cached = cache_get_fn(cache_key, 900)
     if cached is not None:
         return cached
@@ -1112,31 +1201,45 @@ def fetch_news_article(
     if not is_safe_url_fn(resolved_target):
         raise ValueError("URL de noticia no válida o no permitida.")
 
-    html_text, effective_url = _fetch_article_html(
-        resolved_target,
-        headers=_ARTICLE_FETCH_HEADERS,
-        http_fetch_fn=http_fetch_fn,
-        is_safe_url_fn=is_safe_url_fn,
-    )
-    extracted = extract_article_content(html_text, effective_url)
+    html_text = ""
+    effective_url = resolved_target
+    extracted = {"title": "", "source": "", "description": "", "image": "", "paragraphs": [], "ampUrl": "", "consentWall": False}
+    last_fetch_err = ""
 
-    # Si con cookies CMP vino poco texto o muro, reintentar como navegador limpio sin cookies ni JS
-    if len(extracted["paragraphs"]) < 3 or extracted["consentWall"]:
+    # 1) Intento principal HTTP estándar limpio (sin cookies ajenas que provocan 403 en WAF)
+    try:
+        html_text, effective_url = _fetch_article_html(
+            resolved_target,
+            headers=_headers_for_url(resolved_target),
+            http_fetch_fn=http_fetch_fn,
+            is_safe_url_fn=is_safe_url_fn,
+        )
+        extracted = extract_article_content(html_text, effective_url)
+    except ValueError:
+        raise
+    except Exception as e:
+        last_fetch_err = str(e)
+
+    # 2) Si urllib falló (p. ej. 403 por TLS/HTTP1.1) o devolvió poco texto, probar cliente HTTP/2 curl
+    if enable_curl_fallback and (len(extracted["paragraphs"]) < 3 or extracted["consentWall"] or not html_text):
         try:
-            plain_html, plain_eff = _fetch_article_html(
+            curl_html, curl_eff = _curl_fetch_safe_html(
                 resolved_target,
-                headers=_PLAIN_BROWSER_HEADERS,
-                http_fetch_fn=http_fetch_fn,
                 is_safe_url_fn=is_safe_url_fn,
             )
-            plain_ext = extract_article_content(plain_html, plain_eff)
-            if sum(len(p) for p in plain_ext["paragraphs"]) > sum(len(p) for p in extracted["paragraphs"]):
-                extracted = plain_ext
-                effective_url = plain_eff
-        except Exception:
-            pass
+            curl_ext = extract_article_content(curl_html, curl_eff)
+            if (not html_text and curl_html) or sum(len(p) for p in curl_ext["paragraphs"]) > sum(len(p) for p in extracted["paragraphs"]):
+                extracted = curl_ext
+                effective_url = curl_eff
+                html_text = curl_html
+                last_fetch_err = ""
+        except ValueError:
+            raise
+        except Exception as ce:
+            if not last_fetch_err:
+                last_fetch_err = str(ce)
 
-    # Si sigue habiendo < 3 párrafos o muro y existe <link rel="amphtml">, extraer versión AMP
+    # 3) Si sigue habiendo < 3 párrafos o muro y existe <link rel="amphtml">, extraer versión AMP
     amp_url = extracted.get("ampUrl") or ""
     if (len(extracted["paragraphs"]) < 3 or extracted["consentWall"]) and amp_url and is_safe_url_fn(amp_url):
         try:
@@ -1155,10 +1258,20 @@ def fetch_news_article(
                     extracted["description"] = amp_extracted["description"]
                 extracted["consentWall"] = amp_extracted["consentWall"]
         except Exception:
-            pass
+            if enable_curl_fallback:
+                try:
+                    amp_html, amp_eff = _curl_fetch_safe_html(amp_url, is_safe_url_fn=is_safe_url_fn)
+                    amp_extracted = extract_article_content(amp_html, amp_eff)
+                    if sum(len(p) for p in amp_extracted["paragraphs"]) > sum(len(p) for p in extracted["paragraphs"]):
+                        extracted["paragraphs"] = amp_extracted["paragraphs"]
+                except Exception:
+                    pass
 
+    blocked = (not extracted["paragraphs"] and bool(last_fetch_err)) or bool(extracted["consentWall"])
     result = {
         "ok": True,
+        "blocked": blocked,
+        "blockedReason": last_fetch_err if blocked else "",
         "title": "" if extracted["consentWall"] else extracted["title"],
         "source": extracted["source"],
         "description": extracted["description"],

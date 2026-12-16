@@ -464,10 +464,13 @@ async function openNewsReader(item) {
         lead + paras.map((p) => `<p>${ctx.escapeHtml(p)}</p>`).join("");
     } else {
       const desc = data.description || item.summary || "";
+      const extUrl = data.sourceUrl || item.url || "";
+      const srcName = data.source || item.source || "el periódico";
       els.readerBody.innerHTML = `
         ${desc ? `<p class="news-reader-lead">${ctx.escapeHtml(desc)}</p>` : ""}
         <div class="news-reader-notice">
-          Este medio protege el texto completo bajo suscripción o muro estricto del servidor. Puedes pulsar <strong>"🎙️ Escuchar artículo"</strong> o abrir el enlace directo arriba.
+          <div>${ctx.escapeHtml(srcName)} limita la descarga automática desde el servidor (acceso editorial o protección anti-bot).</div>
+          ${extUrl ? `<div style="margin-top:10px;"><a href="${ctx.escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none;">↗ Leer artículo completo en ${ctx.escapeHtml(srcName)}</a></div>` : ""}
         </div>
       `;
     }
