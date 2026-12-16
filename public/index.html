@@ -102,11 +102,6 @@
           <button type="submit" class="btn-search-go">Buscar</button>
         </form>
         <div class="mobile-quick-actions">
-          <button class="mobile-icon-pill" id="mobileSearchTrigger" aria-label="Buscar" title="Buscar">🔍</button>
-          <button class="mobile-icon-pill" data-mobile-goto="playlists" aria-label="Mis Listas" title="Mis Listas">
-            <span>🎶</span>
-            <span class="mobile-pill-badge hidden" id="mobilePlaylistBadge">0</span>
-          </button>
           <button class="mobile-icon-pill" data-mobile-goto="favorites" aria-label="Favoritos" title="Favoritos">
             <span>⭐</span>
             <span class="mobile-pill-badge hidden" id="mobileFavBadge">0</span>
@@ -116,7 +111,7 @@
           <div class="mobile-more-wrap">
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
             <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu">
-              <button type="button" class="mobile-more-item" data-mobile-goto="news">📰 Noticias</button>
+              <button type="button" class="mobile-more-item" data-mobile-goto="search">🎵 Vídeos y Música</button>
               <button type="button" class="mobile-more-item" id="mobileThemeBtn">🎨 Tema: Oscuro</button>
               <button type="button" class="mobile-more-item" id="mobileSyncBtn">🔄 Sincronizar dispositivos</button>
               <button type="button" class="mobile-more-item" id="mobileVoiceWakeBtn">🗣️ Palabra de voz: "Picha"</button>
@@ -172,11 +167,7 @@
           <div class="home-welcome">
             <div class="home-welcome-text">
               <h1>Centro Multimedia</h1>
-              <p>Música, radios, TV en directo e IPTV en un toque.</p>
-            </div>
-            <div class="home-welcome-actions">
-              <button class="btn btn-primary" id="carModeBtnHome">🚗 Modo Coche</button>
-              <button class="btn btn-secondary" data-goto="playlists">🎶 Mis Listas</button>
+              <p>Música, radios, TV en directo, IPTV y noticias en un toque.</p>
             </div>
           </div>
 
@@ -223,10 +214,10 @@
                 <h3>IPTV Smarters</h3>
                 <p>Directo, cine y series</p>
               </div>
-              <div class="quick-card q-search" data-goto="search">
-                <div class="quick-icon">🎵</div>
-                <h3>Vídeos y Música</h3>
-                <p>Audio continuo y vídeos</p>
+              <div class="quick-card q-playlists" data-goto="playlists">
+                <div class="quick-icon">🎶</div>
+                <h3>Listas</h3>
+                <p>Tus listas y música</p>
               </div>
               <div class="quick-card q-news" data-goto="news">
                 <div class="quick-icon">📰</div>
@@ -234,30 +225,6 @@
                 <p>Día, semana y mes por temas</p>
               </div>
             </div>
-          </div>
-
-          <div class="mobile-library-strip">
-            <button class="mobile-lib-card" data-goto="news">
-              <div class="mobile-lib-icon">📰</div>
-              <div>
-                <div class="mobile-lib-title">Noticias</div>
-                <div class="mobile-lib-sub">Leer, oír o vídeo</div>
-              </div>
-            </button>
-            <button class="mobile-lib-card" data-goto="playlists">
-              <div class="mobile-lib-icon">🎶</div>
-              <div>
-                <div class="mobile-lib-title">Mis Listas</div>
-                <div class="mobile-lib-sub">Listas y música</div>
-              </div>
-            </button>
-            <button class="mobile-lib-card" data-goto="favorites">
-              <div class="mobile-lib-icon">⭐</div>
-              <div>
-                <div class="mobile-lib-title">Favoritos</div>
-                <div class="mobile-lib-sub">Canales y radios</div>
-              </div>
-            </button>
           </div>
         </section>
 
@@ -865,9 +832,14 @@
       <span class="tab-ico">📡</span>
       <span>IPTV</span>
     </button>
-    <button class="mobile-tab-btn" data-view="search">
-      <span class="tab-ico">🎵</span>
-      <span>Música</span>
+    <button class="mobile-tab-btn" data-view="playlists">
+      <span class="tab-ico">🎶</span>
+      <span>Listas</span>
+      <span class="mobile-tab-badge hidden" id="mobilePlaylistBadge">0</span>
+    </button>
+    <button class="mobile-tab-btn" data-view="news">
+      <span class="tab-ico">📰</span>
+      <span>Noticias</span>
     </button>
   </nav>
 
