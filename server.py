@@ -43,8 +43,10 @@ from pw_server.news import (
     fetch_news_article as _fetch_news_article_impl,
     fetch_news_tts_audio as _fetch_news_tts_audio_impl,
 )
+from pw_server.cloud_photos import resolve_web_link_media as _resolve_web_link_media
 from pw_server.remote import RemoteRoomRegistry
 from pw_server.remote_media import (
+    add_web_link_items as _add_web_link_items,
     cleanup_room_media_dir as _cleanup_remote_media_dir,
     delete_remote_media as _delete_remote_media,
     get_remote_media_entry as _get_remote_media_entry,
@@ -2779,7 +2781,6 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 "ok": True,
                 "authRequired": bool(ACCESS_CODE),
                 "authenticated": self._is_authorized(qs),
-                "googlePhotosClientId": os.environ.get("GOOGLE_PHOTOS_CLIENT_ID", "").strip(),
                 "lanOrigin": lan_origin,
             })
 
@@ -3381,61 +3382,39 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return self.send_json(500, {"error": str(e)})
 
-        if path == "/api/remote/media/google-fetch":
+        if path == "/api/remote/media/link":
             client_ip = self._get_client_ip()
-            if not _check_rate_limit("remote_gfetch", client_ip, max_requests=100, window_seconds=60):
-                return self.send_json(429, {"error": "Demasiadas descargas seguidas."})
+            if not _check_rate_limit("remote_media_link", client_ip, max_requests=40, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas peticiones seguidas. Espera un momento."})
             try:
                 body = self.read_json_body()
+                raw_url = str(body.get("url") or "").strip()
                 room_id = str(body.get("room") or self.headers.get("X-Remote-Room") or "").strip()
                 secret = str(body.get("secret") or self.headers.get("X-Remote-Secret") or "").strip()
                 room = _ensure_remote_room(room_id, secret, create=False)
                 if not room:
-                    return self.send_json(404, {"error": "Sala multimedia no conectada."})
-                target_u = str(body.get("url") or "").strip()
-                bearer = str(body.get("token") or "").strip()
-                parsed_u = urllib.parse.urlparse(target_u)
-                u_host = (parsed_u.hostname or "").lower()
-                if parsed_u.scheme != "https" or not (u_host == "googleusercontent.com" or u_host.endswith(".googleusercontent.com")):
-                    return self.send_json(400, {"error": "URL de Google Fotos no válida."})
-                if not is_safe_public_url(target_u) or not bearer or len(bearer) > 2048 or "\r" in bearer or "\n" in bearer:
-                    return self.send_json(400, {"error": "Petición de descarga inválida."})
-                req = urllib.request.Request(
-                    target_u,
-                    headers={
-                        "Authorization": f"Bearer {bearer}",
-                        "User-Agent": USER_AGENT,
-                    },
+                    return self.send_json(404, {"error": "Sala multimedia no conectada o caducada."})
+                resolved = _resolve_web_link_media(
+                    raw_url,
+                    http_fetch_fn=http_fetch,
+                    is_safe_url_fn=is_safe_public_url,
+                    cache_get_fn=cache_get,
+                    cache_set_fn=cache_set,
                 )
-                with urllib.request.urlopen(req, timeout=20, context=STRICT_SSL_CTX) as resp:
-                    final_u = resp.geturl() or target_u
-                    final_parsed = urllib.parse.urlparse(final_u)
-                    final_host = (final_parsed.hostname or "").lower()
-                    if final_parsed.scheme != "https" or not (
-                        final_host == "googleusercontent.com"
-                        or final_host.endswith(".googleusercontent.com")
-                        or final_host.endswith(".google.com")
-                    ) or not is_safe_public_url(final_u):
-                        return self.send_json(400, {"error": "Redirección de descarga no permitida."})
-                    ct = resp.headers.get("Content-Type", "application/octet-stream")
-                    data = resp.read(64 * 1024 * 1024 + 1)
-                if len(data) > 64 * 1024 * 1024:
-                    return self.send_json(400, {"error": "El archivo supera el límite de 64 MB."})
-                self.send_response(200)
-                self.send_cors_headers()
-                self.send_header("Content-Type", ct)
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "private, no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                self.wfile.write(data)
-                return
+                added_items = _add_web_link_items(room, room_id, resolved.get("items") or [])
+                return self.send_json(200, {
+                    "ok": True,
+                    "provider": resolved.get("provider") or "",
+                    "albumTitle": resolved.get("albumTitle") or "Enlace web",
+                    "count": len(added_items),
+                    "firstId": added_items[-1]["id"] if added_items else "",
+                })
             except PermissionError as e:
                 return self.send_json(403, {"error": str(e)})
             except ValueError as e:
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
-                return self.send_json(502, {"error": f"No se pudo descargar de Google Fotos: {e}"})
+                return self.send_json(502, {"error": f"No se pudo cargar el enlace: {e}"})
 
         if path == "/api/yt-prewarm":
             try:

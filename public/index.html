@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=24" />
+  <link rel="stylesheet" href="./styles.css?v=25" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -699,13 +699,15 @@
                 <span class="mobile-media-pin-pill" title="Comprueba que este código coincide en tu móvil">Código: <strong id="mobileMediaPinCode">----</strong></span>
               </div>
               <h3>Conecta tu móvil de forma privada y segura</h3>
-              <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con la cámara de tu móvil para elegir fotos y vídeos directamente de Apple Fotos o Google Fotos y reproducirlos aquí.</p>
+              <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con tu móvil para enviar fotos, vídeos o enlaces web directamente a esta pantalla.</p>
               <div class="mobile-media-connect-actions">
-                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">🍎 Apple Fotos</label>
+                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">📱 Elegir fotos y vídeos</label>
                 <input type="file" id="mobileMediaLocalInput" multiple accept="image/*,video/*" class="hidden" />
-                <button type="button" class="btn btn-secondary" id="mobileMediaGooglePhotosBtn">📸 Google Fotos</button>
               </div>
-              <div class="gphotos-config-box hidden" id="mobileMediaGPhotosNotice"></div>
+              <form id="mobileMediaLinkForm" class="mobile-media-album-form">
+                <input type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="mobileMediaLinkInput" class="input-search" placeholder="Pega enlace web (iCloud, Google Fotos o URL)..." required />
+                <button type="submit" class="btn btn-secondary">📺 Mostrar en pantalla</button>
+              </form>
             </div>
           </div>
 
@@ -1207,6 +1209,25 @@
     </div>
   </div>
 
+  <!-- MODAL VISOR DE ENLACES WEB EN PANTALLA -->
+  <div class="modal-backdrop hidden" id="mobileWebViewerModal">
+    <div class="modal-card mobile-photo-viewer-card">
+      <div class="modal-header">
+        <div style="min-width:0;">
+          <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="mobileWebViewerTitle">Enlace web</div>
+          <div style="font-size:0.76rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="mobileWebViewerUrlText"></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <a id="mobileWebViewerOpenLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none;padding:6px 12px;font-size:0.84rem;">↗️ Abrir en pestaña</a>
+          <button type="button" class="icon-btn" id="closeMobileWebBtn" aria-label="Cerrar enlace">✕</button>
+        </div>
+      </div>
+      <div class="mobile-photo-stage" style="background:#fff;">
+        <iframe id="mobileWebViewerFrame" src="about:blank" referrerpolicy="no-referrer" style="width:100%;height:70vh;border:0;border-radius:12px;"></iframe>
+      </div>
+    </div>
+  </div>
+
   <!-- OVERLAY MANDO A DISTANCIA EN EL MÓVIL -->
   <div class="remote-ctrl-overlay hidden" id="remoteControllerOverlay" role="dialog" aria-label="Mando a distancia PlayWeb">
     <div class="remote-ctrl-card">
@@ -1315,16 +1336,14 @@
           <span id="remoteMediaSecBadge">🔒 Conexión privada activa</span>
           <span>PIN: <strong id="remoteMediaPinCode">----</strong></span>
         </div>
-        <div class="mobile-media-picker-grid">
-          <label for="remoteMediaFileInput" class="btn btn-primary remote-media-pick-btn">
-            🍎 Apple Fotos
-          </label>
-          <button type="button" class="btn btn-secondary remote-media-pick-btn" id="remoteGooglePhotosBtn">
-            📸 Google Fotos
-          </button>
-        </div>
+        <label for="remoteMediaFileInput" class="btn btn-primary remote-media-pick-btn">
+          📱 Elegir fotos y vídeos del móvil
+        </label>
         <input type="file" id="remoteMediaFileInput" multiple accept="image/*,video/*" class="hidden" />
-        <div class="gphotos-config-box hidden" id="remoteGPhotosNotice" style="margin-top:8px;"></div>
+        <form id="remoteMediaLinkForm" class="mobile-media-album-form" style="margin-top:8px;">
+          <input type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="remoteMediaLinkInput" class="input-search" placeholder="Pega enlace web (iCloud, Google Fotos, URL)..." required />
+          <button type="submit" class="btn btn-secondary">📺 Mostrar</button>
+        </form>
         <div class="remote-media-upload-status hidden" id="remoteMediaUploadStatus"></div>
         <div class="remote-pad-actions" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px;">
           <button type="button" class="btn btn-secondary" id="remoteMediaPrevBtn" title="Foto anterior en pantalla">◀</button>
@@ -1357,6 +1376,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=35"></script>
+  <script type="module" src="./js/app.js?v=36"></script>
 </body>
 </html>

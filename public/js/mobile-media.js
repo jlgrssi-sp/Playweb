@@ -2,7 +2,6 @@ import { renderQrSvg } from "./mobile.js?v=3";
 import { playRadio, playVideo } from "./player.js?v=10";
 
 const E2EE_MAX_BYTES = 38 * 1024 * 1024; // 38 MB para cifrado cliente AES-GCM fluido en navegador móvil
-const GPHOTOS_PICKER_SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly";
 const RECENT_ROOMS_STORAGE_KEY = "playweb_remote_recent_rooms_v1";
 
 let ctx = null;
@@ -33,8 +32,8 @@ const els = {
   statusText: document.getElementById("mobileMediaStatusText"),
   quickRemoteBar: document.getElementById("mobileMediaQuickRemoteBar"),
   localInput: document.getElementById("mobileMediaLocalInput"),
-  gphotosBtn: document.getElementById("mobileMediaGooglePhotosBtn"),
-  gphotosNotice: document.getElementById("mobileMediaGPhotosNotice"),
+  linkForm: document.getElementById("mobileMediaLinkForm"),
+  linkInput: document.getElementById("mobileMediaLinkInput"),
   grid: document.getElementById("mobileMediaGrid"),
 
   photoModal: document.getElementById("mobilePhotoViewerModal"),
@@ -45,6 +44,13 @@ const els = {
   photoNextBtn: document.getElementById("mobilePhotoNextBtn"),
   photoSlideBtn: document.getElementById("mobilePhotoSlideshowBtn"),
   closePhotoBtn: document.getElementById("closeMobilePhotoBtn"),
+
+  webModal: document.getElementById("mobileWebViewerModal"),
+  webTitle: document.getElementById("mobileWebViewerTitle"),
+  webUrlText: document.getElementById("mobileWebViewerUrlText"),
+  webOpenLink: document.getElementById("mobileWebViewerOpenLink"),
+  webFrame: document.getElementById("mobileWebViewerFrame"),
+  closeWebBtn: document.getElementById("closeMobileWebBtn"),
 };
 
 function escHtml(s) {
@@ -58,7 +64,6 @@ function escHtml(s) {
 
 let cachedServerStatus = null;
 let serverStatusPromise = null;
-let gsiScriptLoadPromise = null;
 
 async function fetchServerAuthMeta() {
   if (cachedServerStatus !== null) return cachedServerStatus;
@@ -67,13 +72,12 @@ async function fetchServerAuthMeta() {
     .then((res) => (res.ok ? res.json() : {}))
     .then((data) => {
       cachedServerStatus = {
-        googlePhotosClientId: String(data?.googlePhotosClientId || "").trim(),
         lanOrigin: String(data?.lanOrigin || "").trim(),
       };
       return cachedServerStatus;
     })
     .catch(() => {
-      cachedServerStatus = { googlePhotosClientId: "", lanOrigin: "" };
+      cachedServerStatus = { lanOrigin: "" };
       return cachedServerStatus;
     });
   return serverStatusPromise;
@@ -93,23 +97,27 @@ export async function ensureLanOriginResolved() {
   return getEffectiveShareOrigin();
 }
 
-async function resolveGooglePhotosClientId() {
-  const meta = await fetchServerAuthMeta();
-  return meta.googlePhotosClientId || "";
-}
-
-function isAndroidDevice() {
-  return typeof navigator !== "undefined" && /\bAndroid\b/i.test(navigator.userAgent || "");
+function makePickedFileObject(blob, filename, mime) {
+  const safeName = String(filename || "archivo").trim() || "archivo";
+  const safeMime = String(mime || blob.type || "application/octet-stream");
+  try {
+    return new File([blob], safeName, { type: safeMime });
+  } catch (_) {
+    return {
+      name: safeName,
+      type: safeMime,
+      size: blob.size || 0,
+      arrayBuffer: () => blob.arrayBuffer(),
+      _blob: blob,
+    };
+  }
 }
 
 async function maybeConvertHeicToJpeg(file) {
   if (!file) return file;
   const mime = String(file.type || "").toLowerCase();
   const name = String(file.name || "");
-  const isHeic =
-    mime === "image/heic" ||
-    mime === "image/heif" ||
-    /\.(heic|heif)$/i.test(name);
+  const isHeic = mime === "image/heic" || mime === "image/heif" || /\.(heic|heif)$/i.test(name);
   if (!isHeic || typeof document === "undefined") return file;
 
   const srcBlob = file._blob || file;
@@ -164,123 +172,6 @@ async function maybeConvertHeicToJpeg(file) {
   }
 }
 
-function loadGoogleGsiClient() {
-  if (window.google?.accounts?.oauth2?.initTokenClient) {
-    return Promise.resolve();
-  }
-  if (gsiScriptLoadPromise) return gsiScriptLoadPromise;
-  gsiScriptLoadPromise = new Promise((resolve, reject) => {
-    const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
-    if (existing) {
-      if (window.google?.accounts?.oauth2?.initTokenClient) {
-        resolve();
-        return;
-      }
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => {
-        gsiScriptLoadPromise = null;
-        reject(new Error("No se pudo cargar Google Identity Services"));
-      }, { once: true });
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      gsiScriptLoadPromise = null;
-      reject(new Error("No se pudo cargar Google Identity Services"));
-    };
-    document.head.appendChild(script);
-  });
-  return gsiScriptLoadPromise;
-}
-
-function requestGooglePhotosToken(clientId) {
-  return new Promise((resolve, reject) => {
-    if (!window.google?.accounts?.oauth2?.initTokenClient) {
-      reject(new Error("Google OAuth aún no está listo; pulsa de nuevo"));
-      return;
-    }
-    let settled = false;
-    const timeoutId = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error("Tiempo agotado al iniciar sesión con Google"));
-    }, 90000);
-
-    try {
-      const tokenClient = window.google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: GPHOTOS_PICKER_SCOPE,
-        callback: (resp) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeoutId);
-          if (resp?.error) {
-            reject(new Error(resp.error_description || resp.error));
-            return;
-          }
-          if (!resp?.access_token) {
-            reject(new Error("Google no devolvió token de acceso"));
-            return;
-          }
-          resolve(resp.access_token);
-        },
-        error_callback: (err) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeoutId);
-          const typ = err?.type || "";
-          if (typ === "popup_failed_to_open") {
-            reject(new Error("El navegador bloqueó la ventana de Google; permite ventanas emergentes y reintenta"));
-          } else if (typ === "popup_closed") {
-            reject(new Error("Inicio de sesión con Google cancelado"));
-          } else {
-            reject(new Error(err?.message || "No se pudo autorizar Google Fotos"));
-          }
-        },
-      });
-      tokenClient.requestAccessToken({ prompt: "" });
-    } catch (err) {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timeoutId);
-        reject(err);
-      }
-    }
-  });
-}
-
-function makePickedFileObject(blob, filename, mime) {
-  const safeName = String(filename || "google_foto").trim() || "google_foto";
-  const safeMime = String(mime || blob.type || "application/octet-stream");
-  try {
-    return new File([blob], safeName, { type: safeMime });
-  } catch (_) {
-    return {
-      name: safeName,
-      type: safeMime,
-      size: blob.size || 0,
-      arrayBuffer: () => blob.arrayBuffer(),
-      _blob: blob,
-    };
-  }
-}
-
-function parsePollIntervalMs(pollInterval) {
-  if (typeof pollInterval === "number" && Number.isFinite(pollInterval)) {
-    return Math.min(4000, Math.max(1500, pollInterval));
-  }
-  const match = String(pollInterval || "").match(/^([0-9]+(?:\.[0-9]+)?)s$/i);
-  if (match) {
-    const ms = Math.round(parseFloat(match[1]) * 1000);
-    return Math.min(4000, Math.max(1500, ms));
-  }
-  return 2000;
-}
-
 async function ensureRoomRegistered(creds) {
   if (!creds?.room || !creds?.secret) return;
   await fetch("/api/remote/state", {
@@ -290,261 +181,24 @@ async function ensureRoomRegistered(creds) {
   }).catch(() => {});
 }
 
-async function pickFromGooglePhotos({ clientId, getCreds, onStatus, onManualOpenLink }) {
-  await loadGoogleGsiClient();
-  onStatus?.("🔐 Autorizando acceso a tu cuenta de Google Fotos...");
-  const accessToken = await requestGooglePhotosToken(clientId);
-
-  onStatus?.("📸 Abriendo selector privado de Google Fotos...");
-  const sessionRes = await fetch("https://photospicker.googleapis.com/v1/sessions", {
+async function sendWebLinkToRoom(creds, rawUrl) {
+  if (!creds?.room || !creds?.secret) {
+    throw new Error("No hay ninguna pantalla conectada");
+  }
+  const res = await fetch("/api/remote/media/link", {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: "{}",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      room: creds.room,
+      secret: creds.secret,
+      url: String(rawUrl || "").trim(),
+    }),
   });
-  const sessionData = await sessionRes.json().catch(() => ({}));
-  if (!sessionRes.ok || !sessionData.id || !sessionData.pickerUri) {
-    throw new Error(sessionData?.error?.message || "No se pudo abrir la sesión de Google Fotos");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Error HTTP ${res.status}`);
   }
-
-  const sessionId = sessionData.id;
-  const pickerUrl = `${String(sessionData.pickerUri).replace(/\/+$/, "")}/autoclose`;
-  const pollMs = parsePollIntervalMs(sessionData.pollingConfig?.pollInterval);
-
-  let pickerWin = null;
-  try {
-    pickerWin = window.open(pickerUrl, "playweb_gphotos_picker");
-  } catch (_) {}
-
-  if (!pickerWin || pickerWin.closed) {
-    onManualOpenLink?.(pickerUrl);
-  } else {
-    onStatus?.("⏳ Elige tus fotos y vídeos en la ventana de Google Fotos y pulsa Listo...");
-  }
-
-  try {
-    const deadline = Date.now() + 180000;
-    let mediaItemsSet = false;
-    while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, pollMs));
-      const pollRes = await fetch(
-        `https://photospicker.googleapis.com/v1/sessions/${encodeURIComponent(sessionId)}`,
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          cache: "no-store",
-        }
-      );
-      if (pollRes.ok) {
-        const pollJson = await pollRes.json().catch(() => ({}));
-        if (pollJson.mediaItemsSet) {
-          mediaItemsSet = true;
-          break;
-        }
-      }
-      if (pickerWin && pickerWin.closed) {
-        // Comprobación final tras cerrarse la ventana
-        const finalRes = await fetch(
-          `https://photospicker.googleapis.com/v1/sessions/${encodeURIComponent(sessionId)}`,
-          {
-            headers: { Authorization: `Bearer ${accessToken}` },
-            cache: "no-store",
-          }
-        ).catch(() => null);
-        if (finalRes?.ok) {
-          const finalJson = await finalRes.json().catch(() => ({}));
-          if (finalJson.mediaItemsSet) {
-            mediaItemsSet = true;
-          }
-        }
-        break;
-      }
-    }
-
-    if (!mediaItemsSet) {
-      throw new Error("No se completó la selección en Google Fotos");
-    }
-
-    const pickedMeta = [];
-    let pageToken = "";
-    do {
-      const qs = new URLSearchParams({
-        sessionId,
-        pageSize: "50",
-        ...(pageToken ? { pageToken } : {}),
-      });
-      const listRes = await fetch(`https://photospicker.googleapis.com/v1/mediaItems?${qs.toString()}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        cache: "no-store",
-      });
-      const listData = await listRes.json().catch(() => ({}));
-      if (!listRes.ok) {
-        throw new Error(listData?.error?.message || "Error al leer los elementos elegidos");
-      }
-      for (const item of listData.mediaItems || []) {
-        if (pickedMeta.length >= 50) break;
-        pickedMeta.push(item);
-      }
-      pageToken = pickedMeta.length < 50 ? String(listData.nextPageToken || "") : "";
-    } while (pageToken);
-
-    if (!pickedMeta.length) {
-      throw new Error("No se seleccionó ninguna foto o vídeo");
-    }
-
-    const creds = getCreds?.();
-    if (creds) {
-      await ensureRoomRegistered(creds);
-    }
-
-    const files = [];
-    for (let i = 0; i < pickedMeta.length; i += 1) {
-      const item = pickedMeta[i];
-      const mf = item.mediaFile || {};
-      const baseUrl = String(mf.baseUrl || "").trim();
-      if (!baseUrl) continue;
-      const isVideo =
-        String(item.type || "").toUpperCase() === "VIDEO" ||
-        String(mf.mimeType || "").toLowerCase().startsWith("video/");
-      const downloadUrl = `${baseUrl}${isVideo ? "=dv" : "=d"}`;
-      const defaultName = `google_${i + 1}.${isVideo ? "mp4" : "jpg"}`;
-      const filename = String(mf.filename || defaultName).trim() || defaultName;
-      const fallbackMime = isVideo ? "video/mp4" : "image/jpeg";
-      const expectedMime = String(mf.mimeType || fallbackMime);
-
-      onStatus?.(`📥 Descargando de Google Fotos (${i + 1}/${pickedMeta.length}): ${filename}...`);
-
-      let blob = null;
-      if (creds?.room && creds?.secret) {
-        const proxyRes = await fetch("/api/remote/media/google-fetch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            room: creds.room,
-            secret: creds.secret,
-            url: downloadUrl,
-            token: accessToken,
-          }),
-        });
-        if (!proxyRes.ok) {
-          const errJson = await proxyRes.json().catch(() => ({}));
-          throw new Error(errJson.error || `Error descargando ${filename} (HTTP ${proxyRes.status})`);
-        }
-        blob = await proxyRes.blob();
-      } else {
-        const directRes = await fetch(downloadUrl, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        if (!directRes.ok) {
-          throw new Error(`Error descargando ${filename} (HTTP ${directRes.status})`);
-        }
-        blob = await directRes.blob();
-      }
-
-      files.push(makePickedFileObject(blob, filename, blob.type || expectedMime));
-    }
-    return files;
-  } finally {
-    fetch(`https://photospicker.googleapis.com/v1/sessions/${encodeURIComponent(sessionId)}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }).catch(() => {});
-  }
-}
-
-function setupGooglePhotosButton({
-  buttonEl,
-  noticeBoxEl,
-  nativeInputEl,
-  statusEl,
-  getCreds,
-  onPickedFiles,
-  toast,
-}) {
-  if (!buttonEl) return;
-
-  // Precarga silenciosa del SDK de Google solo si el servidor ya tiene GOOGLE_PHOTOS_CLIENT_ID configurado
-  resolveGooglePhotosClientId().then((cid) => {
-    if (cid && window.isSecureContext !== false) {
-      loadGoogleGsiClient().catch(() => {});
-    }
-  });
-
-  function setStatusHtml(text, pickerLinkUrl = "") {
-    if (!statusEl) return;
-    statusEl.classList.remove("hidden");
-    if (pickerLinkUrl) {
-      statusEl.innerHTML = `${escHtml(text)} <a href="${escHtml(pickerLinkUrl)}" target="_blank" rel="noopener noreferrer" class="btn-mini" style="display:inline-flex;margin-left:6px;text-decoration:none;">📸 Abrir Google Fotos</a>`;
-    } else {
-      statusEl.textContent = text;
-    }
-  }
-
-  function clearStatus() {
-    if (!statusEl) return;
-    statusEl.textContent = "";
-    statusEl.classList.add("hidden");
-  }
-
-  async function launchPicker() {
-    if (noticeBoxEl) noticeBoxEl.classList.add("hidden");
-    const clientId = await resolveGooglePhotosClientId();
-
-    if (clientId && window.isSecureContext !== false) {
-      const origLabel = buttonEl.textContent;
-      buttonEl.disabled = true;
-      buttonEl.textContent = "⏳ Google Fotos...";
-      try {
-        const files = await pickFromGooglePhotos({
-          clientId,
-          getCreds,
-          onStatus: (msg) => setStatusHtml(msg),
-          onManualOpenLink: (url) =>
-            setStatusHtml("Pulsa para elegir en tu cuenta de Google Fotos:", url),
-        });
-        clearStatus();
-        if (files.length) {
-          await onPickedFiles(files);
-        }
-        return;
-      } catch (err) {
-        clearStatus();
-        toast?.(String(err?.message || "No se pudo abrir el selector de Google Fotos"));
-        return;
-      } finally {
-        buttonEl.disabled = false;
-        buttonEl.textContent = origLabel;
-      }
-    }
-
-    // En Android, el selector nativo del sistema abre Google Fotos directamente sin enlaces ni OAuth
-    if (isAndroidDevice() && nativeInputEl) {
-      nativeInputEl.click();
-      return;
-    }
-
-    // En iOS / web sin OAuth en servidor o sin HTTPS: explicar claramente qué falta
-    if (noticeBoxEl) {
-      const insecure = window.isSecureContext === false;
-      noticeBoxEl.innerHTML = insecure
-        ? `<div class="gphotos-guide-steps"><span>🔒 Para abrir tu cuenta de <strong>Google Fotos</strong> en iPhone/Web hace falta abrir PlayWeb por <strong>HTTPS</strong> con <code>GOOGLE_PHOTOS_CLIENT_ID</code> activado en el servidor.</span><span>💡 Mientras tanto, en <strong>🍎 Apple Fotos</strong> puedes elegir al instante tus fotos y vídeos del móvil sin enlaces.</span></div>`
-        : `<div class="gphotos-guide-steps"><span>☁️ El acceso directo a tu cuenta de <strong>Google Fotos</strong> en iPhone/Web requiere activar <code>GOOGLE_PHOTOS_CLIENT_ID</code> en el servidor de PlayWeb.</span><span>💡 Desde un móvil Android ya funciona directamente, o usa <strong>🍎 Apple Fotos</strong> en iPhone para elegir fotos y vídeos sin enlaces.</span></div>`;
-      noticeBoxEl.classList.remove("hidden");
-    } else {
-      toast?.("Usa 🍎 Apple Fotos o abre desde Android para elegir Google Fotos directamente");
-    }
-  }
-
-  buttonEl.addEventListener("click", () => {
-    const knownClientId = cachedServerStatus?.googlePhotosClientId || "";
-    if ((!knownClientId || window.isSecureContext === false) && isAndroidDevice() && nativeInputEl) {
-      if (noticeBoxEl) noticeBoxEl.classList.add("hidden");
-      nativeInputEl.click();
-      return;
-    }
-    launchPicker();
-  });
+  return data;
 }
 
 function hasWebCrypto() {
@@ -642,6 +296,7 @@ function inferKindFromMime(mime, name = "") {
 
 function formatFileSize(bytes) {
   const n = Number(bytes || 0);
+  if (!n) return "Web";
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
@@ -690,7 +345,7 @@ function renderQuickRemoteSendBar() {
     )
     .join("");
   bar.innerHTML = `
-    <div style="font-size:0.86rem;font-weight:700;">📺 ¿Quieres enviar fotos o vídeos desde este móvil a tu pantalla?</div>
+    <div style="font-size:0.86rem;font-weight:700;">📺 Pantalla conectada recientemente:</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;">${btns}</div>
   `;
   bar.classList.remove("hidden");
@@ -761,7 +416,9 @@ async function ensureDecryptedItemBlobUrl(item) {
   const packed = new Uint8Array(await res.arrayBuffer());
   const plainBuf = await decryptBufferAesGcm(packed, aesKey);
   const metaResolved = await resolveEncryptedItemMeta(item, aesKey);
-  const mime = metaResolved.mime || (metaResolved.kind === "photo" ? "image/jpeg" : metaResolved.kind === "video" ? "video/mp4" : "audio/mpeg");
+  const mime =
+    metaResolved.mime ||
+    (metaResolved.kind === "photo" ? "image/jpeg" : metaResolved.kind === "video" ? "video/mp4" : "audio/mpeg");
   const blobUrl = URL.createObjectURL(new Blob([plainBuf], { type: mime }));
   blobUrlCache.set(item.id, blobUrl);
   return blobUrl;
@@ -770,7 +427,7 @@ async function ensureDecryptedItemBlobUrl(item) {
 function getAllVisibleItems() {
   const combined = [...localItems, ...remoteItems];
   if (currentFilter === "all") return combined;
-  return combined.filter((it) => it.kind === currentFilter);
+  return combined.filter((it) => it.kind === currentFilter || (currentFilter === "photo" && it.kind === "web"));
 }
 
 function stopSlideshow() {
@@ -790,8 +447,24 @@ function closePhotoLightbox() {
   lightboxIdx = -1;
 }
 
+function closeWebViewerModal() {
+  if (els.webModal) els.webModal.classList.add("hidden");
+  if (els.webFrame) els.webFrame.src = "about:blank";
+}
+
+function openWebViewerModal(item) {
+  closePhotoLightbox();
+  if (!els.webModal || !item?.url) return;
+  if (els.webTitle) els.webTitle.textContent = item.name || "Enlace web";
+  if (els.webUrlText) els.webUrlText.textContent = item.url;
+  if (els.webOpenLink) els.webOpenLink.href = item.url;
+  if (els.webFrame) els.webFrame.src = item.url;
+  els.webModal.classList.remove("hidden");
+}
+
 async function showPhotoAtIndex(idx) {
   if (!lightboxList.length) return;
+  closeWebViewerModal();
   const wrapped = ((idx % lightboxList.length) + lightboxList.length) % lightboxList.length;
   lightboxIdx = wrapped;
   const item = lightboxList[wrapped];
@@ -840,6 +513,12 @@ async function openMediaItem(item) {
     openPhotoLightbox(item);
     return;
   }
+  if (item.kind === "web") {
+    openWebViewerModal(item);
+    return;
+  }
+  closePhotoLightbox();
+  closeWebViewerModal();
   try {
     const playUrl = await ensureDecryptedItemBlobUrl(item);
     if (item.kind === "video") {
@@ -875,14 +554,14 @@ async function renderMobileMediaGrid() {
   if (els.statusText) {
     els.statusText.textContent =
       remoteItems.length > 0
-        ? `🟢 Móvil conectado · ${remoteItems.length} archivo${remoteItems.length === 1 ? "" : "s"} recibido${remoteItems.length === 1 ? "" : "s"} en sesión privada.`
-        : "Escanea este código QR con la cámara de tu móvil para compartir sus fotos, vídeos y música directamente con esta pantalla.";
+        ? `🟢 Sesión activa · ${remoteItems.length} elemento${remoteItems.length === 1 ? "" : "s"} recibido${remoteItems.length === 1 ? "" : "s"}.`
+        : "Escanea este código QR con tu móvil para enviar fotos, vídeos o enlaces web directamente a esta pantalla.";
   }
 
   if (!items.length) {
     els.grid.innerHTML = `<div class="empty-state">${
       totalCount === 0
-        ? "Todavía no hay fotos, vídeos ni audios cargados. Escanea el QR con tu móvil o pulsa «Cargar archivos de este dispositivo»."
+        ? "Todavía no hay fotos, vídeos ni enlaces cargados. Escanea el QR con tu móvil, elige archivos o pega un enlace web arriba."
         : "No hay elementos en esta categoría."
     }</div>`;
     return;
@@ -890,10 +569,13 @@ async function renderMobileMediaGrid() {
 
   els.grid.innerHTML = items
     .map((item) => {
-      const icon = item.kind === "photo" ? "📷" : item.kind === "video" ? "🎬" : "🎵";
-      const badge = item.kind === "photo" ? "Foto" : item.kind === "video" ? "Vídeo" : "Audio";
+      const icon =
+        item.kind === "photo" ? "📷" : item.kind === "video" ? "🎬" : item.kind === "web" ? "🌐" : "🎵";
+      const badge =
+        item.kind === "photo" ? "Foto" : item.kind === "video" ? "Vídeo" : item.kind === "web" ? "Web" : "Audio";
       const secTag = item.encrypted ? "🛡️ E2EE" : item.isLocal ? "💻 Local" : "🔒 Privado";
-      const actionLabel = item.kind === "photo" ? "👁️ Ver" : item.kind === "video" ? "▶ Reproducir" : "🎧 Escuchar";
+      const actionLabel =
+        item.kind === "photo" ? "👁️ Ver" : item.kind === "video" ? "▶ Reproducir" : item.kind === "web" ? "🌐 Mostrar" : "🎧 Escuchar";
       const thumbMarkup =
         item.kind === "photo" && !item.encrypted && (item.thumb || item.localUrl || item.url)
           ? `<img src="${ctx.escapeHtml(item.thumb || item.localUrl || item.url)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
@@ -913,7 +595,7 @@ async function renderMobileMediaGrid() {
             <span class="news-source-pill">${secTag}</span>
             <span>${formatFileSize(item.size)}</span>
           </div>
-          <div class="news-card-title">${ctx.escapeHtml(item.name || "Archivo multimedia")}</div>
+          <div class="news-card-title">${ctx.escapeHtml(item.name || "Elemento multimedia")}</div>
           <div class="news-card-actions">
             <button type="button" class="btn-mini primary" data-mm-open="${ctx.escapeHtml(item.id)}">${actionLabel}</button>
             <button type="button" class="btn-mini" data-mm-del="${ctx.escapeHtml(item.id)}" title="Quitar">🗑️</button>
@@ -923,7 +605,6 @@ async function renderMobileMediaGrid() {
     })
     .join("");
 
-  // Descifrar miniaturas de fotos E2EE en segundo plano para mostrar previsualización nítida
   for (const item of items) {
     if (item.kind === "photo" && item.encrypted && !blobUrlCache.has(item.id)) {
       ensureDecryptedItemBlobUrl(item)
@@ -970,7 +651,7 @@ export async function refreshRemoteMediaList() {
 export async function handleMobileMediaCommand(action, value) {
   if (action === "media_added") {
     await refreshRemoteMediaList();
-    ctx?.toast("📱 Nuevo archivo recibido en Multimedia del Móvil");
+    ctx?.toast("📱 Nuevo elemento recibido en Móvil");
     return true;
   }
   if (action === "media_deleted") {
@@ -982,6 +663,7 @@ export async function handleMobileMediaCommand(action, value) {
     clearAllBlobCaches();
     remoteItems = [];
     closePhotoLightbox();
+    closeWebViewerModal();
     await renderMobileMediaGrid();
     return true;
   }
@@ -1093,6 +775,7 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     localItems = [];
     remoteItems = [];
     closePhotoLightbox();
+    closeWebViewerModal();
     if (creds) {
       try {
         await fetch("/api/remote/media/delete", {
@@ -1103,7 +786,7 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
       } catch (_) {}
     }
     renderMobileMediaGrid();
-    ctx?.toast("Sesión multimedia cerrada y archivos borrados");
+    ctx?.toast("Sesión cerrada y contenido borrado");
   });
 
   async function addLocalFilesToGallery(files) {
@@ -1133,17 +816,33 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     addLocalFilesToGallery(files);
   });
 
-  setupGooglePhotosButton({
-    buttonEl: els.gphotosBtn,
-    noticeBoxEl: els.gphotosNotice,
-    nativeInputEl: els.localInput,
-    statusEl: els.statusText,
-    getCreds: () => activeHostCreds || remoteProvider?.getHostCreds(),
-    onPickedFiles: async (files) => {
-      await addLocalFilesToGallery(files);
-      ctx?.toast(`📸 ${files.length} archivo${files.length === 1 ? "" : "s"} de Google Fotos añadidos`);
-    },
-    toast: (msg) => ctx?.toast(msg),
+  els.linkForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rawUrl = (els.linkInput?.value || "").trim();
+    if (!rawUrl) return;
+    const creds = activeHostCreds || remoteProvider?.getHostCreds();
+    if (!creds) return;
+    const submitBtn = els.linkForm.querySelector("button[type='submit']");
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Cargando...";
+    }
+    try {
+      await ensureRoomRegistered(creds);
+      const data = await sendWebLinkToRoom(creds, rawUrl);
+      if (els.linkInput) els.linkInput.value = "";
+      await refreshRemoteMediaList();
+      const target = remoteItems.find((it) => it.id === data.firstId) || remoteItems[0];
+      if (target) await openMediaItem(target);
+      ctx?.toast(`🌐 ${data.albumTitle || "Enlace"}: ${data.count || 0} elemento(s) listos`);
+    } catch (err) {
+      ctx?.toast(err.message || "No se pudo cargar el enlace");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "📺 Mostrar en pantalla";
+      }
+    }
   });
 
   els.grid?.addEventListener("click", async (e) => {
@@ -1186,7 +885,11 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     if (e.target === els.photoModal) closePhotoLightbox();
   });
 
-  // Deslizar con el dedo (swipe) izquierda/derecha para pasar fotos
+  els.closeWebBtn?.addEventListener("click", closeWebViewerModal);
+  els.webModal?.addEventListener("click", (e) => {
+    if (e.target === els.webModal) closeWebViewerModal();
+  });
+
   let swipeStartX = 0;
   let swipeTracking = false;
   els.photoImg?.addEventListener("pointerdown", (e) => {
@@ -1204,6 +907,10 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
   els.photoImg?.addEventListener("pointercancel", () => { swipeTracking = false; });
 
   document.addEventListener("keydown", (e) => {
+    if (els.webModal && !els.webModal.classList.contains("hidden") && e.key === "Escape") {
+      closeWebViewerModal();
+      return;
+    }
     if (!els.photoModal || els.photoModal.classList.contains("hidden")) return;
     if (e.key === "Escape") closePhotoLightbox();
     else if (e.key === "ArrowLeft") showPhotoAtIndex(lightboxIdx - 1);
@@ -1216,8 +923,8 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   const secBadge = document.getElementById("remoteMediaSecBadge");
   const pinCode = document.getElementById("remoteMediaPinCode");
   const fileInput = document.getElementById("remoteMediaFileInput");
-  const gphotosBtn = document.getElementById("remoteGooglePhotosBtn");
-  const gphotosNotice = document.getElementById("remoteGPhotosNotice");
+  const linkForm = document.getElementById("remoteMediaLinkForm");
+  const linkInput = document.getElementById("remoteMediaLinkInput");
   const uploadStatus = document.getElementById("remoteMediaUploadStatus");
   const sentList = document.getElementById("remoteMediaSentList");
   const prevBtn = document.getElementById("remoteMediaPrevBtn");
@@ -1244,18 +951,19 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   function renderSentList() {
     if (!sentList) return;
     if (!sentItems.length) {
-      sentList.innerHTML = `<div class="subtitle" style="text-align:center;padding:12px;">Elige fotos, vídeos o canciones de tu móvil para mostrarlas en la pantalla conectada.</div>`;
+      sentList.innerHTML = `<div class="subtitle" style="text-align:center;padding:12px;">Elige fotos o vídeos del móvil, o pega un enlace web arriba para mostrarlo en la pantalla.</div>`;
       return;
     }
     sentList.innerHTML = sentItems
       .map((it) => {
-        const icon = it.kind === "photo" ? "📷" : it.kind === "video" ? "🎬" : "🎵";
+        const icon =
+          it.kind === "photo" ? "📷" : it.kind === "video" ? "🎬" : it.kind === "web" ? "🌐" : "🎵";
         return `
           <div class="remote-media-sent-row" data-rm-show="${it.id}">
             <span class="remote-media-sent-ico">${icon}</span>
             <div style="min-width:0;flex:1;">
               <div style="font-weight:600;font-size:0.86rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.name)}</div>
-              <div style="font-size:0.74rem;color:var(--text-muted);">${it.encrypted ? "🛡️ E2EE · " : ""}${formatFileSize(it.size)} · Toca para proyectar</div>
+              <div style="font-size:0.74rem;color:var(--text-muted);">${it.encrypted ? "🛡️ E2EE · " : ""}${formatFileSize(it.size)} · Toca para mostrar</div>
             </div>
             <button type="button" class="btn-mini" data-rm-del="${it.id}" title="Eliminar">🗑️</button>
           </div>
@@ -1370,16 +1078,31 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
     await uploadFilesToPairedScreen(files);
   });
 
-  setupGooglePhotosButton({
-    buttonEl: gphotosBtn,
-    noticeBoxEl: gphotosNotice,
-    nativeInputEl: fileInput,
-    statusEl: uploadStatus,
-    getCreds: () => getCtrlCreds?.(),
-    onPickedFiles: async (files) => {
-      await uploadFilesToPairedScreen(files);
-    },
-    toast,
+  linkForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rawUrl = (linkInput?.value || "").trim();
+    if (!rawUrl) return;
+    const creds = getCtrlCreds?.();
+    if (!creds) {
+      toast?.("No hay ninguna pantalla conectada");
+      return;
+    }
+    if (uploadStatus) {
+      uploadStatus.classList.remove("hidden");
+      uploadStatus.textContent = "🌐 Cargando enlace web en la pantalla...";
+    }
+    try {
+      const data = await sendWebLinkToRoom(creds, rawUrl);
+      if (linkInput) linkInput.value = "";
+      await refreshSentList();
+      const showId = data.firstId || sentItems[0]?.id;
+      if (showId) sendCmd?.("media_show", showId);
+      toast?.(`🌐 ${data.albumTitle || "Enlace"} enviado a la pantalla (${data.count || 0})`);
+    } catch (err) {
+      toast?.(err.message || "No se pudo abrir ese enlace");
+    } finally {
+      if (uploadStatus) uploadStatus.classList.add("hidden");
+    }
   });
 
   sentList?.addEventListener("click", async (e) => {

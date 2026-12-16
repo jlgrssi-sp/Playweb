@@ -232,6 +232,21 @@ def save_remote_media_file(
 
 
 def serialize_media_item(entry, room_id, secret):
+    if entry.get("isWebLink"):
+        return {
+            "id": entry["id"],
+            "name": entry["name"],
+            "kind": entry["kind"],
+            "mime": entry.get("mime") or "image/jpeg",
+            "size": int(entry.get("size") or 0),
+            "encrypted": False,
+            "isWebLink": True,
+            "provider": entry.get("provider") or "",
+            "thumb": entry.get("thumb") or "",
+            "createdAt": entry.get("createdAt") or int(time.time()),
+            "url": entry.get("url") or "",
+            **({"options": entry["options"]} if entry.get("options") else {}),
+        }
     tok = make_media_file_token(room_id, secret, entry["id"])
     url = (
         f"/api/remote/media/file?room={urllib.parse.quote(room_id)}"
@@ -249,6 +264,69 @@ def serialize_media_item(entry, room_id, secret):
         "createdAt": entry["createdAt"],
         "url": url,
     }
+
+
+def add_web_link_items(room, room_id, items_list):
+    now = int(time.time())
+    cond = room["cond"]
+    added_items = []
+    with cond:
+        media_list = room.setdefault("media", [])
+        existing_ids = {m["id"] for m in media_list}
+        for raw in items_list[:120]:
+            if not isinstance(raw, dict):
+                continue
+            iid = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw.get("id") or ""))[:48]
+            url = str(raw.get("url") or "").strip()
+            if not iid or not url.startswith(("https://", "http://")):
+                continue
+            if iid in existing_ids:
+                # Mover al final para que quede seleccionado como el más reciente al volver a enviarlo
+                media_list = [m for m in media_list if m["id"] != iid]
+                room["media"] = media_list
+            existing_ids.add(iid)
+            clean_opts = []
+            for opt in (raw.get("options") or [])[:6]:
+                if isinstance(opt, dict) and str(opt.get("url") or "").startswith(("https://", "http://")):
+                    clean_opts.append({
+                        "url": str(opt["url"]),
+                        "format": str(opt.get("format") or "mp4")[:16],
+                        "label": str(opt.get("label") or "Vídeo")[:40],
+                    })
+            raw_kind = str(raw.get("kind") or "photo")
+            safe_kind = raw_kind if raw_kind in ("photo", "video", "web") else "web"
+            entry = {
+                "id": iid,
+                "name": str(raw.get("name") or "Enlace web")[:120],
+                "kind": safe_kind,
+                "mime": str(raw.get("mime") or ("text/html" if safe_kind == "web" else "image/jpeg"))[:48],
+                "size": int(raw.get("size") or 0),
+                "encrypted": False,
+                "isWebLink": True,
+                "provider": str(raw.get("provider") or "")[:32],
+                "thumb": str(raw.get("thumb") or ""),
+                "url": url,
+                **({"options": clean_opts} if clean_opts else {}),
+                "createdAt": now,
+                "path": "",
+            }
+            media_list.append(entry)
+            added_items.append(serialize_media_item(entry, room_id, room["secret"]))
+        while len(media_list) > 160:
+            old = media_list.pop(0)
+            old_path = old.get("path")
+            if old_path and os.path.exists(old_path):
+                try:
+                    os.remove(old_path)
+                except Exception:
+                    pass
+        room["seq"] += 1
+        room["commands"].append({"seq": room["seq"], "action": "media_added", "value": "", "ts": now})
+        if len(room["commands"]) > 100:
+            room["commands"] = room["commands"][-100:]
+        room["updatedAt"] = time.time()
+        cond.notify_all()
+    return added_items
 
 
 def list_remote_media(room, room_id):
