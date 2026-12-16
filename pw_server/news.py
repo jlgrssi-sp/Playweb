@@ -3,6 +3,7 @@ import calendar
 import email.utils
 import hashlib
 import html
+import http.cookiejar
 import json
 import re
 import ssl
@@ -86,6 +87,7 @@ _CATEGORY_FEED_CONFIG = {
             ("ABC", "https://www.abc.es/rss/2.0/ultima-hora/"),
             ("20Minutos", "https://www.20minutos.es/rss/"),
             ("elDiario.es", "https://www.eldiario.es/rss/"),
+            ("Público", "https://www.publico.es/rss/"),
         ],
         "gnews_query": "actualidad España noticias",
         "yt_query": {
@@ -113,6 +115,8 @@ _CATEGORY_FEED_CONFIG = {
     "internacional": {
         "rss": [
             ("BBC Mundo", "https://feeds.bbci.co.uk/mundo/rss.xml"),
+            ("RTVE Internacional", "https://api2.rtve.es/rss/temas_internacional.xml"),
+            ("Euronews", "https://es.euronews.com/rss"),
             ("El País Internacional", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada"),
             ("El Mundo Internacional", "https://e00-elmundo.uecdn.es/elmundo/rss/internacional.xml"),
             ("ABC Internacional", "https://www.abc.es/rss/2.0/internacional/"),
@@ -127,6 +131,7 @@ _CATEGORY_FEED_CONFIG = {
     },
     "deportes": {
         "rss": [
+            ("RTVE Deportes", "https://api2.rtve.es/rss/temas_deportes.xml"),
             ("Marca", "https://e00-marca.uecdn.es/rss/portada.xml"),
             ("AS", "https://feeds.as.com/mrss-s/pages/as/site/as.com/portada"),
             ("ABC Deportes", "https://www.abc.es/rss/2.0/deportes/"),
@@ -155,6 +160,7 @@ _CATEGORY_FEED_CONFIG = {
     },
     "economia": {
         "rss": [
+            ("RTVE Economía", "https://api2.rtve.es/rss/temas_economia.xml"),
             ("Cinco Días", "https://feeds.elpais.com/mrss-s/pages/ep/site/cincodias.elpais.com/portada"),
             ("Expansión", "https://e00-expansion.uecdn.es/rss/portada.xml"),
             ("El Mundo Economía", "https://e00-elmundo.uecdn.es/elmundo/rss/economia.xml"),
@@ -170,6 +176,7 @@ _CATEGORY_FEED_CONFIG = {
     },
     "entretenimiento": {
         "rss": [
+            ("RTVE Cultura", "https://api2.rtve.es/rss/temas_cultura.xml"),
             ("El País Cultura", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/cultura/portada"),
             ("El Mundo Cultura", "https://e00-elmundo.uecdn.es/elmundo/rss/cultura.xml"),
             ("20Minutos Cultura", "https://www.20minutos.es/rss/artes/"),
@@ -527,6 +534,11 @@ def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_aud
             decoded_fast = _decode_google_news_base64(link)
             if decoded_fast:
                 link = decoded_fast
+        elif link and "bing.com/news/apiclick" in link:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
+            raw_u = (qs.get("url") or [""])[0].strip()
+            if raw_u.startswith(("http://", "https://")):
+                link = raw_u
 
         items.append({
             "id": _make_item_id(media_type, title, link or audio_url),
@@ -563,6 +575,10 @@ def _google_news_rss_url(query_text, period):
     return f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=es&gl=ES&ceid=ES:es"
 
 
+def _bing_news_rss_url(query_text):
+    return f"https://www.bing.com/news/search?q={urllib.parse.quote(query_text)}&format=rss&mkt=es-ES"
+
+
 def fetch_news(
     *,
     category="all",
@@ -585,7 +601,7 @@ def fetch_news(
         med = "all"
     clean_q = re.sub(r"\s+", " ", str(query or "").strip())[:100]
 
-    cache_key = f"news_v3:{cat}:{per}:{med}:{clean_q.lower()}"
+    cache_key = f"news_v4:{cat}:{per}:{med}:{clean_q.lower()}"
     cached = cache_get_fn(cache_key, 240)
     if cached is not None:
         return cached
@@ -597,13 +613,15 @@ def fetch_news(
     rss_jobs = []
     if med in ("all", "article"):
         if clean_q:
+            rss_jobs.append(("Bing Noticias", _bing_news_rss_url(clean_q), False))
             rss_jobs.append(("Google News", _google_news_rss_url(clean_q, per), False))
         else:
+            for src_name, src_url in cfg["rss"]:
+                rss_jobs.append((src_name, src_url, False))
+            rss_jobs.append(("Bing Noticias", _bing_news_rss_url(cfg["gnews_query"]), False))
             if cat == "all" and per == "day":
                 rss_jobs.append(("Google News", "https://news.google.com/rss?hl=es&gl=ES&ceid=ES:es", False))
             rss_jobs.append(("Google News", _google_news_rss_url(cfg["gnews_query"], per), False))
-            for src_name, src_url in cfg["rss"]:
-                rss_jobs.append((src_name, src_url, False))
 
     if med in ("all", "audio"):
         for src_name, src_url in _AUDIO_PODCAST_FEEDS:
@@ -701,30 +719,45 @@ def fetch_news(
             ]
             pool_items = matched
 
+    # Preferir SIEMPRE medios con enlace directo real frente a wrappers news.google.com y enriquecer metadatos
+    best_by_key = {}
+    for it in pool_items:
+        key = _normalize_title_key(it.get("title"))
+        if not key:
+            continue
+        is_direct = bool(it.get("url")) and "news.google.com/" not in it["url"]
+        existing = best_by_key.get(key)
+        if existing is None:
+            best_by_key[key] = it
+            continue
+        existing_direct = bool(existing.get("url")) and "news.google.com/" not in existing["url"]
+        if is_direct and not existing_direct:
+            # Fusionar imagen o resumen si faltaban
+            if not it.get("image") and existing.get("image"):
+                it["image"] = existing["image"]
+            if not it.get("summary") and existing.get("summary"):
+                it["summary"] = existing["summary"]
+            best_by_key[key] = it
+        else:
+            if not existing.get("image") and it.get("image"):
+                existing["image"] = it["image"]
+            if not existing.get("rssParagraphs") and it.get("rssParagraphs"):
+                existing["rssParagraphs"] = it["rssParagraphs"]
+
     def _score(it):
         pts = it.get("publishedTs") or 0
         bonus = 0
+        if it.get("url") and "news.google.com/" not in it["url"]:
+            bonus += 100000
         if it.get("image"):
             bonus += 1200
         if it.get("mediaType") == "video":
             bonus += 900
         if it.get("mediaType") == "audio":
             bonus += 1000
-        if it.get("url") and "news.google.com/" not in it["url"]:
-            bonus += 600
         return pts + bonus
 
-    pool_items.sort(key=_score, reverse=True)
-    seen_keys = set()
-    final_items = []
-    for it in pool_items:
-        key = _normalize_title_key(it.get("title"))
-        if not key or key in seen_keys:
-            continue
-        seen_keys.add(key)
-        final_items.append(it)
-        if len(final_items) >= 42:
-            break
+    final_items = sorted(best_by_key.values(), key=_score, reverse=True)[:42]
 
     result = {
         "ok": True,
@@ -785,20 +818,104 @@ def _parse_batchexecute_url(batch_raw):
     return ""
 
 
-def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
+def _unwrap_aggregator_link(cand_url):
+    if not cand_url:
+        return cand_url
+    if "bing.com/news/apiclick" in cand_url:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(cand_url).query)
+        raw_u = (qs.get("url") or [""])[0].strip()
+        if raw_u.startswith(("http://", "https://")):
+            return raw_u
+    return cand_url
+
+
+def _title_token_overlap(a, b):
+    wa = set(re.findall(r"[a-z0-9áéíóúñü]{3,}", str(a or "").lower()))
+    wb = set(re.findall(r"[a-z0-9áéíóúñü]{3,}", str(b or "").lower()))
+    if not wa or not wb:
+        return 0.0
+    return len(wa & wb) / float(min(len(wa), len(wb)))
+
+
+def _find_direct_url_by_title(title, source="", *, http_fetch_fn, is_safe_url_fn):
+    clean_title = re.sub(r"\s+", " ", str(title or "").strip())
+    if len(clean_title) < 12:
+        return ""
+    clean_src = re.sub(r"\s+", " ", str(source or "").strip())
+    queries = []
+    if clean_src and "google" not in clean_src.lower():
+        queries.append(f"{clean_title} {clean_src}")
+    queries.append(clean_title)
+
+    for q in queries:
+        try:
+            rss_url = _bing_news_rss_url(q)
+            try:
+                data, _, _ = http_fetch_fn(rss_url, headers=_PLAIN_BROWSER_HEADERS, timeout=7)
+            except TypeError:
+                data, _, _ = http_fetch_fn(rss_url, timeout=7)
+            parsed_items = _parse_rss_feed(data, "Bing Noticias", "all", max_items=8, force_audio=False)
+            best_url = ""
+            best_score = 0.0
+            for it in parsed_items:
+                cand = _unwrap_aggregator_link(it.get("url") or "")
+                chost = (urllib.parse.urlparse(cand).hostname or "").lower()
+                if not cand or not chost or "google." in chost or "bing." in chost:
+                    continue
+                if not is_safe_url_fn(cand):
+                    continue
+                ov = _title_token_overlap(clean_title, it.get("title") or "")
+                if clean_src and clean_src.lower() in (it.get("source") or "").lower():
+                    ov += 0.25
+                if ov > best_score:
+                    best_score = ov
+                    best_url = cand
+            if best_url and best_score >= 0.45:
+                return best_url
+        except Exception:
+            continue
+    return ""
+
+
+def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn, title="", source=""):
     host = (urllib.parse.urlparse(url).hostname or "").lower()
     if "news.google.com" not in host:
-        return url
+        return _unwrap_aggregator_link(url)
 
     fast = _decode_google_news_base64(url)
     if fast and is_safe_url_fn(fast):
         return fast
 
+    # Intento con sesión CookieJar en news.google.com/articles/<id> + DotsSplashUi/data/batchexecute
+    id_m = re.search(r"/articles/([^/?#]+)", urllib.parse.urlparse(url).path)
+    art_id = id_m.group(1) if id_m else ""
     try:
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(jar),
+            urllib.request.HTTPSHandler(context=_SSL_CTX),
+        )
+        article_page_url = f"https://news.google.com/articles/{art_id}?hl=es&gl=ES&ceid=ES:es" if art_id else url
+        get_req = urllib.request.Request(
+            article_page_url,
+            headers={
+                "User-Agent": _PLAIN_BROWSER_HEADERS["User-Agent"],
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "es-ES,es;q=0.9,en;q=0.7",
+                "Cookie": _GOOGLE_CONSENT_HEADERS["Cookie"],
+            },
+        )
         try:
-            raw_bytes, ct, final_url = http_fetch_fn(url, headers=_GOOGLE_CONSENT_HEADERS, timeout=8)
-        except TypeError:
-            raw_bytes, ct, final_url = http_fetch_fn(url, timeout=8)
+            with opener.open(get_req, timeout=8) as resp:
+                final_url = resp.geturl()
+                ct = resp.headers.get("Content-Type", "")
+                raw_bytes = resp.read()
+        except Exception:
+            try:
+                raw_bytes, ct, final_url = http_fetch_fn(url, headers=_GOOGLE_CONSENT_HEADERS, timeout=8)
+            except TypeError:
+                raw_bytes, ct, final_url = http_fetch_fn(url, timeout=8)
+
         if final_url and "news.google.com" not in final_url and "consent.google." not in final_url:
             if is_safe_url_fn(final_url):
                 return final_url
@@ -807,9 +924,7 @@ def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
 
         sg_m = re.search(r'data-n-a-sg=["\']([^"\']+)["\']', html_text)
         ts_m = re.search(r'data-n-a-ts=["\'](\d+)["\']', html_text)
-        id_m = re.search(r"/articles/([^/?#]+)", urllib.parse.urlparse(url).path)
-        if sg_m and ts_m and id_m:
-            art_id = id_m.group(1)
+        if sg_m and ts_m and art_id:
             sg = sg_m.group(1)
             ts = ts_m.group(1)
             inner_payload = json.dumps([
@@ -834,17 +949,19 @@ def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
             ], separators=(",", ":"))
             freq = json.dumps([[["Fbv4je", inner_payload, None, "generic"]]], separators=(",", ":"))
             body = urllib.parse.urlencode({"f.req": freq}).encode("utf-8")
-            req = urllib.request.Request(
-                "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+            post_req = urllib.request.Request(
+                f"https://news.google.com/_/DotsSplashUi/data/batchexecute?rpcids=Fbv4je&source-path=%2Farticles%2F{urllib.parse.quote(art_id)}&hl=es&gl=ES",
                 data=body,
                 headers={
                     "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                    "Cookie": _GOOGLE_CONSENT_HEADERS["Cookie"],
+                    "User-Agent": _PLAIN_BROWSER_HEADERS["User-Agent"],
+                    "Origin": "https://news.google.com",
+                    "Referer": "https://news.google.com/",
+                    "X-Same-Domain": "1",
                 },
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=8, context=_SSL_CTX) as resp:
+            with opener.open(post_req, timeout=8) as resp:
                 batch_raw = resp.read().decode("utf-8", errors="ignore")
             resolved = _parse_batchexecute_url(batch_raw)
             if resolved and is_safe_url_fn(resolved) and "google." not in (urllib.parse.urlparse(resolved).hostname or "").lower():
@@ -863,6 +980,18 @@ def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
                         return cand
     except Exception:
         pass
+
+    # Respaldo por titular/medio directo (evita quedarse atrapado en el wrapper de Google Noticias)
+    if title:
+        direct_by_title = _find_direct_url_by_title(
+            title,
+            source,
+            http_fetch_fn=http_fetch_fn,
+            is_safe_url_fn=is_safe_url_fn,
+        )
+        if direct_by_title:
+            return direct_by_title
+
     return url
 
 
@@ -1008,9 +1137,15 @@ def _extract_embedded_cms_paragraphs(html_text):
     return []
 
 
-def _is_consent_wall_page(html_text, title="", paragraphs=None):
+def _is_consent_wall_page(html_text, title="", paragraphs=None, base_url="", description=""):
     low_title = (title or "").lower()
-    if any(k in low_title for k in ("antes de ir a google", "before you continue to google", "consentimiento", "consent.")):
+    low_desc = (description or "").lower()
+    low_url = (base_url or "").lower()
+    if "news.google.com/" in low_url or "consent.google." in low_url:
+        return True
+    if "amplia cobertura actualizada de noticias" in low_desc or "comprehensive up-to-date news coverage" in low_desc:
+        return True
+    if any(k in low_title for k in ("antes de ir a google", "before you continue to google", "consentimiento", "consent.", "google noticias", "google news")):
         return True
     if not paragraphs:
         snippet = _strip_html(html_text[:8000]).lower()
@@ -1074,14 +1209,21 @@ def extract_article_content(html_text, base_url):
     all_candidates = dom_candidates + [jsonld_paragraphs, cms_paragraphs]
     paragraphs = max(all_candidates, key=_chars) if all_candidates else []
 
+    is_wall = _is_consent_wall_page(
+        html_text,
+        title=title,
+        paragraphs=paragraphs,
+        base_url=base_url,
+        description=description,
+    )
     return {
-        "title": title,
-        "source": source,
-        "description": description,
-        "image": image,
-        "paragraphs": paragraphs,
+        "title": "" if is_wall else title,
+        "source": "" if is_wall else source,
+        "description": "" if is_wall else description,
+        "image": "" if is_wall else image,
+        "paragraphs": paragraphs if not is_wall else [],
         "ampUrl": _extract_amp_url(html_text, base_url),
-        "consentWall": _is_consent_wall_page(html_text, title=title, paragraphs=paragraphs),
+        "consentWall": is_wall,
     }
 
 
@@ -1183,12 +1325,14 @@ def fetch_news_article(
     cache_get_fn,
     cache_set_fn,
     enable_curl_fallback=True,
+    title="",
+    source="",
 ):
     target = str(url or "").strip()
     if not is_safe_url_fn(target):
         raise ValueError("URL de noticia no válida o no permitida.")
 
-    cache_key = f"news_article_v4:{target}"
+    cache_key = f"news_article_v5:{target}:{str(title or '')[:60].lower()}"
     cached = cache_get_fn(cache_key, 900)
     if cached is not None:
         return cached
@@ -1197,6 +1341,8 @@ def fetch_news_article(
         target,
         http_fetch_fn=http_fetch_fn,
         is_safe_url_fn=is_safe_url_fn,
+        title=title,
+        source=source,
     )
     if not is_safe_url_fn(resolved_target):
         raise ValueError("URL de noticia no válida o no permitida.")
@@ -1205,6 +1351,23 @@ def fetch_news_article(
     effective_url = resolved_target
     extracted = {"title": "", "source": "", "description": "", "image": "", "paragraphs": [], "ampUrl": "", "consentWall": False}
     last_fetch_err = ""
+
+    # Si tras todos los intentos la URL sigue siendo wrapper de Google News, no scrapear la portada de Google ("G")
+    resolved_host = (urllib.parse.urlparse(resolved_target).hostname or "").lower()
+    if "news.google.com" in resolved_host:
+        result = {
+            "ok": True,
+            "blocked": True,
+            "blockedReason": "Enlace directo del medio no disponible",
+            "title": "",
+            "source": "",
+            "description": "",
+            "image": "",
+            "paragraphs": [],
+            "sourceUrl": resolved_target,
+        }
+        cache_set_fn(cache_key, result)
+        return result
 
     # 1) Intento principal HTTP estándar limpio (sin cookies ajenas que provocan 403 en WAF)
     try:

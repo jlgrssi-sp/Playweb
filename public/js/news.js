@@ -434,14 +434,16 @@ async function openNewsReader(item) {
   }
 
   try {
-    const res = await fetch(`/api/news/article?url=${encodeURIComponent(item.url)}`);
+    const res = await fetch(
+      `/api/news/article?url=${encodeURIComponent(item.url)}&title=${encodeURIComponent(item.title || "")}&source=${encodeURIComponent(item.source || "")}`
+    );
     const data = await res.json();
     if (!activeReaderItem || activeReaderItem.id !== item.id) return;
     if (!res.ok || !data.ok) {
       throw new Error(data.error || "No se pudo extraer el texto completo");
     }
 
-    if (data.image && !item.image) {
+    if (data.image && !item.image && !/news\.google|googleusercontent\.com\/.+google/i.test(data.image)) {
       els.readerImage.src = data.image;
       els.readerImageWrap.classList.remove("hidden");
     }

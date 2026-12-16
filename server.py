@@ -2976,6 +2976,8 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             if not _check_rate_limit("news_article_get", client_ip, max_requests=40, window_seconds=60):
                 return self.send_json(429, {"error": "Demasiadas lecturas seguidas. Espera un minuto."})
             target_url = (qs.get("url") or [""])[0]
+            art_title = (qs.get("title") or [""])[0]
+            art_source = (qs.get("source") or [""])[0]
             try:
                 data = _fetch_news_article_impl(
                     target_url,
@@ -2983,6 +2985,8 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                     is_safe_url_fn=is_safe_public_url,
                     cache_get_fn=cache_get,
                     cache_set_fn=cache_set,
+                    title=art_title,
+                    source=art_source,
                 )
                 return self.send_json(200, data)
             except ValueError as e:
