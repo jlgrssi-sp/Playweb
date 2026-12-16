@@ -9,10 +9,11 @@ REMOTE_ROOM_TTL = 12 * 3600
 class RemoteRoomRegistry:
     """Gestiona salas en memoria para el mando a distancia móvil -> TV/PC."""
 
-    def __init__(self, ttl_seconds=REMOTE_ROOM_TTL):
+    def __init__(self, ttl_seconds=REMOTE_ROOM_TTL, on_room_removed=None):
         self.lock = threading.Lock()
         self.rooms = {}
         self.ttl_seconds = ttl_seconds
+        self.on_room_removed = on_room_removed
 
     @staticmethod
     def sanitize_id(val, min_len=6, max_len=48):
@@ -25,10 +26,20 @@ class RemoteRoomRegistry:
         stale = [rid for rid, r in self.rooms.items() if now - r.get("updatedAt", 0) > self.ttl_seconds]
         for rid in stale:
             self.rooms.pop(rid, None)
+            if self.on_room_removed:
+                try:
+                    self.on_room_removed(rid)
+                except Exception:
+                    pass
         if len(self.rooms) > 500:
             oldest = sorted(self.rooms.items(), key=lambda kv: kv[1].get("updatedAt", 0))[:100]
             for rid, _ in oldest:
                 self.rooms.pop(rid, None)
+                if self.on_room_removed:
+                    try:
+                        self.on_room_removed(rid)
+                    except Exception:
+                        pass
 
     def ensure_room(self, room_id_raw, secret_raw, create=False):
         room_id = self.sanitize_id(room_id_raw, 4, 32)
@@ -46,6 +57,7 @@ class RemoteRoomRegistry:
                     "seq": 0,
                     "commands": [],
                     "state": {},
+                    "media": [],
                     "updatedAt": now,
                 }
                 self.rooms[room_id] = room

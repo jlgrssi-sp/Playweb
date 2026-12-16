@@ -44,6 +44,15 @@ from pw_server.news import (
     fetch_news_tts_audio as _fetch_news_tts_audio_impl,
 )
 from pw_server.remote import RemoteRoomRegistry
+from pw_server.remote_media import (
+    cleanup_room_media_dir as _cleanup_remote_media_dir,
+    delete_remote_media as _delete_remote_media,
+    get_remote_media_entry as _get_remote_media_entry,
+    list_remote_media as _list_remote_media,
+    parse_byte_range as _parse_byte_range,
+    save_remote_media_file as _save_remote_media_file,
+    verify_media_file_token as _verify_media_file_token,
+)
 from pw_server.security import (
     STRICT_SSL_CTX,
     SSL_CTX,
@@ -203,7 +212,10 @@ def _notify_playlists_changed():
 # Salas de mando a distancia (Móvil -> PC / Smart TV) en memoria
 # ---------------------------------------------------------------------------
 
-_REMOTE_REGISTRY = RemoteRoomRegistry()
+REMOTE_MEDIA_DIR = os.path.join(PUBLIC_DATA_DIR, "remote_media")
+_REMOTE_REGISTRY = RemoteRoomRegistry(
+    on_room_removed=lambda rid: _cleanup_remote_media_dir(REMOTE_MEDIA_DIR, rid)
+)
 _REMOTE_ROOMS = _REMOTE_REGISTRY.rooms
 _ensure_remote_room = _REMOTE_REGISTRY.ensure_room
 
@@ -2804,6 +2816,95 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             except ValueError as e:
                 return self.send_json(400, {"error": str(e)})
 
+        if path == "/api/remote/media/list":
+            room_id = (self.headers.get("X-Remote-Room") or (qs.get("room") or [""])[0]).strip()
+            secret = (self.headers.get("X-Remote-Secret") or (qs.get("secret") or [""])[0]).strip()
+            try:
+                room = _ensure_remote_room(room_id, secret, create=False)
+                if not room:
+                    return self.send_json(404, {"error": "Pantalla no conectada o sala caducada.", "items": []})
+                items = _list_remote_media(room, room_id)
+                return self.send_json(
+                    200,
+                    {"ok": True, "items": items},
+                    extra_headers=[("Cache-Control", "private, no-store")],
+                )
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e), "items": []})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e), "items": []})
+
+        if path == "/api/remote/media/file":
+            room_id = (qs.get("room") or [""])[0].strip()
+            item_id = (qs.get("id") or [""])[0].strip()
+            file_token = (qs.get("token") or [""])[0].strip()
+            secret_hdr = (self.headers.get("X-Remote-Secret") or "").strip()
+            try:
+                clean_room_id = _REMOTE_REGISTRY.sanitize_id(room_id, 4, 32)
+                with _REMOTE_REGISTRY.lock:
+                    room = _REMOTE_ROOMS.get(clean_room_id)
+                if not room:
+                    return self.send_json(404, {"error": "Sala multimedia expirada o no encontrada."})
+                authorized = False
+                if secret_hdr and hmac.compare_digest(room["secret"], secret_hdr):
+                    authorized = True
+                elif file_token and _verify_media_file_token(clean_room_id, room["secret"], item_id, file_token):
+                    authorized = True
+                if not authorized:
+                    return self.send_json(403, {"error": "Acceso denegado al archivo privado."})
+                entry = _get_remote_media_entry(room, item_id)
+                if not entry or not os.path.isfile(entry.get("path") or ""):
+                    return self.send_json(404, {"error": "Archivo no encontrado."})
+
+                file_path = entry["path"]
+                total_size = os.path.getsize(file_path)
+                rng = _parse_byte_range(self.headers.get("Range"), total_size)
+                if rng == "invalid":
+                    self.send_response(416)
+                    self.send_cors_headers()
+                    self.send_header("Content-Range", f"bytes */{total_size}")
+                    self.end_headers()
+                    return
+
+                start = 0
+                end = max(0, total_size - 1)
+                status_code = 200
+                if isinstance(rng, tuple):
+                    start, end = rng
+                    status_code = 206
+
+                length = (end - start + 1) if total_size > 0 else 0
+                self.send_response(status_code)
+                self.send_cors_headers()
+                self.send_header("Content-Type", entry.get("mime") or "application/octet-stream")
+                self.send_header("Content-Length", str(length))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "private, no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Disposition", "inline")
+                if status_code == 206:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+                self.end_headers()
+
+                with open(file_path, "rb") as f:
+                    if start > 0:
+                        f.seek(start)
+                    rem = length
+                    while rem > 0:
+                        chunk = f.read(min(65536, rem))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        rem -= len(chunk)
+                return
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                return
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": str(e)})
+
         if path == "/api/playlists/stream":
             self.send_response(200)
             self.send_cors_headers()
@@ -3171,6 +3272,72 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 }
                 room["state"] = clean_state
                 room["updatedAt"] = time.time()
+                return self.send_json(200, {"ok": True})
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": str(e)})
+
+        if path == "/api/remote/media/upload":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("remote_media_up", client_ip, max_requests=80, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas subidas seguidas. Espera unos segundos."})
+            room_id = (self.headers.get("X-Remote-Room") or (qs.get("room") or [""])[0]).strip()
+            secret = (self.headers.get("X-Remote-Secret") or (qs.get("secret") or [""])[0]).strip()
+            raw_name = (qs.get("name") or [self.headers.get("X-File-Name") or "archivo"])[0]
+            mime_type = (qs.get("mime") or [self.headers.get("Content-Type") or ""])[0]
+            kind_hint = (qs.get("kind") or [""])[0]
+            encrypted = (qs.get("enc") or ["0"])[0] == "1"
+            enc_meta = (self.headers.get("X-Media-Meta") or (qs.get("meta") or [""])[0]).strip()
+            try:
+                content_len = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                return self.send_json(400, {"error": "Content-Length inválido."})
+            try:
+                room = _ensure_remote_room(room_id, secret, create=False)
+                if not room:
+                    return self.send_json(404, {"error": "La pantalla destino no está conectada ahora."})
+                item = _save_remote_media_file(
+                    room,
+                    room_id,
+                    raw_name=raw_name,
+                    mime_type=mime_type,
+                    kind_hint=kind_hint,
+                    encrypted=encrypted,
+                    enc_meta=enc_meta,
+                    reader_stream=self.rfile,
+                    content_length=content_len,
+                    media_root=REMOTE_MEDIA_DIR,
+                )
+                return self.send_json(200, {"ok": True, "item": item})
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(500, {"error": str(e)})
+
+        if path == "/api/remote/media/delete":
+            try:
+                body = self.read_json_body()
+                room_id = str(body.get("room") or self.headers.get("X-Remote-Room") or "").strip()
+                secret = str(body.get("secret") or self.headers.get("X-Remote-Secret") or "").strip()
+                room = _ensure_remote_room(room_id, secret, create=False)
+                if not room:
+                    return self.send_json(404, {"error": "Sala multimedia expirada o no conectada."})
+                clear_all = bool(body.get("all"))
+                item_id = str(body.get("id") or "").strip()
+                ok = _delete_remote_media(
+                    room,
+                    room_id,
+                    raw_item_id=item_id,
+                    clear_all=clear_all,
+                    media_root=REMOTE_MEDIA_DIR,
+                )
+                if not ok:
+                    return self.send_json(404, {"error": "Archivo no encontrado."})
                 return self.send_json(200, {"ok": True})
             except PermissionError as e:
                 return self.send_json(403, {"error": str(e)})

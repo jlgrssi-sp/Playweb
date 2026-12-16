@@ -4934,6 +4934,228 @@ html[data-theme="light"] .news-group-count {
   }
 }
 
+/* ==========================================================================
+   GALERÍA PRIVADA DEL MÓVIL (FOTOS, VÍDEOS Y AUDIO E2EE)
+   ========================================================================== */
+.mobile-media-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mobile-media-connect-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  border-radius: 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.mobile-media-qr-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mobile-media-qr-box {
+  width: 192px;
+  height: 192px;
+  padding: 8px;
+  border-radius: 14px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mobile-media-qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mobile-media-connect-info {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.mobile-media-connect-info h3 {
+  font-size: 1.12rem;
+  margin: 8px 0 4px;
+}
+
+.mobile-media-security-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mobile-media-sec-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.mobile-media-pin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+}
+
+.mobile-media-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.mobile-media-grid {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.mobile-media-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+
+.mobile-media-thumb {
+  aspect-ratio: 4 / 3;
+}
+
+.modal-card.mobile-photo-viewer-card {
+  width: min(1080px, 95vw);
+  max-width: 1080px;
+  max-height: 92vh;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mobile-photo-stage {
+  flex: 1 1 auto;
+  min-height: 300px;
+  max-height: 74vh;
+  border-radius: 14px;
+  background: #07090e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.mobile-photo-stage img {
+  max-width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
+  display: block;
+}
+
+.remote-media-sec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.remote-media-pick-btn {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  padding: 14px 16px;
+  font-size: 0.96rem;
+  cursor: pointer;
+}
+
+.remote-media-upload-status {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+}
+
+.remote-media-sent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.remote-media-sent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.remote-media-sent-ico {
+  font-size: 1.35rem;
+  flex-shrink: 0;
+}
+
+html[data-theme="light"] .mobile-media-connect-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+html[data-theme="light"] .mobile-media-sec-badge,
+html[data-theme="light"] .remote-media-sec-bar {
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+html[data-theme="light"] .mobile-media-pin-pill {
+  background: #e0e7ff;
+  color: #3730a3;
+  border-color: rgba(85, 88, 238, 0.28);
+}
+
+html[data-theme="light"] .remote-media-sent-row {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
 
 
 

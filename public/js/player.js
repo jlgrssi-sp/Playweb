@@ -1442,10 +1442,11 @@ async function startRadioStream(item, useFallback = false, forceProxy = false) {
   }
 
   const rawUrl = useFallback && item.fallback ? item.fallback : item.stream;
+  const isLocalOrBlob = rawUrl.startsWith("/") || rawUrl.startsWith("blob:");
   const isHttps = rawUrl.toLowerCase().startsWith("https://");
   const isHls = rawUrl.toLowerCase().includes(".m3u8");
-  // Probar conexión directa si es HTTPS (ahorra ancho de banda en el servidor); si falla o es HTTP, usar proxy
-  const shouldUseProxy = forceProxy || !isHttps;
+  // Probar conexión directa si es HTTPS o local/blob; si falla o es HTTP externo, usar proxy
+  const shouldUseProxy = !isLocalOrBlob && (forceProxy || !isHttps);
   const finalUrl = shouldUseProxy ? proxyUrl(rawUrl) : rawUrl;
 
   const retryWithProxyOrFallback = () => {
@@ -2042,8 +2043,9 @@ export function playVideo(item) {
     : [{ url: item.url, format: item.format || "m3u8", label: "Directo" }];
   currentVideoOptionIdx = 0;
   const firstOpt = currentVideoOptions[0];
-  // Para canales HTTPS (TV o IPTV) probamos primero conexión directa para eliminar salto por Render; si falla, cambia solo a proxy.
-  useProxyForVideo = !((item.kind === "tv" || item.kind === "iptv") && firstOpt?.url?.startsWith("https://"));
+  const isLocalFirst = firstOpt?.url?.startsWith("/") || firstOpt?.url?.startsWith("blob:");
+  // Para canales HTTPS (TV o IPTV) o streams locales/blob probamos primero conexión directa sin proxy.
+  useProxyForVideo = !isLocalFirst && !((item.kind === "tv" || item.kind === "iptv") && firstOpt?.url?.startsWith("https://"));
   triedProxyForCurrentOption = false;
 
   els.videoOverlay.classList.remove("hidden");
@@ -2104,7 +2106,8 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
 
   showVideoStatus("Conectando con la señal...", false);
 
-  const playUrl = useProxyForVideo ? proxyUrl(rawUrl) : rawUrl;
+  const isLocalOrBlob = rawUrl.startsWith("/") || rawUrl.startsWith("blob:");
+  const playUrl = (useProxyForVideo && !isLocalOrBlob) ? proxyUrl(rawUrl) : rawUrl;
 
   const isHls = fmt === "m3u8" || lower.includes(".m3u8");
   const isTs = fmt === "ts" || (lower.endsWith(".ts") && !isHls);

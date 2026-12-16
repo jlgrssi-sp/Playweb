@@ -1,6 +1,7 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
 import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=8";
+import { generateE2eKeyB64, initMobileRemoteMediaTab } from "./mobile-media.js?v=1";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 const REMOTE_RECENT_ROOMS_KEY = "playweb_remote_recent_rooms_v1";
@@ -10,13 +11,17 @@ function loadStoredHostCreds() {
     try {
       const raw = store.getItem(REMOTE_ROOM_STORAGE);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.room && parsed.secret) {
-          if (store === sessionStorage) {
-            try { localStorage.setItem(REMOTE_ROOM_STORAGE, raw); } catch (_) {}
-          }
-          return parsed;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.room && parsed.secret) {
+        if (!parsed.e2eKey) {
+          parsed.e2eKey = generateE2eKeyB64();
+          try { localStorage.setItem(REMOTE_ROOM_STORAGE, JSON.stringify(parsed)); } catch (_) {}
         }
+        if (store === sessionStorage) {
+          try { localStorage.setItem(REMOTE_ROOM_STORAGE, JSON.stringify(parsed)); } catch (_) {}
+        }
+        return parsed;
+      }
       }
     } catch (_) {}
   }
@@ -31,6 +36,7 @@ function getOrCreateHostCreds({ forceNew = false } = {}) {
   const next = {
     room: randomHexToken(12),
     secret: randomHexToken(24),
+    e2eKey: generateE2eKeyB64(),
   };
   try {
     localStorage.setItem(REMOTE_ROOM_STORAGE, JSON.stringify(next));
@@ -92,6 +98,7 @@ export function initRemoteControl({
     touchpad: document.getElementById("remoteTouchpad"),
     tabTouch: document.getElementById("remoteTabTouch"),
     tabDpad: document.getElementById("remoteTabDpad"),
+    tabMedia: document.getElementById("remoteTabMedia"),
   };
 
   let hostCreds = null;
@@ -119,7 +126,8 @@ export function initRemoteControl({
   }
 
   function getHostShareUrl(creds) {
-    return `${window.location.origin}${window.location.pathname}?remote=${encodeURIComponent(creds.room)}&rs=${encodeURIComponent(creds.secret)}`;
+    const base = `${window.location.origin}${window.location.pathname}?remote=${encodeURIComponent(creds.room)}&rs=${encodeURIComponent(creds.secret)}`;
+    return creds.e2eKey ? `${base}#k=${encodeURIComponent(creds.e2eKey)}` : base;
   }
 
   function ensureVirtualCursor() {
@@ -490,13 +498,15 @@ export function initRemoteControl({
     }
   }
 
-  function saveRecentRoom(room, secret, label = "") {
+  function saveRecentRoom(room, secret, label = "", e2eKey = "") {
     if (!room || !secret) return;
     try {
+      const prev = loadRecentRooms().find((r) => r.room === room);
       const list = loadRecentRooms().filter((r) => r.room !== room);
       list.unshift({
         room,
         secret,
+        e2eKey: e2eKey || prev?.e2eKey || "",
         label: label || `Sala ${room.slice(0, 6)}`,
         ts: Date.now(),
       });
@@ -702,24 +712,33 @@ export function initRemoteControl({
     onControllerToggle?.(false);
   }
 
+  let remoteMediaTabCtrl = null;
+
   function switchRemoteTab(tab) {
-    const isTouch = tab !== "dpad";
-    if (els.tabTouch) els.tabTouch.classList.toggle("hidden", !isTouch);
-    if (els.tabDpad) els.tabDpad.classList.toggle("hidden", isTouch);
+    const target = tab === "dpad" || tab === "media" ? tab : "touch";
+    if (els.tabTouch) els.tabTouch.classList.toggle("hidden", target !== "touch");
+    if (els.tabDpad) els.tabDpad.classList.toggle("hidden", target !== "dpad");
+    if (els.tabMedia) els.tabMedia.classList.toggle("hidden", target !== "media");
     document.querySelectorAll(".remote-tab-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.rtab === (isTouch ? "touch" : "dpad"));
+      btn.classList.toggle("active", btn.dataset.rtab === target);
     });
+    if (target === "media") {
+      remoteMediaTabCtrl?.onTabOpened?.();
+    }
   }
 
-  function openController(room, secret) {
+  function openController(room, secret, { tab = "touch", e2eKey = "" } = {}) {
     onControllerToggle?.(true);
-    ctrlCreds = { room, secret };
-    saveRecentRoom(room, secret);
+    const existingRecent = loadRecentRooms().find((r) => r.room === room);
+    const resolvedKey = e2eKey || existingRecent?.e2eKey || "";
+    ctrlCreds = { room, secret, e2eKey: resolvedKey };
+    saveRecentRoom(room, secret, "", resolvedKey);
     ctrlDisconnectedToastShown = false;
     if (els.ctrlRoomLabel) els.ctrlRoomLabel.textContent = `Conectando · Sala ${room.slice(0, 6)}`;
     if (els.ctrlOverlay) els.ctrlOverlay.classList.remove("hidden");
     renderRecentRooms();
-    switchRemoteTab("touch");
+    remoteMediaTabCtrl?.syncSecurityUI?.();
+    switchRemoteTab(tab || "touch");
     refreshRemoteState();
     if (ctrlPollTimer) clearInterval(ctrlPollTimer);
     ctrlPollTimer = setInterval(refreshRemoteState, 2200);
@@ -841,7 +860,7 @@ export function initRemoteControl({
       const room = swBtn.dataset.rswitch || swBtn.dataset.rroom;
       const found = loadRecentRooms().find((r) => r.room === room);
       if (found) {
-        openController(found.room, found.secret);
+        openController(found.room, found.secret, { e2eKey: found.e2eKey || "" });
         if (toast) toast(`📺 Cambiado a ${found.label}`);
       }
     });
@@ -928,6 +947,12 @@ export function initRemoteControl({
     });
   }
 
+  remoteMediaTabCtrl = initMobileRemoteMediaTab({
+    getCtrlCreds: () => ctrlCreds,
+    sendCmd,
+    toast,
+  });
+
   // Reconectar sala host automáticamente tras recargar si esta pantalla no es el controlador móvil
   const isControllerUrl = new URLSearchParams(window.location.search).get("remote");
   const existingCreds = loadStoredHostCreds();
@@ -940,5 +965,19 @@ export function initRemoteControl({
     openHostModal,
     openController,
     notifyStateChange: scheduleHostStatePush,
+    getHostCreds: () => {
+      if (!hostCreds) hostCreds = getOrCreateHostCreds();
+      return hostCreds;
+    },
+    regenerateHostCreds: () => {
+      lastHostSeq = 0;
+      hostCreds = getOrCreateHostCreds({ forceNew: true });
+      connectHostStream(hostCreds, { forceReconnect: true });
+      return hostCreds;
+    },
+    connectHostStream: () => {
+      if (!hostCreds) hostCreds = getOrCreateHostCreds();
+      connectHostStream(hostCreds);
+    },
   };
 }

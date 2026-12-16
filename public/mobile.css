@@ -1323,4 +1323,19 @@
     font-size: 0.98rem;
     line-height: 1.62;
   }
+  .mobile-media-connect-card {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 14px;
+    gap: 14px;
+  }
+  #mobileMediaGrid.cards-grid.mobile-media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+  .modal-card.mobile-photo-viewer-card {
+    width: 96vw;
+    max-width: 96vw;
+    padding: 12px;
+  }
 }

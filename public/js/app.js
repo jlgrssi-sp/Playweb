@@ -26,6 +26,7 @@ import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=11";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initNews, setNewsFilter, stopNewsSpeech } from "./news.js?v=1";
+import { initMobileMediaView, handleMobileMediaCommand, refreshRemoteMediaList } from "./mobile-media.js?v=1";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
@@ -424,6 +425,7 @@ const initializedViews = {
   tv: false,
   iptv: false,
   news: false,
+  "mobile-media": false,
 };
 
 function ensureViewInitialized(viewName) {
@@ -439,6 +441,9 @@ function ensureViewInitialized(viewName) {
   } else if (viewName === "news" && !initializedViews.news) {
     initializedViews.news = true;
     initNews(appCtx);
+  } else if (viewName === "mobile-media" && !initializedViews["mobile-media"]) {
+    initializedViews["mobile-media"] = true;
+    initMobileMediaView(appCtx, remoteCtrl);
   }
 }
 
@@ -454,6 +459,7 @@ function switchView(viewName) {
     fetchPlaylists({ silent: true });
   }
   if (viewName === "home") renderRecents();
+  if (viewName === "mobile-media") refreshRemoteMediaList();
   window.scrollTo({ top: 0 });
   requestAnimationFrame(syncStickyHeaderMetrics);
 }
@@ -608,6 +614,7 @@ async function pullAndMergeSyncProfile({ pushMerged = true } = {}) {
 const appCtx = {
   escapeHtml,
   toast,
+  switchView,
   isFavorite,
   getFavorites: () => favorites.slice(),
   getRecents: () => recents.slice(),
@@ -1194,6 +1201,11 @@ async function bootstrap() {
   };
 
   const runAppCommand = (action, value) => {
+    if (String(action || "").startsWith("media_")) {
+      ensureViewInitialized("mobile-media");
+      handleMobileMediaCommand(action, value);
+      return;
+    }
     const keepTvScreensaver = action === "next" || action === "prev";
     const wokeFromTvIdle = keepTvScreensaver ? false : (tvRemoteCtrl?.notifyActivity?.() || false);
     if (wokeFromTvIdle && ["back", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "dpad_ok"].includes(action)) {
@@ -1795,22 +1807,25 @@ async function handleUrlDeepLinks(updateSyncModalUI) {
   const hashParams = new URLSearchParams(hashStr);
   const remoteRoom = params.get("remote");
   const remoteSecret = params.get("rs");
+  const rtabParam = params.get("rtab") || "touch";
+  const e2eKeyParam = hashParams.get("k") || "";
   const syncParam = params.get("sync");
   const playlistParam = params.get("playlist");
   const iptvCodeParam = hashParams.get("iptvCode") || params.get("iptvCode");
   const viewParam = params.get("view");
   const modeParam = params.get("mode");
 
-  if ((hashParams.has("iptvCode") || remoteRoom) && window.history?.replaceState) {
-    // Limpiar secretos de la barra de direcciones tras leerlos
+  if ((hashParams.has("iptvCode") || hashParams.has("k") || remoteRoom) && window.history?.replaceState) {
+    // Limpiar secretos y claves de la barra de direcciones tras leerlos
     const cleanUrl = new URL(window.location.href);
     cleanUrl.searchParams.delete("remote");
     cleanUrl.searchParams.delete("rs");
+    cleanUrl.searchParams.delete("rtab");
     window.history.replaceState(null, "", cleanUrl.pathname + (cleanUrl.search || ""));
   }
 
   if (remoteRoom && remoteSecret && remoteCtrl) {
-    remoteCtrl.openController(remoteRoom, remoteSecret);
+    remoteCtrl.openController(remoteRoom, remoteSecret, { tab: rtabParam, e2eKey: e2eKeyParam });
   }
 
   if (syncParam) {

@@ -68,6 +68,10 @@
           <span>Favoritos</span>
           <span class="nav-badge" id="favCountBadge">0</span>
         </button>
+        <button class="nav-item" data-view="mobile-media">
+          <span class="nav-icon">📱</span>
+          <span>Móvil y Fotos</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -112,6 +116,7 @@
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
             <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu">
               <button type="button" class="mobile-more-item" data-mobile-goto="search">🎵 Vídeos y Música</button>
+              <button type="button" class="mobile-more-item" data-mobile-goto="mobile-media">📱 Conectar / Galería móvil</button>
               <button type="button" class="mobile-more-item" id="mobileThemeBtn">🎨 Tema: Oscuro</button>
               <button type="button" class="mobile-more-item" id="mobileSyncBtn">🔄 Sincronizar dispositivos</button>
               <button type="button" class="mobile-more-item" id="mobileVoiceWakeBtn">🗣️ Palabra de voz: "Picha"</button>
@@ -661,6 +666,47 @@
 
           <div class="cards-grid news-grid" id="newsGrid"></div>
         </section>
+
+        <!-- VISTA GALERÍA PRIVADA DEL MÓVIL -->
+        <section class="view" id="view-mobile-media">
+          <div class="view-header">
+            <div>
+              <h1>Multimedia del Móvil</h1>
+              <p class="subtitle">Fotos, vídeos y música privados entre tu móvil y esta pantalla</p>
+            </div>
+            <div class="mobile-media-header-actions">
+              <div class="segmented" id="mobileMediaFilterTabs" role="tablist" aria-label="Filtrar contenido móvil">
+                <button type="button" class="seg-btn active" data-mmfilter="all">Todo</button>
+                <button type="button" class="seg-btn" data-mmfilter="photo">📷 Fotos</button>
+                <button type="button" class="seg-btn" data-mmfilter="video">🎬 Vídeos</button>
+                <button type="button" class="seg-btn" data-mmfilter="audio">🎵 Audio</button>
+              </div>
+              <button type="button" class="btn btn-secondary" id="mobileMediaRegenBtn" title="Generar nueva sala y clave privada">🔄 Nueva clave</button>
+              <button type="button" class="btn btn-danger" id="mobileMediaClearBtn" title="Desconectar y borrar archivos de esta sesión">🗑️ Borrar sesión</button>
+            </div>
+          </div>
+
+          <div class="mobile-media-connect-card" id="mobileMediaConnectCard">
+            <div class="mobile-media-qr-side">
+              <div class="qr-box mobile-media-qr-box" id="mobileMediaQrBox"></div>
+              <button type="button" class="btn-mini" id="mobileMediaCopyUrlBtn">📋 Copiar enlace privado</button>
+            </div>
+            <div class="mobile-media-connect-info">
+              <div class="mobile-media-security-row">
+                <span class="mobile-media-sec-badge" id="mobileMediaSecBadge">🔒 Conexión privada activa</span>
+                <span class="mobile-media-pin-pill" title="Comprueba que este código coincide en tu móvil">Código: <strong id="mobileMediaPinCode">----</strong></span>
+              </div>
+              <h3>Conecta tu móvil de forma privada y segura</h3>
+              <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con la cámara de tu móvil para compartir sus fotos, vídeos y música directamente con esta pantalla.</p>
+              <div class="mobile-media-connect-actions">
+                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">📂 Cargar archivos de este dispositivo</label>
+                <input type="file" id="mobileMediaLocalInput" multiple accept="image/*,video/*,audio/*" class="hidden" />
+              </div>
+            </div>
+          </div>
+
+          <div class="cards-grid mobile-media-grid" id="mobileMediaGrid"></div>
+        </section>
       </main>
     </div>
   </div>
@@ -1136,6 +1182,27 @@
     </div>
   </div>
 
+  <!-- MODAL VISOR DE FOTOS DEL MÓVIL -->
+  <div class="modal-backdrop hidden" id="mobilePhotoViewerModal">
+    <div class="modal-card mobile-photo-viewer-card">
+      <div class="modal-header">
+        <div style="min-width:0;">
+          <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="mobilePhotoViewerTitle">Foto</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);" id="mobilePhotoViewerCounter">1 / 1</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn-mini" id="mobilePhotoPrevBtn" title="Foto anterior">◀</button>
+          <button type="button" class="btn-mini" id="mobilePhotoSlideshowBtn" title="Pase automático de diapositivas">▶ Presentación</button>
+          <button type="button" class="btn-mini" id="mobilePhotoNextBtn" title="Foto siguiente">▶</button>
+          <button type="button" class="icon-btn" id="closeMobilePhotoBtn" aria-label="Cerrar visor">✕</button>
+        </div>
+      </div>
+      <div class="mobile-photo-stage">
+        <img id="mobilePhotoViewerImg" src="" alt="" />
+      </div>
+    </div>
+  </div>
+
   <!-- OVERLAY MANDO A DISTANCIA EN EL MÓVIL -->
   <div class="remote-ctrl-overlay hidden" id="remoteControllerOverlay" role="dialog" aria-label="Mando a distancia PlayWeb">
     <div class="remote-ctrl-card">
@@ -1168,6 +1235,7 @@
       <div class="remote-tabs" role="tablist">
         <button type="button" class="remote-tab-btn active" data-rtab="touch">🖱️ Ratón táctil</button>
         <button type="button" class="remote-tab-btn" data-rtab="dpad">🎮 Cruceta / Media</button>
+        <button type="button" class="remote-tab-btn" data-rtab="media">📱 Fotos/Vídeos</button>
       </div>
 
       <!-- TAB 1: RATÓN TÁCTIL (TOUCHPAD) + SCROLL + MEDIA RÁPIDO -->
@@ -1237,6 +1305,26 @@
         </div>
       </div>
 
+      <!-- TAB 3: COMPARTIR FOTOS, VÍDEOS Y AUDIO DEL MÓVIL DE FORMA PRIVADA -->
+      <div id="remoteTabMedia" class="hidden">
+        <div class="remote-media-sec-bar">
+          <span id="remoteMediaSecBadge">🔒 Conexión privada activa</span>
+          <span>PIN: <strong id="remoteMediaPinCode">----</strong></span>
+        </div>
+        <label for="remoteMediaFileInput" class="btn btn-primary remote-media-pick-btn">
+          📤 Elegir fotos, vídeos o música del móvil
+        </label>
+        <input type="file" id="remoteMediaFileInput" multiple accept="image/*,video/*,audio/*" class="hidden" />
+        <div class="remote-media-upload-status hidden" id="remoteMediaUploadStatus"></div>
+        <div class="remote-pad-actions" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px;">
+          <button type="button" class="btn btn-secondary" id="remoteMediaPrevBtn" title="Foto anterior en pantalla">◀</button>
+          <button type="button" class="btn btn-secondary" id="remoteMediaSlideBtn" title="Pase automático en pantalla">🎞️ Pase</button>
+          <button type="button" class="btn btn-secondary" id="remoteMediaNextBtn" title="Foto siguiente en pantalla">▶</button>
+          <button type="button" class="btn btn-danger" id="remoteMediaClearBtn" title="Borrar archivos de la sesión">🗑️</button>
+        </div>
+        <div class="remote-media-sent-list" id="remoteMediaSentList"></div>
+      </div>
+
       <div style="margin-top:12px;">
         <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:6px;">Accesos rápidos en la pantalla:</div>
         <div class="remote-quick-grid">
@@ -1248,6 +1336,7 @@
           <button type="button" class="chip" data-rview="news">📰 Noticias</button>
           <button type="button" class="chip" data-rview="playlists">🎶 Listas</button>
           <button type="button" class="chip" data-rview="favorites">⭐ Favoritos</button>
+          <button type="button" class="chip" data-rview="mobile-media">📱 Galería</button>
           <button type="button" class="chip" data-rcmd="toggle_car">🚗 Coche</button>
           <button type="button" class="chip" data-rcmd="toggle_tv">🖥️ Modo TV</button>
         </div>
