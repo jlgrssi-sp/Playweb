@@ -7,8 +7,8 @@ import shutil
 import time
 import urllib.parse
 
-MAX_MEDIA_FILE_BYTES = 64 * 1024 * 1024      # 64 MB por archivo
-MAX_MEDIA_ROOM_BYTES = 260 * 1024 * 1024     # 260 MB por sala privada
+MAX_MEDIA_FILE_BYTES = 256 * 1024 * 1024     # 256 MB por archivo (vídeos reales de móvil)
+MAX_MEDIA_ROOM_BYTES = 640 * 1024 * 1024     # 640 MB por sala privada
 MAX_MEDIA_ITEMS_PER_ROOM = 80
 
 _PHOTO_MIMES = {
@@ -245,6 +245,7 @@ def serialize_media_item(entry, room_id, secret):
             "thumb": entry.get("thumb") or entry.get("url") or "",
             "createdAt": entry.get("createdAt") or int(time.time()),
             "url": entry.get("url") or "",
+            **({"options": entry["options"]} if entry.get("options") else {}),
         }
     tok = make_media_file_token(room_id, secret, entry["id"])
     url = (
@@ -280,6 +281,14 @@ def add_cloud_album_items(room, room_id, items_list):
             if not iid or not url.startswith("https://") or iid in existing_ids:
                 continue
             existing_ids.add(iid)
+            clean_opts = []
+            for opt in (raw.get("options") or [])[:6]:
+                if isinstance(opt, dict) and str(opt.get("url") or "").startswith("https://"):
+                    clean_opts.append({
+                        "url": str(opt["url"]),
+                        "format": str(opt.get("format") or "mp4")[:16],
+                        "label": str(opt.get("label") or "Vídeo")[:40],
+                    })
             media_list.append({
                 "id": iid,
                 "name": str(raw.get("name") or "Foto en la nube")[:120],
@@ -291,6 +300,7 @@ def add_cloud_album_items(room, room_id, items_list):
                 "provider": str(raw.get("provider") or "")[:32],
                 "thumb": str(raw.get("thumb") or url),
                 "url": url,
+                **({"options": clean_opts} if clean_opts else {}),
                 "createdAt": now,
                 "path": "",
             })

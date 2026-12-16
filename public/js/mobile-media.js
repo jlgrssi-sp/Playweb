@@ -2,8 +2,8 @@ import { renderQrSvg } from "./mobile.js?v=3";
 import { playRadio, playVideo } from "./player.js?v=9";
 
 const E2EE_MAX_BYTES = 38 * 1024 * 1024; // 38 MB para cifrado cliente AES-GCM fluido en navegador móvil
-const GPHOTOS_CLIENT_ID_STORAGE_KEY = "playweb_gphotos_client_id_v1";
 const GPHOTOS_PICKER_SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly";
+const RECENT_ROOMS_STORAGE_KEY = "playweb_remote_recent_rooms_v1";
 
 let ctx = null;
 let remoteProvider = null;
@@ -31,11 +31,11 @@ const els = {
   secBadge: document.getElementById("mobileMediaSecBadge"),
   pinCode: document.getElementById("mobileMediaPinCode"),
   statusText: document.getElementById("mobileMediaStatusText"),
+  quickRemoteBar: document.getElementById("mobileMediaQuickRemoteBar"),
   localInput: document.getElementById("mobileMediaLocalInput"),
   gphotosBtn: document.getElementById("mobileMediaGooglePhotosBtn"),
-  gphotosConfig: document.getElementById("mobileMediaGPhotosConfig"),
-  gphotosForm: document.getElementById("mobileMediaGPhotosForm"),
-  gphotosClientIdInput: document.getElementById("mobileMediaGPhotosClientIdInput"),
+  gphotosGuide: document.getElementById("mobileMediaGPhotosGuide"),
+  pasteAlbumBtn: document.getElementById("mobileMediaPasteAlbumBtn"),
   albumForm: document.getElementById("mobileMediaAlbumForm"),
   albumInput: document.getElementById("mobileMediaAlbumInput"),
   grid: document.getElementById("mobileMediaGrid"),
@@ -59,25 +59,112 @@ function escHtml(s) {
     .replace(/'/g, "&#39;");
 }
 
-let cachedServerGPhotosClientId = null;
+let cachedServerStatus = null;
+let serverStatusPromise = null;
 let gsiScriptLoadPromise = null;
 
+async function fetchServerAuthMeta() {
+  if (cachedServerStatus !== null) return cachedServerStatus;
+  if (serverStatusPromise) return serverStatusPromise;
+  serverStatusPromise = fetch("/api/auth/status", { cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : {}))
+    .then((data) => {
+      cachedServerStatus = {
+        googlePhotosClientId: String(data?.googlePhotosClientId || "").trim(),
+        lanOrigin: String(data?.lanOrigin || "").trim(),
+      };
+      return cachedServerStatus;
+    })
+    .catch(() => {
+      cachedServerStatus = { googlePhotosClientId: "", lanOrigin: "" };
+      return cachedServerStatus;
+    });
+  return serverStatusPromise;
+}
+
+export function getEffectiveShareOrigin() {
+  const host = String(window.location?.hostname || "").toLowerCase();
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0";
+  if (isLoopback && cachedServerStatus?.lanOrigin) {
+    return cachedServerStatus.lanOrigin;
+  }
+  return window.location.origin;
+}
+
+export async function ensureLanOriginResolved() {
+  await fetchServerAuthMeta();
+  return getEffectiveShareOrigin();
+}
+
 async function resolveGooglePhotosClientId() {
+  const meta = await fetchServerAuthMeta();
+  return meta.googlePhotosClientId || "";
+}
+
+function isAndroidDevice() {
+  return typeof navigator !== "undefined" && /\bAndroid\b/i.test(navigator.userAgent || "");
+}
+
+async function maybeConvertHeicToJpeg(file) {
+  if (!file) return file;
+  const mime = String(file.type || "").toLowerCase();
+  const name = String(file.name || "");
+  const isHeic =
+    mime === "image/heic" ||
+    mime === "image/heif" ||
+    /\.(heic|heif)$/i.test(name);
+  if (!isHeic || typeof document === "undefined") return file;
+
+  const srcBlob = file._blob || file;
+  let objUrl = "";
   try {
-    const localVal = (localStorage.getItem(GPHOTOS_CLIENT_ID_STORAGE_KEY) || "").trim();
-    if (localVal) return localVal;
-  } catch (_) {}
-  if (cachedServerGPhotosClientId !== null) return cachedServerGPhotosClientId;
-  try {
-    const res = await fetch("/api/auth/status", { cache: "no-store" });
-    if (res.ok) {
-      const data = await res.json();
-      cachedServerGPhotosClientId = String(data.googlePhotosClientId || "").trim();
-      return cachedServerGPhotosClientId;
+    let w = 0;
+    let h = 0;
+    let drawSource = null;
+    if (typeof createImageBitmap === "function") {
+      try {
+        const bmp = await createImageBitmap(srcBlob);
+        w = bmp.width;
+        h = bmp.height;
+        drawSource = bmp;
+      } catch (_) {}
     }
-  } catch (_) {}
-  cachedServerGPhotosClientId = "";
-  return "";
+    if (!drawSource) {
+      objUrl = URL.createObjectURL(srcBlob);
+      drawSource = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = objUrl;
+      });
+      w = drawSource.naturalWidth || drawSource.width || 0;
+      h = drawSource.naturalHeight || drawSource.height || 0;
+    }
+    if (!w || !h) return file;
+    const maxSide = 2560;
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    const tw = Math.max(1, Math.round(w * scale));
+    const th = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = tw;
+    canvas.height = th;
+    const c2d = canvas.getContext("2d");
+    if (!c2d) return file;
+    c2d.drawImage(drawSource, 0, 0, tw, th);
+    if (typeof drawSource.close === "function") {
+      try { drawSource.close(); } catch (_) {}
+    }
+    const jpgBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    if (!jpgBlob || !jpgBlob.size) return file;
+    const nextName = (name.replace(/\.(heic|heif)$/i, "") || "foto") + ".jpg";
+    return makePickedFileObject(jpgBlob, nextName, "image/jpeg");
+  } catch (_) {
+    return file;
+  } finally {
+    if (objUrl) {
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+    }
+  }
 }
 
 function loadGoogleGsiClient() {
@@ -371,9 +458,11 @@ async function pickFromGooglePhotos({ clientId, getCreds, onStatus, onManualOpen
 
 function setupGooglePhotosButton({
   buttonEl,
-  configBoxEl,
-  configFormEl,
-  clientIdInputEl,
+  guideBoxEl,
+  nativeInputEl,
+  pasteBtnEl,
+  albumFormEl,
+  albumInputEl,
   statusEl,
   getCreds,
   onPickedFiles,
@@ -381,10 +470,9 @@ function setupGooglePhotosButton({
 }) {
   if (!buttonEl) return;
 
-  // Precarga silenciosa del SDK de Google si ya hay Client ID configurado
+  // Precarga silenciosa del SDK de Google solo si el servidor ya tiene Client ID preconfigurado
   resolveGooglePhotosClientId().then((cid) => {
-    if (cid) {
-      if (clientIdInputEl && !clientIdInputEl.value) clientIdInputEl.value = cid;
+    if (cid && window.isSecureContext !== false) {
       loadGoogleGsiClient().catch(() => {});
     }
   });
@@ -407,42 +495,45 @@ function setupGooglePhotosButton({
 
   async function launchPicker() {
     const clientId = await resolveGooglePhotosClientId();
-    if (!clientId) {
-      if (configBoxEl) {
-        configBoxEl.classList.toggle("hidden");
-        if (!configBoxEl.classList.contains("hidden")) {
-          clientIdInputEl?.focus();
+    if (clientId && window.isSecureContext !== false) {
+      const origLabel = buttonEl.textContent;
+      buttonEl.disabled = true;
+      buttonEl.textContent = "⏳ Google Fotos...";
+      try {
+        const files = await pickFromGooglePhotos({
+          clientId,
+          getCreds,
+          onStatus: (msg) => setStatusHtml(msg),
+          onManualOpenLink: (url) =>
+            setStatusHtml("Pulsa para abrir el selector privado de Google Fotos:", url),
+        });
+        clearStatus();
+        if (files.length) {
+          await onPickedFiles(files);
+          return;
         }
+      } catch (err) {
+        clearStatus();
+        toast?.(String(err?.message || "No se pudo abrir Google Fotos; usa el enlace compartido"));
+      } finally {
+        buttonEl.disabled = false;
+        buttonEl.textContent = origLabel;
       }
-      toast?.("Configura tu Google OAuth Client ID (una sola vez) o usa 🍎 Apple Fotos / Galería");
+    }
+
+    // Sin configuración OAuth previa: experiencia directa 0-config en móvil
+    if (isAndroidDevice() && nativeInputEl) {
+      if (guideBoxEl) guideBoxEl.classList.remove("hidden");
+      nativeInputEl.click();
       return;
     }
 
-    const origLabel = buttonEl.textContent;
-    buttonEl.disabled = true;
-    buttonEl.textContent = "⏳ Google Fotos...";
-    try {
-      const files = await pickFromGooglePhotos({
-        clientId,
-        getCreds,
-        onStatus: (msg) => setStatusHtml(msg),
-        onManualOpenLink: (url) =>
-          setStatusHtml("Pulsa para abrir el selector privado de Google Fotos:", url),
-      });
-      clearStatus();
-      if (files.length) {
-        await onPickedFiles(files);
+    if (guideBoxEl) {
+      const willShow = guideBoxEl.classList.contains("hidden");
+      guideBoxEl.classList.toggle("hidden", !willShow);
+      if (willShow) {
+        setTimeout(() => albumInputEl?.focus(), 60);
       }
-    } catch (err) {
-      clearStatus();
-      const msg = String(err?.message || "No se pudo conectar con Google Fotos");
-      toast?.(msg);
-      if (/client|redirect|origin|unauthorized|invalid_client/i.test(msg) && configBoxEl) {
-        configBoxEl.classList.remove("hidden");
-      }
-    } finally {
-      buttonEl.disabled = false;
-      buttonEl.textContent = origLabel;
     }
   }
 
@@ -450,21 +541,22 @@ function setupGooglePhotosButton({
     launchPicker();
   });
 
-  configFormEl?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const val = (clientIdInputEl?.value || "").trim();
-    if (!val || !val.includes(".apps.googleusercontent.com")) {
-      toast?.("Introduce un Client ID válido (termina en .apps.googleusercontent.com)");
-      clientIdInputEl?.focus();
-      return;
-    }
+  pasteBtnEl?.addEventListener("click", async () => {
+    if (!albumInputEl) return;
     try {
-      localStorage.setItem(GPHOTOS_CLIENT_ID_STORAGE_KEY, val);
+      const txt = (await navigator.clipboard?.readText?.())?.trim() || "";
+      if (txt && /^https?:\/\//i.test(txt)) {
+        albumInputEl.value = txt;
+        if (typeof albumFormEl?.requestSubmit === "function") {
+          albumFormEl.requestSubmit();
+        } else {
+          albumFormEl?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        }
+        return;
+      }
     } catch (_) {}
-    if (configBoxEl) configBoxEl.classList.add("hidden");
-    await loadGoogleGsiClient().catch(() => {});
-    toast?.("✅ Google Photos Client ID guardado");
-    launchPicker();
+    albumInputEl.focus();
+    toast?.("Mantén pulsado dentro del campo y pulsa Pegar");
   });
 }
 
@@ -585,8 +677,36 @@ function clearAllBlobCaches() {
 
 function buildMediaShareUrl(creds) {
   if (!creds) return "";
-  const base = `${window.location.origin}${window.location.pathname}?remote=${encodeURIComponent(creds.room)}&rs=${encodeURIComponent(creds.secret)}&rtab=media`;
+  const origin = getEffectiveShareOrigin();
+  const base = `${origin}${window.location.pathname}?remote=${encodeURIComponent(creds.room)}&rs=${encodeURIComponent(creds.secret)}&rtab=media`;
   return creds.e2eKey ? `${base}#k=${encodeURIComponent(creds.e2eKey)}` : base;
+}
+
+function renderQuickRemoteSendBar() {
+  const bar = els.quickRemoteBar;
+  if (!bar) return;
+  let recents = [];
+  try {
+    const raw = localStorage.getItem(RECENT_ROOMS_STORAGE_KEY);
+    if (raw) recents = JSON.parse(raw);
+  } catch (_) {}
+  if (!Array.isArray(recents) || !recents.length || !remoteProvider?.openController) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  const btns = recents
+    .slice(0, 3)
+    .map(
+      (r) =>
+        `<button type="button" class="btn btn-primary" data-mm-quick-room="${escHtml(r.room)}">📤 Enviar a ${escHtml(r.label || "Pantalla TV/PC")}</button>`
+    )
+    .join("");
+  bar.innerHTML = `
+    <div style="font-size:0.86rem;font-weight:700;">📺 ¿Quieres enviar fotos o vídeos desde este móvil a tu pantalla?</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;">${btns}</div>
+  `;
+  bar.classList.remove("hidden");
 }
 
 function refreshPairingCardUI() {
@@ -743,6 +863,7 @@ async function openMediaItem(item) {
         subtitle: item.isLocal ? "Archivo local" : "Compartido desde tu móvil",
         isLive: false,
         url: playUrl,
+        options: Array.isArray(item.options) && item.options.length ? item.options : undefined,
         format: "mp4",
       });
       return;
@@ -887,11 +1008,27 @@ export async function handleMobileMediaCommand(action, value) {
     return true;
   }
   if (action === "media_prev") {
-    if (lightboxList.length) await showPhotoAtIndex(lightboxIdx - 1);
+    if (lightboxList.length) {
+      await showPhotoAtIndex(lightboxIdx - 1);
+    } else {
+      const photos = getAllVisibleItems().filter((it) => it.kind === "photo");
+      if (photos.length) {
+        lightboxList = photos;
+        await showPhotoAtIndex(photos.length - 1);
+      }
+    }
     return true;
   }
   if (action === "media_next") {
-    if (lightboxList.length) await showPhotoAtIndex(lightboxIdx + 1);
+    if (lightboxList.length) {
+      await showPhotoAtIndex(lightboxIdx + 1);
+    } else {
+      const photos = getAllVisibleItems().filter((it) => it.kind === "photo");
+      if (photos.length) {
+        lightboxList = photos;
+        await showPhotoAtIndex(0);
+      }
+    }
     return true;
   }
   if (action === "media_slideshow") {
@@ -913,8 +1050,26 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
   remoteProvider = remoteCtrl;
 
   refreshPairingCardUI();
+  renderQuickRemoteSendBar();
+  ensureLanOriginResolved().then(() => {
+    refreshPairingCardUI();
+  });
   remoteProvider?.connectHostStream?.();
   refreshRemoteMediaList();
+
+  els.quickRemoteBar?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-mm-quick-room]");
+    if (!btn) return;
+    const roomId = btn.dataset.mmQuickRoom;
+    let recents = [];
+    try {
+      recents = JSON.parse(localStorage.getItem(RECENT_ROOMS_STORAGE_KEY) || "[]");
+    } catch (_) {}
+    const found = Array.isArray(recents) ? recents.find((r) => r.room === roomId) : null;
+    if (found && remoteProvider?.openController) {
+      remoteProvider.openController(found.room, found.secret, { tab: "media", e2eKey: found.e2eKey || "" });
+    }
+  });
 
   els.filterTabs?.addEventListener("click", (e) => {
     const btn = e.target.closest(".seg-btn[data-mmfilter]");
@@ -964,9 +1119,10 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     ctx?.toast("Sesión multimedia cerrada y archivos borrados");
   });
 
-  function addLocalFilesToGallery(files) {
+  async function addLocalFilesToGallery(files) {
     if (!files?.length) return;
-    for (const f of files) {
+    for (const rawFile of files) {
+      const f = await maybeConvertHeicToJpeg(rawFile);
       const id = `loc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const localUrl = URL.createObjectURL(f._blob || f);
       blobUrlCache.set(id, localUrl);
@@ -992,13 +1148,15 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
 
   setupGooglePhotosButton({
     buttonEl: els.gphotosBtn,
-    configBoxEl: els.gphotosConfig,
-    configFormEl: els.gphotosForm,
-    clientIdInputEl: els.gphotosClientIdInput,
+    guideBoxEl: els.gphotosGuide,
+    nativeInputEl: els.localInput,
+    pasteBtnEl: els.pasteAlbumBtn,
+    albumFormEl: els.albumForm,
+    albumInputEl: els.albumInput,
     statusEl: els.statusText,
     getCreds: () => activeHostCreds || remoteProvider?.getHostCreds(),
-    onPickedFiles: (files) => {
-      addLocalFilesToGallery(files);
+    onPickedFiles: async (files) => {
+      await addLocalFilesToGallery(files);
       ctx?.toast(`📸 ${files.length} archivo${files.length === 1 ? "" : "s"} de Google Fotos añadidos`);
     },
     toast: (msg) => ctx?.toast(msg),
@@ -1109,9 +1267,8 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   const pinCode = document.getElementById("remoteMediaPinCode");
   const fileInput = document.getElementById("remoteMediaFileInput");
   const gphotosBtn = document.getElementById("remoteGooglePhotosBtn");
-  const gphotosConfig = document.getElementById("remoteGPhotosConfig");
-  const gphotosConfigForm = document.getElementById("remoteGPhotosConfigForm");
-  const gphotosClientIdInput = document.getElementById("remoteGPhotosClientIdInput");
+  const gphotosGuide = document.getElementById("remoteGPhotosGuide");
+  const pasteAlbumBtn = document.getElementById("remoteMediaPasteAlbumBtn");
   const albumForm = document.getElementById("remoteMediaAlbumForm");
   const albumInput = document.getElementById("remoteMediaAlbumInput");
   const uploadStatus = document.getElementById("remoteMediaUploadStatus");
@@ -1193,7 +1350,11 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
     let uploadedOk = 0;
 
     for (let i = 0; i < files.length; i += 1) {
-      const f = files[i];
+      if (uploadStatus) {
+        uploadStatus.classList.remove("hidden");
+        uploadStatus.textContent = `📤 Preparando ${i + 1}/${files.length}: ${files[i].name}...`;
+      }
+      const f = await maybeConvertHeicToJpeg(files[i]);
       const kind = inferKindFromMime(f.type, f.name);
       const useE2ee = Boolean(aesKey && f.size <= E2EE_MAX_BYTES);
 
@@ -1264,9 +1425,11 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
 
   setupGooglePhotosButton({
     buttonEl: gphotosBtn,
-    configBoxEl: gphotosConfig,
-    configFormEl: gphotosConfigForm,
-    clientIdInputEl: gphotosClientIdInput,
+    guideBoxEl: gphotosGuide,
+    nativeInputEl: fileInput,
+    pasteBtnEl: pasteAlbumBtn,
+    albumFormEl: albumForm,
+    albumInputEl: albumInput,
     statusEl: uploadStatus,
     getCreds: () => getCtrlCreds?.(),
     onPickedFiles: async (files) => {

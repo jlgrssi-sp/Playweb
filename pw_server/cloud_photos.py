@@ -183,6 +183,72 @@ def fetch_icloud_shared_album(raw_url, *, post_json_fn=None):
     }
 
 
+def _walk_af_for_media(node, results):
+    """Recorre la estructura JSON de AF_initDataCallback para identificar fotos y vídeos."""
+    if isinstance(node, list):
+        # Detectar tupla de elemento multimedia en Google Photos:
+        # suele contener ["https://lh3.googleusercontent.com/...", width, height, ...]
+        direct_lh3 = ""
+        direct_video_dl = ""
+        nested_video_hint = False
+
+        for el in node:
+            if isinstance(el, str):
+                s = el.replace("\\u003d", "=").replace("\\/", "/").strip()
+                if s.startswith("https://lh3.googleusercontent.com/") and "/a/" not in s and "/a-/" not in s:
+                    base = s.split("=", 1)[0]
+                    if len(base) >= 48 and not direct_lh3:
+                        direct_lh3 = base
+                elif s.startswith("https://video-downloads.googleusercontent.com/") and not direct_video_dl:
+                    direct_video_dl = s
+                elif s.startswith("video/") or "=m18" in s or "=m22" in s or "=m37" in s or "=dv" in s:
+                    nested_video_hint = True
+            elif isinstance(el, list) and el:
+                first = el[0]
+                if (
+                    isinstance(first, str)
+                    and first.startswith("https://lh3.googleusercontent.com/")
+                    and "/a/" not in first
+                    and "/a-/" not in first
+                    and len(el) >= 3
+                    and isinstance(el[1], int)
+                    and isinstance(el[2], int)
+                ):
+                    base = first.split("=", 1)[0]
+                    if len(base) >= 48 and not direct_lh3:
+                        direct_lh3 = base
+                # Sub-bloque de metadatos de vídeo: en Google Photos suele incluir
+                # duración positiva, URLs de stream o streams MPEG-DASH / MP4.
+                for sub in el:
+                    if isinstance(sub, str):
+                        ss = sub.replace("\\u003d", "=").replace("\\/", "/")
+                        if ss.startswith("https://video-downloads.googleusercontent.com/") and not direct_video_dl:
+                            direct_video_dl = ss
+                            nested_video_hint = True
+                        elif ss.startswith("video/") or "=m22" in ss or "=m18" in ss or "=dv" in ss:
+                            nested_video_hint = True
+            elif isinstance(el, dict):
+                # Diccionarios de metadatos internos de Google Photos para vídeo suelen llevar claves con stream/duración
+                for dk, dv in el.items():
+                    if isinstance(dv, str) and "video-downloads.googleusercontent.com" in dv:
+                        direct_video_dl = dv.replace("\\u003d", "=").replace("\\/", "/")
+                        nested_video_hint = True
+                    elif isinstance(dv, list) and dv and any(
+                        isinstance(x, str) and ("video/" in x or "video-downloads" in x) for x in dv[:6]
+                    ):
+                        nested_video_hint = True
+
+        if direct_lh3:
+            results.append((direct_lh3, bool(direct_video_dl or nested_video_hint), direct_video_dl))
+            return
+
+        for child in node:
+            _walk_af_for_media(child, results)
+    elif isinstance(node, dict):
+        for val in node.values():
+            _walk_af_for_media(val, results)
+
+
 def _extract_google_photos_from_html(html_text):
     title = ""
     tm = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', html_text, re.IGNORECASE)
@@ -190,48 +256,119 @@ def _extract_google_photos_from_html(html_text):
         title = html.unescape(tm.group(1).strip())
         title = re.sub(r"\s*-\s*Google Photos\s*$", "", title, flags=re.IGNORECASE)
 
-    # Buscar bloques AF_initDataCallback con URLs públicas de contenido (lh3.googleusercontent.com/pw/...)
-    urls = []
+    # Buscar también URLs directas video-downloads presentes en el documento
+    video_dl_urls = [
+        m.group(0).replace("\\u003d", "=").replace("\\/", "/")
+        for m in re.finditer(r'https://video-downloads\.googleusercontent\.com/[^"\'\\<>\s]+', html_text)
+    ]
+
+    entries = []
     seen = set()
 
-    def _add_url(raw_u):
-        clean = raw_u.replace("\\u003d", "=").replace("\\/", "/").strip()
+    def _add_entry(base_u, is_video=False, explicit_video_url=""):
+        clean = base_u.replace("\\u003d", "=").replace("\\/", "/").strip()
         if not clean.startswith("https://lh3.googleusercontent.com/"):
             return
-        # Excluir avatares/iconos del sistema (/a/ o tamaños tiny <=120px)
         if "/a/" in clean or "/a-/" in clean:
             return
         base = clean.split("=", 1)[0]
         if len(base) < 48 or base in seen:
             return
         seen.add(base)
-        urls.append((base + "=w1920-h1080", base + "=w640-h480"))
+        entries.append((base, bool(is_video), explicit_video_url))
 
     for cb in re.finditer(r"AF_initDataCallback\(\{.*?data:(\[.*?\])\s*(?:,\s*sideChannel:|\}\);)", html_text, re.DOTALL):
         chunk = cb.group(1)
-        for m in re.finditer(r'"(https://lh3\.googleusercontent\.com/pw/[^"\\]+)"', chunk):
-            _add_url(m.group(1))
-        if not urls:
-            for m in re.finditer(r'"(https://lh3\.googleusercontent\.com/[A-Za-z0-9_-]{40,}[^"\\]*)"', chunk):
-                _add_url(m.group(1))
+        parsed_chunk = None
+        try:
+            parsed_chunk = json.loads(chunk)
+        except Exception:
+            parsed_chunk = None
 
-    if not urls:
+        if parsed_chunk is not None:
+            found_structured = []
+            _walk_af_for_media(parsed_chunk, found_structured)
+            for base_u, is_vid, v_dl in found_structured:
+                _add_entry(base_u, is_video=is_vid, explicit_video_url=v_dl)
+
+        # Respaldo por expresiones regulares si no hubo bloques estructurados válidos
+        if not entries:
+            for m in re.finditer(r'"(https://lh3\.googleusercontent\.com/pw/[^"\\]+)"', chunk):
+                # Detectar si justo alrededor del match en el chunk JSON hay pistas de vídeo
+                ctx_slice = chunk[m.start():min(len(chunk), m.end() + 900)]
+                is_vid = bool(
+                    re.search(r'video-downloads\.googleusercontent\.com|=dv\b|=m22\b|=m18\b|"video/', ctx_slice)
+                )
+                vdl_m = re.search(r'(https://video-downloads\.googleusercontent\.com/[^"\\]+)', ctx_slice)
+                _add_entry(
+                    m.group(1),
+                    is_video=is_vid,
+                    explicit_video_url=(vdl_m.group(1).replace("\\u003d", "=").replace("\\/", "/") if vdl_m else ""),
+                )
+            if not entries:
+                for m in re.finditer(r'"(https://lh3\.googleusercontent\.com/[A-Za-z0-9_-]{40,}[^"\\]*)"', chunk):
+                    _add_entry(m.group(1))
+
+    if not entries:
         for m in re.finditer(r'https://lh3\.googleusercontent\.com/pw/[A-Za-z0-9_-]{25,}', html_text):
-            _add_url(m.group(0))
+            ctx_slice = html_text[m.start():min(len(html_text), m.end() + 900)]
+            is_vid = bool(re.search(r'video-downloads\.googleusercontent\.com|=dv\b|=m22\b|=m18\b|"video/', ctx_slice))
+            _add_entry(m.group(0), is_video=is_vid)
 
     items = []
-    for idx, (full_u, thumb_u) in enumerate(urls[:120]):
-        items.append({
-            "id": f"cld_gp_{idx}_{hash(full_u) & 0xfffffff:07x}",
-            "name": f"{title or 'Google Fotos'} · {idx + 1}",
-            "kind": "photo",
-            "mime": "image/jpeg",
-            "size": 0,
-            "encrypted": False,
-            "provider": "google_photos",
-            "url": full_u,
-            "thumb": thumb_u,
-        })
+    # Si la página compartida (p. ej. un solo vídeo compartido) tiene video-downloads pero _add_entry no lo emparejó
+    unused_vdl = [u for u in video_dl_urls if not any(e[2] == u for e in entries)]
+
+    for idx, (base_u, is_vid, v_dl) in enumerate(entries[:120]):
+        thumb_u = base_u + "=w640-h480"
+        if is_vid:
+            options = []
+            if v_dl:
+                options.append({"url": v_dl, "format": "mp4", "label": "Google Fotos HD"})
+            options.append({"url": base_u + "=m22", "format": "mp4", "label": "720p MP4"})
+            options.append({"url": base_u + "=m18", "format": "mp4", "label": "360p MP4"})
+            options.append({"url": base_u + "=dv", "format": "mp4", "label": "Original"})
+            items.append({
+                "id": f"cld_gp_{idx}_{hash(base_u) & 0xfffffff:07x}",
+                "name": f"{title or 'Google Fotos'} · Vídeo {idx + 1}",
+                "kind": "video",
+                "mime": "video/mp4",
+                "size": 0,
+                "encrypted": False,
+                "provider": "google_photos",
+                "url": options[0]["url"],
+                "options": options,
+                "thumb": thumb_u,
+            })
+        else:
+            full_u = base_u + "=w1920-h1080"
+            items.append({
+                "id": f"cld_gp_{idx}_{hash(full_u) & 0xfffffff:07x}",
+                "name": f"{title or 'Google Fotos'} · {idx + 1}",
+                "kind": "photo",
+                "mime": "image/jpeg",
+                "size": 0,
+                "encrypted": False,
+                "provider": "google_photos",
+                "url": full_u,
+                "thumb": thumb_u,
+            })
+
+    if not items and unused_vdl:
+        for idx, vu in enumerate(unused_vdl[:20]):
+            items.append({
+                "id": f"cld_gp_vid_{idx}_{hash(vu) & 0xfffffff:07x}",
+                "name": f"{title or 'Google Fotos'} · Vídeo {idx + 1}",
+                "kind": "video",
+                "mime": "video/mp4",
+                "size": 0,
+                "encrypted": False,
+                "provider": "google_photos",
+                "url": vu,
+                "options": [{"url": vu, "format": "mp4", "label": "Google Fotos"}],
+                "thumb": "",
+            })
+
     return title or "Álbum de Google Fotos", items
 
 

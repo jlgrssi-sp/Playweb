@@ -1,7 +1,12 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
 import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=8";
-import { generateE2eKeyB64, initMobileRemoteMediaTab } from "./mobile-media.js?v=2";
+import {
+  ensureLanOriginResolved,
+  generateE2eKeyB64,
+  getEffectiveShareOrigin,
+  initMobileRemoteMediaTab,
+} from "./mobile-media.js?v=3";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 const REMOTE_RECENT_ROOMS_KEY = "playweb_remote_recent_rooms_v1";
@@ -126,7 +131,7 @@ export function initRemoteControl({
   }
 
   function getHostShareUrl(creds) {
-    const base = `${window.location.origin}${window.location.pathname}?remote=${encodeURIComponent(creds.room)}&rs=${encodeURIComponent(creds.secret)}`;
+    const base = `${getEffectiveShareOrigin()}${window.location.pathname}?remote=${encodeURIComponent(creds.room)}&rs=${encodeURIComponent(creds.secret)}`;
     return creds.e2eKey ? `${base}#k=${encodeURIComponent(creds.e2eKey)}` : base;
   }
 
@@ -408,6 +413,9 @@ export function initRemoteControl({
   function openHostModal() {
     hostCreds = getOrCreateHostCreds();
     renderHostModal(hostCreds);
+    ensureLanOriginResolved().then(() => {
+      if (hostCreds) renderHostModal(hostCreds);
+    });
     connectHostStream(hostCreds);
     if (els.hostModal) els.hostModal.classList.remove("hidden");
   }

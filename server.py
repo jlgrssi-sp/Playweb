@@ -102,6 +102,32 @@ _PROXY_ACTIVE_SEM = threading.BoundedSemaphore(MAX_PROXY_STREAMS)
 def _cloud_urlopen(req, timeout=10):
     return urllib.request.urlopen(req, timeout=timeout, context=STRICT_SSL_CTX)
 
+
+_LAN_IP_CACHE = None
+
+
+def _get_lan_ip():
+    """Detecta la IP local de la red Wi-Fi/LAN para que el móvil pueda escanear el QR incluso desde localhost."""
+    global _LAN_IP_CACHE
+    if _LAN_IP_CACHE is not None:
+        return _LAN_IP_CACHE
+    ip = ""
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.2)
+        try:
+            s.connect(("192.0.2.1", 80))
+            cand = s.getsockname()[0]
+            if cand and not cand.startswith("127.") and cand != "0.0.0.0":
+                ip = cand
+        finally:
+            s.close()
+    except Exception:
+        pass
+    _LAN_IP_CACHE = ip
+    return ip
+
 # Caché simple en memoria: { key: (timestamp, data) }
 CACHE = {}
 
@@ -2744,11 +2770,19 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             })
 
         if path == "/api/auth/status":
+            lan_ip = _get_lan_ip()
+            req_host = str(self.headers.get("Host") or "")
+            port_part = req_host.rsplit(":", 1)[1] if ":" in req_host else str(PORT)
+            lan_origin = ""
+            if lan_ip:
+                proto = "https" if str(self.headers.get("X-Forwarded-Proto") or "").lower() == "https" else "http"
+                lan_origin = f"{proto}://{lan_ip}" + (f":{port_part}" if port_part and port_part not in ("80", "443") else "")
             return self.send_json(200, {
                 "ok": True,
                 "authRequired": bool(ACCESS_CODE),
                 "authenticated": self._is_authorized(qs),
                 "googlePhotosClientId": os.environ.get("GOOGLE_PHOTOS_CLIENT_ID", "").strip(),
+                "lanOrigin": lan_origin,
             })
 
         if path.startswith("/api/") and not self._is_authorized(qs):

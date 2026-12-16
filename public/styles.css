@@ -5201,6 +5201,52 @@ html[data-theme="light"] .remote-media-sent-row {
   border-color: rgba(15, 23, 42, 0.1);
 }
 
+.gphotos-guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-main);
+}
+
+.gphotos-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
+  font-weight: 700;
+  text-decoration: none;
+  border: 1px solid rgba(129, 140, 248, 0.45);
+}
+
+html[data-theme="light"] .gphotos-open-link {
+  background: #e0e7ff;
+  color: #3730a3;
+  border-color: rgba(79, 70, 229, 0.35);
+}
+
+.mobile-media-quick-remote-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(99, 102, 241, 0.14));
+  border: 1px solid rgba(16, 185, 129, 0.38);
+}
+
+html[data-theme="light"] .mobile-media-quick-remote-bar {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(99, 102, 241, 0.1));
+  border-color: rgba(5, 150, 105, 0.35);
+}
+
 
 
 
