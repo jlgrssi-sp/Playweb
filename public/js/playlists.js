@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=9";
+import { playAudioTrack, playYouTube, syncActivePlaylistQueue, prewarmTracks } from "./player.js?v=10";
 import {
   getEffectiveOwnerToken,
   getDisplayName,

@@ -1,4 +1,4 @@
-import { playAudioTrack, playRadio, playYouTube } from "./player.js?v=9";
+import { playAudioTrack, playRadio, playYouTube } from "./player.js?v=10";
 
 const NEWS_VOICE_STORAGE_KEY = "playweb_news_voice_v1";
 

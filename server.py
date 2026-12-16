@@ -43,10 +43,8 @@ from pw_server.news import (
     fetch_news_article as _fetch_news_article_impl,
     fetch_news_tts_audio as _fetch_news_tts_audio_impl,
 )
-from pw_server.cloud_photos import fetch_shared_cloud_album as _fetch_shared_cloud_album
 from pw_server.remote import RemoteRoomRegistry
 from pw_server.remote_media import (
-    add_cloud_album_items as _add_cloud_album_items,
     cleanup_room_media_dir as _cleanup_remote_media_dir,
     delete_remote_media as _delete_remote_media,
     get_remote_media_entry as _get_remote_media_entry,
@@ -3382,40 +3380,6 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(500, {"error": str(e)})
-
-        if path == "/api/remote/media/album":
-            client_ip = self._get_client_ip()
-            if not _check_rate_limit("remote_media_album", client_ip, max_requests=25, window_seconds=60):
-                return self.send_json(429, {"error": "Demasiadas importaciones seguidas. Espera un minuto."})
-            try:
-                body = self.read_json_body()
-                album_url = str(body.get("url") or "").strip()
-                room_id = str(body.get("room") or self.headers.get("X-Remote-Room") or "").strip()
-                secret = str(body.get("secret") or self.headers.get("X-Remote-Secret") or "").strip()
-                room = _ensure_remote_room(room_id, secret, create=False)
-                if not room:
-                    return self.send_json(404, {"error": "Sala multimedia no conectada o caducada."})
-                album = _fetch_shared_cloud_album(
-                    album_url,
-                    http_fetch_fn=http_fetch,
-                    is_safe_url_fn=is_safe_public_url,
-                    cache_get_fn=cache_get,
-                    cache_set_fn=cache_set,
-                )
-                added = _add_cloud_album_items(room, room_id, album.get("items") or [])
-                return self.send_json(200, {
-                    "ok": True,
-                    "provider": album.get("provider") or "",
-                    "albumTitle": album.get("albumTitle") or "",
-                    "added": added,
-                    "count": len(album.get("items") or []),
-                })
-            except PermissionError as e:
-                return self.send_json(403, {"error": str(e)})
-            except ValueError as e:
-                return self.send_json(400, {"error": str(e)})
-            except Exception as e:
-                return self.send_json(502, {"error": f"No se pudo importar el álbum: {e}"})
 
         if path == "/api/remote/media/google-fetch":
             client_ip = self._get_client_ip()

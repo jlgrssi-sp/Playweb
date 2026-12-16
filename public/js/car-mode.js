@@ -13,7 +13,7 @@ import {
   adjustVolume,
   toggleMute,
   stopAudio,
-} from "./player.js?v=9";
+} from "./player.js?v=10";
 import { getAllPlaylists } from "./playlists.js?v=18";
 import {
   createWakeWordController,

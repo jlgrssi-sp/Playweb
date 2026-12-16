@@ -1,5 +1,5 @@
 import { renderQrSvg } from "./mobile.js?v=3";
-import { playRadio, playVideo } from "./player.js?v=9";
+import { playRadio, playVideo } from "./player.js?v=10";
 
 const E2EE_MAX_BYTES = 38 * 1024 * 1024; // 38 MB para cifrado cliente AES-GCM fluido en navegador móvil
 const GPHOTOS_PICKER_SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly";
@@ -34,10 +34,7 @@ const els = {
   quickRemoteBar: document.getElementById("mobileMediaQuickRemoteBar"),
   localInput: document.getElementById("mobileMediaLocalInput"),
   gphotosBtn: document.getElementById("mobileMediaGooglePhotosBtn"),
-  gphotosGuide: document.getElementById("mobileMediaGPhotosGuide"),
-  pasteAlbumBtn: document.getElementById("mobileMediaPasteAlbumBtn"),
-  albumForm: document.getElementById("mobileMediaAlbumForm"),
-  albumInput: document.getElementById("mobileMediaAlbumInput"),
+  gphotosNotice: document.getElementById("mobileMediaGPhotosNotice"),
   grid: document.getElementById("mobileMediaGrid"),
 
   photoModal: document.getElementById("mobilePhotoViewerModal"),
@@ -458,11 +455,8 @@ async function pickFromGooglePhotos({ clientId, getCreds, onStatus, onManualOpen
 
 function setupGooglePhotosButton({
   buttonEl,
-  guideBoxEl,
+  noticeBoxEl,
   nativeInputEl,
-  pasteBtnEl,
-  albumFormEl,
-  albumInputEl,
   statusEl,
   getCreds,
   onPickedFiles,
@@ -470,7 +464,7 @@ function setupGooglePhotosButton({
 }) {
   if (!buttonEl) return;
 
-  // Precarga silenciosa del SDK de Google solo si el servidor ya tiene Client ID preconfigurado
+  // Precarga silenciosa del SDK de Google solo si el servidor ya tiene GOOGLE_PHOTOS_CLIENT_ID configurado
   resolveGooglePhotosClientId().then((cid) => {
     if (cid && window.isSecureContext !== false) {
       loadGoogleGsiClient().catch(() => {});
@@ -481,7 +475,7 @@ function setupGooglePhotosButton({
     if (!statusEl) return;
     statusEl.classList.remove("hidden");
     if (pickerLinkUrl) {
-      statusEl.innerHTML = `${escHtml(text)} <a href="${escHtml(pickerLinkUrl)}" target="_blank" rel="noopener noreferrer" class="btn-mini" style="display:inline-flex;margin-left:6px;text-decoration:none;">📸 Abrir selector de Google Fotos</a>`;
+      statusEl.innerHTML = `${escHtml(text)} <a href="${escHtml(pickerLinkUrl)}" target="_blank" rel="noopener noreferrer" class="btn-mini" style="display:inline-flex;margin-left:6px;text-decoration:none;">📸 Abrir Google Fotos</a>`;
     } else {
       statusEl.textContent = text;
     }
@@ -494,7 +488,9 @@ function setupGooglePhotosButton({
   }
 
   async function launchPicker() {
+    if (noticeBoxEl) noticeBoxEl.classList.add("hidden");
     const clientId = await resolveGooglePhotosClientId();
+
     if (clientId && window.isSecureContext !== false) {
       const origLabel = buttonEl.textContent;
       buttonEl.disabled = true;
@@ -505,58 +501,49 @@ function setupGooglePhotosButton({
           getCreds,
           onStatus: (msg) => setStatusHtml(msg),
           onManualOpenLink: (url) =>
-            setStatusHtml("Pulsa para abrir el selector privado de Google Fotos:", url),
+            setStatusHtml("Pulsa para elegir en tu cuenta de Google Fotos:", url),
         });
         clearStatus();
         if (files.length) {
           await onPickedFiles(files);
-          return;
         }
+        return;
       } catch (err) {
         clearStatus();
-        toast?.(String(err?.message || "No se pudo abrir Google Fotos; usa el enlace compartido"));
+        toast?.(String(err?.message || "No se pudo abrir el selector de Google Fotos"));
+        return;
       } finally {
         buttonEl.disabled = false;
         buttonEl.textContent = origLabel;
       }
     }
 
-    // Sin configuración OAuth previa: experiencia directa 0-config en móvil
+    // En Android, el selector nativo del sistema abre Google Fotos directamente sin enlaces ni OAuth
     if (isAndroidDevice() && nativeInputEl) {
-      if (guideBoxEl) guideBoxEl.classList.remove("hidden");
       nativeInputEl.click();
       return;
     }
 
-    if (guideBoxEl) {
-      const willShow = guideBoxEl.classList.contains("hidden");
-      guideBoxEl.classList.toggle("hidden", !willShow);
-      if (willShow) {
-        setTimeout(() => albumInputEl?.focus(), 60);
-      }
+    // En iOS / web sin OAuth en servidor o sin HTTPS: explicar claramente qué falta
+    if (noticeBoxEl) {
+      const insecure = window.isSecureContext === false;
+      noticeBoxEl.innerHTML = insecure
+        ? `<div class="gphotos-guide-steps"><span>🔒 Para abrir tu cuenta de <strong>Google Fotos</strong> en iPhone/Web hace falta abrir PlayWeb por <strong>HTTPS</strong> con <code>GOOGLE_PHOTOS_CLIENT_ID</code> activado en el servidor.</span><span>💡 Mientras tanto, en <strong>🍎 Apple Fotos</strong> puedes elegir al instante tus fotos y vídeos del móvil sin enlaces.</span></div>`
+        : `<div class="gphotos-guide-steps"><span>☁️ El acceso directo a tu cuenta de <strong>Google Fotos</strong> en iPhone/Web requiere activar <code>GOOGLE_PHOTOS_CLIENT_ID</code> en el servidor de PlayWeb.</span><span>💡 Desde un móvil Android ya funciona directamente, o usa <strong>🍎 Apple Fotos</strong> en iPhone para elegir fotos y vídeos sin enlaces.</span></div>`;
+      noticeBoxEl.classList.remove("hidden");
+    } else {
+      toast?.("Usa 🍎 Apple Fotos o abre desde Android para elegir Google Fotos directamente");
     }
   }
 
   buttonEl.addEventListener("click", () => {
+    const knownClientId = cachedServerStatus?.googlePhotosClientId || "";
+    if ((!knownClientId || window.isSecureContext === false) && isAndroidDevice() && nativeInputEl) {
+      if (noticeBoxEl) noticeBoxEl.classList.add("hidden");
+      nativeInputEl.click();
+      return;
+    }
     launchPicker();
-  });
-
-  pasteBtnEl?.addEventListener("click", async () => {
-    if (!albumInputEl) return;
-    try {
-      const txt = (await navigator.clipboard?.readText?.())?.trim() || "";
-      if (txt && /^https?:\/\//i.test(txt)) {
-        albumInputEl.value = txt;
-        if (typeof albumFormEl?.requestSubmit === "function") {
-          albumFormEl.requestSubmit();
-        } else {
-          albumFormEl?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-        }
-        return;
-      }
-    } catch (_) {}
-    albumInputEl.focus();
-    toast?.("Mantén pulsado dentro del campo y pulsa Pegar");
   });
 }
 
@@ -1148,11 +1135,8 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
 
   setupGooglePhotosButton({
     buttonEl: els.gphotosBtn,
-    guideBoxEl: els.gphotosGuide,
+    noticeBoxEl: els.gphotosNotice,
     nativeInputEl: els.localInput,
-    pasteBtnEl: els.pasteAlbumBtn,
-    albumFormEl: els.albumForm,
-    albumInputEl: els.albumInput,
     statusEl: els.statusText,
     getCreds: () => activeHostCreds || remoteProvider?.getHostCreds(),
     onPickedFiles: async (files) => {
@@ -1160,40 +1144,6 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
       ctx?.toast(`📸 ${files.length} archivo${files.length === 1 ? "" : "s"} de Google Fotos añadidos`);
     },
     toast: (msg) => ctx?.toast(msg),
-  });
-
-  els.albumForm?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const albumUrl = (els.albumInput?.value || "").trim();
-    if (!albumUrl) return;
-    const creds = activeHostCreds || remoteProvider?.getHostCreds();
-    if (!creds) return;
-    const submitBtn = els.albumForm.querySelector("button[type='submit']");
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Cargando...";
-    }
-    try {
-      // Asegurar que la sala host esté registrada antes de importar el álbum
-      await ensureRoomRegistered(creds);
-      const res = await fetch("/api/remote/media/album", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ room: creds.room, secret: creds.secret, url: albumUrl }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "No se pudo importar el álbum");
-      if (els.albumInput) els.albumInput.value = "";
-      await refreshRemoteMediaList();
-      ctx?.toast(`☁️ ${data.albumTitle || "Álbum"}: ${data.count || 0} fotos/vídeos cargados`);
-    } catch (err) {
-      ctx?.toast(err.message || "Error importando álbum");
-    } finally {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "☁️ Importar álbum";
-      }
-    }
   });
 
   els.grid?.addEventListener("click", async (e) => {
@@ -1267,10 +1217,7 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   const pinCode = document.getElementById("remoteMediaPinCode");
   const fileInput = document.getElementById("remoteMediaFileInput");
   const gphotosBtn = document.getElementById("remoteGooglePhotosBtn");
-  const gphotosGuide = document.getElementById("remoteGPhotosGuide");
-  const pasteAlbumBtn = document.getElementById("remoteMediaPasteAlbumBtn");
-  const albumForm = document.getElementById("remoteMediaAlbumForm");
-  const albumInput = document.getElementById("remoteMediaAlbumInput");
+  const gphotosNotice = document.getElementById("remoteGPhotosNotice");
   const uploadStatus = document.getElementById("remoteMediaUploadStatus");
   const sentList = document.getElementById("remoteMediaSentList");
   const prevBtn = document.getElementById("remoteMediaPrevBtn");
@@ -1425,11 +1372,8 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
 
   setupGooglePhotosButton({
     buttonEl: gphotosBtn,
-    guideBoxEl: gphotosGuide,
+    noticeBoxEl: gphotosNotice,
     nativeInputEl: fileInput,
-    pasteBtnEl: pasteAlbumBtn,
-    albumFormEl: albumForm,
-    albumInputEl: albumInput,
     statusEl: uploadStatus,
     getCreds: () => getCtrlCreds?.(),
     onPickedFiles: async (files) => {
@@ -1467,37 +1411,6 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   prevBtn?.addEventListener("click", () => sendCmd?.("media_prev"));
   nextBtn?.addEventListener("click", () => sendCmd?.("media_next"));
   slideBtn?.addEventListener("click", () => sendCmd?.("media_slideshow"));
-  albumForm?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const albumUrl = (albumInput?.value || "").trim();
-    if (!albumUrl) return;
-    const creds = getCtrlCreds?.();
-    if (!creds) {
-      toast?.("No hay ninguna pantalla conectada");
-      return;
-    }
-    if (uploadStatus) {
-      uploadStatus.classList.remove("hidden");
-      uploadStatus.textContent = "☁️ Importando álbum compartido a la pantalla...";
-    }
-    try {
-      const res = await fetch("/api/remote/media/album", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ room: creds.room, secret: creds.secret, url: albumUrl }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "No se pudo importar el álbum");
-      if (albumInput) albumInput.value = "";
-      await refreshSentList();
-      if (sentItems[0]) sendCmd?.("media_show", sentItems[0].id);
-      toast?.(`☁️ ${data.albumTitle || "Álbum"} enviado (${data.count || 0} elementos)`);
-    } catch (err) {
-      toast?.(err.message || "Error al importar álbum");
-    } finally {
-      if (uploadStatus) uploadStatus.classList.add("hidden");
-    }
-  });
   clearBtn?.addEventListener("click", async () => {
     const creds = getCtrlCreds?.();
     if (!creds) return;

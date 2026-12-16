@@ -1,4 +1,4 @@
-import { playAudioTrack, playYouTube, enqueueAudioTracks } from "./player.js?v=9";
+import { playAudioTrack, playYouTube, enqueueAudioTracks } from "./player.js?v=10";
 import { openAddToPlaylistModal } from "./playlists.js?v=18";
 
 let ctx = null;

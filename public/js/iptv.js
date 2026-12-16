@@ -1,4 +1,4 @@
-import { playVideo, isEpisodeWatched } from "./player.js?v=9";
+import { playVideo, isEpisodeWatched } from "./player.js?v=10";
 import { renderEpgHtml } from "./tv.js?v=8";
 import { renderQrSvg } from "./mobile.js?v=3";
 import {

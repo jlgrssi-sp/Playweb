@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=23" />
+  <link rel="stylesheet" href="./styles.css?v=24" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -699,23 +699,13 @@
                 <span class="mobile-media-pin-pill" title="Comprueba que este código coincide en tu móvil">Código: <strong id="mobileMediaPinCode">----</strong></span>
               </div>
               <h3>Conecta tu móvil de forma privada y segura</h3>
-              <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con la cámara de tu móvil para elegir sus fotos y vídeos de Apple Fotos o Google Fotos y verlos aquí.</p>
+              <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con la cámara de tu móvil para elegir fotos y vídeos directamente de Apple Fotos o Google Fotos y reproducirlos aquí.</p>
               <div class="mobile-media-connect-actions">
-                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">🍎 Apple Fotos / Galería</label>
+                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">🍎 Apple Fotos</label>
                 <input type="file" id="mobileMediaLocalInput" multiple accept="image/*,video/*" class="hidden" />
                 <button type="button" class="btn btn-secondary" id="mobileMediaGooglePhotosBtn">📸 Google Fotos</button>
               </div>
-              <div class="gphotos-config-box hidden" id="mobileMediaGPhotosGuide">
-                <div class="gphotos-guide-steps">
-                  <span><strong>1.</strong> Abre <a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer" class="gphotos-open-link">📸 Google Fotos ↗</a>, elige tus fotos o vídeos y pulsa <strong>Compartir → Crear enlace</strong>.</span>
-                  <span><strong>2.</strong> Pega el enlace aquí debajo (también admite enlaces de <strong>Apple iCloud</strong>):</span>
-                </div>
-                <form id="mobileMediaAlbumForm" class="mobile-media-album-form" style="margin-top:8px;">
-                  <input type="url" id="mobileMediaAlbumInput" class="input-search" placeholder="Pega enlace de Google Fotos o Apple iCloud..." required />
-                  <button type="button" class="btn btn-secondary" id="mobileMediaPasteAlbumBtn" title="Pegar enlace del portapapeles">📋 Pegar</button>
-                  <button type="submit" class="btn btn-primary">☁️ Cargar</button>
-                </form>
-              </div>
+              <div class="gphotos-config-box hidden" id="mobileMediaGPhotosNotice"></div>
             </div>
           </div>
 
@@ -1327,24 +1317,14 @@
         </div>
         <div class="mobile-media-picker-grid">
           <label for="remoteMediaFileInput" class="btn btn-primary remote-media-pick-btn">
-            🍎 Apple Fotos / Galería
+            🍎 Apple Fotos
           </label>
           <button type="button" class="btn btn-secondary remote-media-pick-btn" id="remoteGooglePhotosBtn">
             📸 Google Fotos
           </button>
         </div>
         <input type="file" id="remoteMediaFileInput" multiple accept="image/*,video/*" class="hidden" />
-        <div class="gphotos-config-box hidden" id="remoteGPhotosGuide" style="margin-top:8px;">
-          <div class="gphotos-guide-steps">
-            <span><strong>1.</strong> Abre <a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer" class="gphotos-open-link">📸 Google Fotos ↗</a>, elige tus fotos o vídeos y pulsa <strong>Compartir → Crear enlace</strong>.</span>
-            <span><strong>2.</strong> Toca <strong>Pegar y enviar</strong> para reproducirlos al instante en la pantalla:</span>
-          </div>
-          <form id="remoteMediaAlbumForm" class="mobile-media-album-form" style="margin-top:8px;">
-            <input type="url" id="remoteMediaAlbumInput" class="input-search" placeholder="Enlace de Google Fotos o Apple iCloud..." required />
-            <button type="button" class="btn btn-secondary" id="remoteMediaPasteAlbumBtn" title="Pegar del portapapeles">📋 Pegar</button>
-            <button type="submit" class="btn btn-primary">📺 Enviar</button>
-          </form>
-        </div>
+        <div class="gphotos-config-box hidden" id="remoteGPhotosNotice" style="margin-top:8px;"></div>
         <div class="remote-media-upload-status hidden" id="remoteMediaUploadStatus"></div>
         <div class="remote-pad-actions" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px;">
           <button type="button" class="btn btn-secondary" id="remoteMediaPrevBtn" title="Foto anterior en pantalla">◀</button>
@@ -1377,6 +1357,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=34"></script>
+  <script type="module" src="./js/app.js?v=35"></script>
 </body>
 </html>

@@ -2271,7 +2271,14 @@ async function loadCurrentVideoOption(keepRetryFlag = false) {
   els.html5Video.onerror = () => {
     tryNextVideoFallback(loadingItem, "No se pudo reproducir este formato o la señal no responde.");
   };
-  els.html5Video.play().catch(() => {});
+  els.html5Video.play().catch((err) => {
+    if (err && err.name === "NotAllowedError" && currentVideoItem === loadingItem && !els.html5Video.muted) {
+      els.html5Video.muted = true;
+      els.html5Video.play().then(() => {
+        callbacks.toast?.("🔇 Vídeo iniciado sin audio (toca para activar sonido)");
+      }).catch(() => {});
+    }
+  });
 }
 
 async function startHlsJsVideo(playUrl, loadingItem, isSmartTv) {
