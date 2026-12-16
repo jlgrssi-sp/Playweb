@@ -699,9 +699,13 @@
               <h3>Conecta tu móvil de forma privada y segura</h3>
               <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con la cámara de tu móvil para compartir sus fotos, vídeos y música directamente con esta pantalla.</p>
               <div class="mobile-media-connect-actions">
-                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">📂 Cargar archivos de este dispositivo</label>
+                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">📂 Cargar archivos de Apple/Dispositivo</label>
                 <input type="file" id="mobileMediaLocalInput" multiple accept="image/*,video/*,audio/*" class="hidden" />
               </div>
+              <form id="mobileMediaAlbumForm" class="mobile-media-album-form">
+                <input type="url" id="mobileMediaAlbumInput" class="input-search" placeholder="O pega enlace de álbum Apple iCloud / Google Fotos..." required />
+                <button type="submit" class="btn btn-secondary">☁️ Importar álbum</button>
+              </form>
             </div>
           </div>
 
@@ -1198,7 +1202,7 @@
         </div>
       </div>
       <div class="mobile-photo-stage">
-        <img id="mobilePhotoViewerImg" src="" alt="" />
+        <img id="mobilePhotoViewerImg" src="" alt="" referrerpolicy="no-referrer" />
       </div>
     </div>
   </div>
@@ -1315,6 +1319,10 @@
           📤 Elegir fotos, vídeos o música del móvil
         </label>
         <input type="file" id="remoteMediaFileInput" multiple accept="image/*,video/*,audio/*" class="hidden" />
+        <form id="remoteMediaAlbumForm" class="mobile-media-album-form" style="margin-top:8px;">
+          <input type="url" id="remoteMediaAlbumInput" class="input-search" placeholder="Enlace álbum Apple Fotos o Google Fotos..." required />
+          <button type="submit" class="btn btn-secondary">☁️ Enviar</button>
+        </form>
         <div class="remote-media-upload-status hidden" id="remoteMediaUploadStatus"></div>
         <div class="remote-pad-actions" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px;">
           <button type="button" class="btn btn-secondary" id="remoteMediaPrevBtn" title="Foto anterior en pantalla">◀</button>

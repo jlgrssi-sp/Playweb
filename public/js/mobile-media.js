@@ -30,6 +30,8 @@ const els = {
   pinCode: document.getElementById("mobileMediaPinCode"),
   statusText: document.getElementById("mobileMediaStatusText"),
   localInput: document.getElementById("mobileMediaLocalInput"),
+  albumForm: document.getElementById("mobileMediaAlbumForm"),
+  albumInput: document.getElementById("mobileMediaAlbumInput"),
   grid: document.getElementById("mobileMediaGrid"),
 
   photoModal: document.getElementById("mobilePhotoViewerModal"),
@@ -370,10 +372,12 @@ async function renderMobileMediaGrid() {
       const secTag = item.encrypted ? "🛡️ E2EE" : item.isLocal ? "💻 Local" : "🔒 Privado";
       const actionLabel = item.kind === "photo" ? "👁️ Ver" : item.kind === "video" ? "▶ Reproducir" : "🎧 Escuchar";
       const thumbMarkup =
-        item.kind === "photo" && !item.encrypted && (item.localUrl || item.url)
-          ? `<img src="${ctx.escapeHtml(item.localUrl || item.url)}" alt="" loading="lazy" />`
+        item.kind === "photo" && !item.encrypted && (item.thumb || item.localUrl || item.url)
+          ? `<img src="${ctx.escapeHtml(item.thumb || item.localUrl || item.url)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
           : item.kind === "photo" && blobUrlCache.has(item.id)
           ? `<img src="${ctx.escapeHtml(blobUrlCache.get(item.id))}" alt="" loading="lazy" />`
+          : item.kind === "video" && item.thumb
+          ? `<img src="${ctx.escapeHtml(item.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`
           : `<span class="news-thumb-fallback">${icon}</span>`;
 
       return `
@@ -567,6 +571,44 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     renderMobileMediaGrid();
   });
 
+  els.albumForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const albumUrl = (els.albumInput?.value || "").trim();
+    if (!albumUrl) return;
+    const creds = activeHostCreds || remoteProvider?.getHostCreds();
+    if (!creds) return;
+    const submitBtn = els.albumForm.querySelector("button[type='submit']");
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Cargando...";
+    }
+    try {
+      // Asegurar que la sala host esté registrada antes de importar el álbum
+      await fetch("/api/remote/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room: creds.room, secret: creds.secret, state: {} }),
+      }).catch(() => {});
+      const res = await fetch("/api/remote/media/album", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room: creds.room, secret: creds.secret, url: albumUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "No se pudo importar el álbum");
+      if (els.albumInput) els.albumInput.value = "";
+      await refreshRemoteMediaList();
+      ctx?.toast(`☁️ ${data.albumTitle || "Álbum"}: ${data.count || 0} fotos/vídeos cargados`);
+    } catch (err) {
+      ctx?.toast(err.message || "Error importando álbum");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "☁️ Importar álbum";
+      }
+    }
+  });
+
   els.grid?.addEventListener("click", async (e) => {
     const delBtn = e.target.closest("[data-mm-del]");
     if (delBtn) {
@@ -607,6 +649,23 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     if (e.target === els.photoModal) closePhotoLightbox();
   });
 
+  // Deslizar con el dedo (swipe) izquierda/derecha para pasar fotos
+  let swipeStartX = 0;
+  let swipeTracking = false;
+  els.photoImg?.addEventListener("pointerdown", (e) => {
+    swipeStartX = e.clientX;
+    swipeTracking = true;
+  });
+  els.photoImg?.addEventListener("pointerup", (e) => {
+    if (!swipeTracking) return;
+    swipeTracking = false;
+    const dx = e.clientX - swipeStartX;
+    if (Math.abs(dx) >= 45) {
+      showPhotoAtIndex(dx < 0 ? lightboxIdx + 1 : lightboxIdx - 1);
+    }
+  });
+  els.photoImg?.addEventListener("pointercancel", () => { swipeTracking = false; });
+
   document.addEventListener("keydown", (e) => {
     if (!els.photoModal || els.photoModal.classList.contains("hidden")) return;
     if (e.key === "Escape") closePhotoLightbox();
@@ -620,6 +679,8 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   const secBadge = document.getElementById("remoteMediaSecBadge");
   const pinCode = document.getElementById("remoteMediaPinCode");
   const fileInput = document.getElementById("remoteMediaFileInput");
+  const albumForm = document.getElementById("remoteMediaAlbumForm");
+  const albumInput = document.getElementById("remoteMediaAlbumInput");
   const uploadStatus = document.getElementById("remoteMediaUploadStatus");
   const sentList = document.getElementById("remoteMediaSentList");
   const prevBtn = document.getElementById("remoteMediaPrevBtn");
@@ -794,6 +855,37 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   prevBtn?.addEventListener("click", () => sendCmd?.("media_prev"));
   nextBtn?.addEventListener("click", () => sendCmd?.("media_next"));
   slideBtn?.addEventListener("click", () => sendCmd?.("media_slideshow"));
+  albumForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const albumUrl = (albumInput?.value || "").trim();
+    if (!albumUrl) return;
+    const creds = getCtrlCreds?.();
+    if (!creds) {
+      toast?.("No hay ninguna pantalla conectada");
+      return;
+    }
+    if (uploadStatus) {
+      uploadStatus.classList.remove("hidden");
+      uploadStatus.textContent = "☁️ Importando álbum compartido a la pantalla...";
+    }
+    try {
+      const res = await fetch("/api/remote/media/album", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room: creds.room, secret: creds.secret, url: albumUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "No se pudo importar el álbum");
+      if (albumInput) albumInput.value = "";
+      await refreshSentList();
+      if (sentItems[0]) sendCmd?.("media_show", sentItems[0].id);
+      toast?.(`☁️ ${data.albumTitle || "Álbum"} enviado (${data.count || 0} elementos)`);
+    } catch (err) {
+      toast?.(err.message || "Error al importar álbum");
+    } finally {
+      if (uploadStatus) uploadStatus.classList.add("hidden");
+    }
+  });
   clearBtn?.addEventListener("click", async () => {
     const creds = getCtrlCreds?.();
     if (!creds) return;

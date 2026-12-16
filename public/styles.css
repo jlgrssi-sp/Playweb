@@ -5030,6 +5030,20 @@ html[data-theme="light"] .news-group-count {
   margin-top: 12px;
 }
 
+.mobile-media-album-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mobile-media-album-form .input-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: none;
+}
+
 .mobile-media-grid {
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 14px;
