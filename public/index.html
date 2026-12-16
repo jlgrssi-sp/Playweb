@@ -637,6 +637,9 @@
                 <button type="button" class="seg-btn" data-period="week">🗓️ Semana</button>
                 <button type="button" class="seg-btn" data-period="month">📆 Mes</button>
               </div>
+              <select id="newsVoiceSelect" class="source-select news-voice-select" title="Elegir voz para escuchar noticias" aria-label="Voz de lectura">
+                <option value="cloud_es">✨ Voz Natural (Español)</option>
+              </select>
               <button type="button" class="btn btn-secondary" id="newsSpeakAllBtn" title="Escuchar resumen hablado de los titulares">🎙️ Oír titulares</button>
               <button type="button" class="icon-btn" id="newsRefreshBtn" title="Actualizar noticias">🔄</button>
             </div>
@@ -1141,6 +1144,9 @@
       <h2 class="news-reader-title" id="newsReaderTitle">Cargando noticia...</h2>
       <div class="news-reader-toolbar">
         <button type="button" class="btn btn-primary" id="newsReaderSpeakBtn">🎙️ Escuchar artículo</button>
+        <select id="newsReaderVoiceSelect" class="source-select news-voice-select" title="Elegir voz de lectura" aria-label="Voz del lector">
+          <option value="cloud_es">✨ Voz Natural (Español)</option>
+        </select>
         <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" id="newsReaderOriginalLink">↗ Abrir en el medio</a>
       </div>
       <div class="news-reader-image-wrap hidden" id="newsReaderImageWrap">

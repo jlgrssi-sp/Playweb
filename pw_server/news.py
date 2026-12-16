@@ -56,6 +56,14 @@ _ARTICLE_FETCH_HEADERS = {
     ),
 }
 
+# Cabeceras limpias equivalentes a un navegador sin JS ni cookies previas
+_PLAIN_BROWSER_HEADERS = {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "es-ES,es;q=0.9,en;q=0.7",
+    "Referer": "https://www.google.com/",
+    "Upgrade-Insecure-Requests": "1",
+}
+
 _SSL_CTX = ssl._create_unverified_context()
 
 _CATEGORY_FEED_CONFIG = {
@@ -63,6 +71,8 @@ _CATEGORY_FEED_CONFIG = {
         "rss": [
             ("RTVE Noticias", "https://api2.rtve.es/rss/temas_noticias.xml"),
             ("El País", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada"),
+            ("El Mundo", "https://e00-elmundo.uecdn.es/elmundo/rss/portada.xml"),
+            ("ABC", "https://www.abc.es/rss/2.0/ultima-hora/"),
             ("20Minutos", "https://www.20minutos.es/rss/"),
             ("elDiario.es", "https://www.eldiario.es/rss/"),
         ],
@@ -77,6 +87,8 @@ _CATEGORY_FEED_CONFIG = {
         "rss": [
             ("RTVE España", "https://api2.rtve.es/rss/temas_espana.xml"),
             ("El País España", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada"),
+            ("El Mundo España", "https://e00-elmundo.uecdn.es/elmundo/rss/espana.xml"),
+            ("ABC España", "https://www.abc.es/rss/2.0/espana/"),
             ("20Minutos Nacional", "https://www.20minutos.es/rss/nacional/"),
             ("elDiario.es España", "https://www.eldiario.es/rss/espana/"),
         ],
@@ -91,8 +103,9 @@ _CATEGORY_FEED_CONFIG = {
         "rss": [
             ("BBC Mundo", "https://feeds.bbci.co.uk/mundo/rss.xml"),
             ("El País Internacional", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada"),
+            ("El Mundo Internacional", "https://e00-elmundo.uecdn.es/elmundo/rss/internacional.xml"),
+            ("ABC Internacional", "https://www.abc.es/rss/2.0/internacional/"),
             ("20Minutos Internacional", "https://www.20minutos.es/rss/internacional/"),
-            ("elDiario.es Internacional", "https://www.eldiario.es/rss/internacional/"),
         ],
         "gnews_query": "noticias internacional mundo",
         "yt_query": {
@@ -105,6 +118,7 @@ _CATEGORY_FEED_CONFIG = {
         "rss": [
             ("Marca", "https://e00-marca.uecdn.es/rss/portada.xml"),
             ("AS", "https://feeds.as.com/mrss-s/pages/as/site/as.com/portada"),
+            ("ABC Deportes", "https://www.abc.es/rss/2.0/deportes/"),
             ("20Minutos Deportes", "https://www.20minutos.es/rss/deportes/"),
         ],
         "gnews_query": "deportes España fútbol liga",
@@ -119,6 +133,7 @@ _CATEGORY_FEED_CONFIG = {
             ("elDiario Política", "https://www.eldiario.es/rss/politica/"),
             ("RTVE España", "https://api2.rtve.es/rss/temas_espana.xml"),
             ("El País España", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada"),
+            ("El Mundo España", "https://e00-elmundo.uecdn.es/elmundo/rss/espana.xml"),
         ],
         "gnews_query": "política España gobierno congreso",
         "yt_query": {
@@ -131,7 +146,8 @@ _CATEGORY_FEED_CONFIG = {
         "rss": [
             ("Cinco Días", "https://feeds.elpais.com/mrss-s/pages/ep/site/cincodias.elpais.com/portada"),
             ("Expansión", "https://e00-expansion.uecdn.es/rss/portada.xml"),
-            ("El País Economía", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/economia/portada"),
+            ("El Mundo Economía", "https://e00-elmundo.uecdn.es/elmundo/rss/economia.xml"),
+            ("ABC Economía", "https://www.abc.es/rss/2.0/economia/"),
             ("elDiario Economía", "https://www.eldiario.es/rss/economia/"),
         ],
         "gnews_query": "economía España finanzas empresas ibex",
@@ -144,6 +160,7 @@ _CATEGORY_FEED_CONFIG = {
     "entretenimiento": {
         "rss": [
             ("El País Cultura", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/cultura/portada"),
+            ("El Mundo Cultura", "https://e00-elmundo.uecdn.es/elmundo/rss/cultura.xml"),
             ("20Minutos Cultura", "https://www.20minutos.es/rss/artes/"),
             ("20Minutos Gente", "https://www.20minutos.es/rss/gente/"),
             ("elDiario Cultura", "https://www.eldiario.es/rss/cultura/"),
@@ -167,7 +184,9 @@ _NOISE_PARAGRAPH_RE = re.compile(
     r"antes de ir a google|before you continue to google|inicia sesi[oó]n para continuar|"
     r"todos los derechos reservados|copyright\s*\d{4}|protegido por recaptcha|"
     r"gestionar preferencias|preferencias de privacidad|socio o suscriptor|ya eres suscriptor|"
-    r"contin[uú]a leyendo con tu suscripci[oó]n)",
+    r"contin[uú]a leyendo con tu suscripci[oó]n|esta noticia es de acceso exclusivo|"
+    r"suscr[ií]bete para seguir leyendo|para seguir leyendo|habilita javascript|enable javascript|"
+    r"javascript is disabled|browser does not support)",
     re.IGNORECASE,
 )
 
@@ -178,6 +197,30 @@ def _local_tag(tag):
     if "}" in tag:
         return tag.rsplit("}", 1)[-1].lower()
     return tag.lower()
+
+
+def _decode_html_bytes(raw_bytes, content_type=""):
+    sample = raw_bytes[:4096].decode("ascii", errors="ignore")
+    charset = ""
+    if content_type:
+        m = re.search(r"charset=([a-zA-Z0-9_-]+)", content_type, re.IGNORECASE)
+        if m:
+            charset = m.group(1).strip()
+    if not charset:
+        m = re.search(r'<meta[^>]+charset=["\']?\s*([a-zA-Z0-9_-]+)', sample, re.IGNORECASE)
+        if m:
+            charset = m.group(1).strip()
+    low_cs = charset.lower()
+    if low_cs in ("latin-1", "latin1", "iso-8859-1", "iso8859-1"):
+        charset = "cp1252"
+    elif low_cs in ("iso-8859-15", "iso8859-15"):
+        charset = "iso-8859-15"
+    for enc in ([charset] if charset else []) + ["utf-8", "iso-8859-15", "cp1252"]:
+        try:
+            return raw_bytes[:1_800_000].decode(enc)
+        except Exception:
+            continue
+    return raw_bytes[:1_800_000].decode("utf-8", errors="ignore")
 
 
 def _strip_html(raw):
@@ -328,41 +371,12 @@ def _extract_audio_from_rss_item(elem):
     return ""
 
 
-def _extract_paragraphs_from_html_fragment(raw_html, max_paragraphs=30):
-    if not raw_html:
-        return []
-    paras = []
-    seen = set()
-    cleaned = re.sub(
-        r"(?is)<(script|style|noscript|svg|header|nav|footer|aside|form|button)[^>]*>.*?</\1>",
-        " ",
-        raw_html,
-    )
-    for m in re.finditer(r"(?is)<(?:p|h2|h3|li)\b[^>]*>(.*?)</(?:p|h2|h3|li)>", cleaned):
-        text = _strip_html(m.group(1))
-        if len(text) < 35 or _NOISE_PARAGRAPH_RE.search(text):
-            continue
-        norm = text[:80].lower()
-        if norm in seen:
-            continue
-        seen.add(norm)
-        paras.append(text)
-        if len(paras) >= max_paragraphs:
-            break
-    if not paras:
-        plain = _strip_html(cleaned)
-        if len(plain) >= 120 and not _NOISE_PARAGRAPH_RE.search(plain):
-            paras = _split_long_text_into_paragraphs(plain, max_paragraphs=max_paragraphs)
-    return paras
-
-
-def _split_long_text_into_paragraphs(text, max_paragraphs=40):
+def _split_long_text_into_paragraphs(text, max_paragraphs=45):
     raw = re.sub(r"\r\n?", "\n", html.unescape(str(text or ""))).strip()
     if not raw:
         return []
     blocks = [re.sub(r"\s+", " ", b).strip() for b in re.split(r"\n{2,}", raw) if b.strip()]
     if len(blocks) == 1 and len(blocks[0]) > 420:
-        # Dividir texto corrido de JSON-LD en párrafos cómodos de lectura (2-3 frases por párrafo)
         sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ\"«])", blocks[0])
         blocks = []
         buf = []
@@ -382,7 +396,7 @@ def _split_long_text_into_paragraphs(text, max_paragraphs=40):
     out = []
     seen = set()
     for b in blocks:
-        if len(b) < 35 or _NOISE_PARAGRAPH_RE.search(b):
+        if len(b) < 28 or _NOISE_PARAGRAPH_RE.search(b):
             continue
         norm = b[:80].lower()
         if norm in seen:
@@ -394,6 +408,37 @@ def _split_long_text_into_paragraphs(text, max_paragraphs=40):
     return out
 
 
+def _extract_paragraphs_from_html_fragment(raw_html, max_paragraphs=45):
+    if not raw_html:
+        return []
+    paras = []
+    seen = set()
+    cleaned = re.sub(
+        r"(?is)<(script|style|noscript|svg|header|nav|footer|aside|form|button|dialog)[^>]*>.*?</\1>",
+        " ",
+        raw_html,
+    )
+    for m in re.finditer(r"(?is)<(?:p|h2|h3|li)\b[^>]*>(.*?)</(?:p|h2|h3|li)>", cleaned):
+        text = _strip_html(m.group(1))
+        if len(text) < 28 or _NOISE_PARAGRAPH_RE.search(text):
+            continue
+        # Evitar textos sueltos sin puntuación típicos de menús (cortos y sin punto ni coma)
+        if len(text) < 55 and not re.search(r"[.,:;!?¿¡]", text):
+            continue
+        norm = text[:80].lower()
+        if norm in seen:
+            continue
+        seen.add(norm)
+        paras.append(text)
+        if len(paras) >= max_paragraphs:
+            break
+    if not paras:
+        plain = _strip_html(cleaned)
+        if len(plain) >= 120 and not _NOISE_PARAGRAPH_RE.search(plain):
+            paras = _split_long_text_into_paragraphs(plain, max_paragraphs=max_paragraphs)
+    return paras
+
+
 def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_audio=False):
     items = []
     if not xml_bytes:
@@ -402,7 +447,7 @@ def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_aud
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         try:
-            text = xml_bytes.decode("utf-8", errors="ignore")
+            text = _decode_html_bytes(xml_bytes, "application/xml")
             text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
             root = ET.fromstring(text.encode("utf-8"))
         except Exception:
@@ -452,7 +497,7 @@ def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_aud
                         source_name = parts[1].strip()
 
         rich_html = raw_encoded or raw_desc
-        rss_paragraphs = _extract_paragraphs_from_html_fragment(rich_html, max_paragraphs=25)
+        rss_paragraphs = _extract_paragraphs_from_html_fragment(rich_html, max_paragraphs=30)
         summary = _strip_html(raw_desc or raw_encoded)
         if summary == title:
             summary = ""
@@ -467,7 +512,6 @@ def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_aud
         media_type = "audio" if audio_url else "article"
         capabilities = ["audio", "read"] if media_type == "audio" else ["read", "audio"]
 
-        # Intentar decodificar enlace de Google News de forma instantánea si es base64 clásico
         if link and "news.google.com/" in link:
             decoded_fast = _decode_google_news_base64(link)
             if decoded_fast:
@@ -530,7 +574,7 @@ def fetch_news(
         med = "all"
     clean_q = re.sub(r"\s+", " ", str(query or "").strip())[:100]
 
-    cache_key = f"news_v2:{cat}:{per}:{med}:{clean_q.lower()}"
+    cache_key = f"news_v3:{cat}:{per}:{med}:{clean_q.lower()}"
     cached = cache_get_fn(cache_key, 240)
     if cached is not None:
         return cached
@@ -629,7 +673,6 @@ def fetch_news(
             except Exception:
                 pass
 
-    # Filtrado ESTRICTO por fecha: nunca mezclar noticias antiguas ni sin fecha en Hoy/Semana/Mes
     pool_items = []
     for item in collected:
         pts = item.get("publishedTs") or 0
@@ -712,6 +755,25 @@ def _decode_google_news_base64(url):
     return ""
 
 
+def _parse_batchexecute_url(batch_raw):
+    for line in str(batch_raw or "").splitlines():
+        line = line.strip()
+        if "garturlres" not in line:
+            continue
+        try:
+            outer = json.loads(line)
+            if isinstance(outer, list) and outer and isinstance(outer[0], list) and len(outer[0]) >= 3:
+                inner = json.loads(outer[0][2])
+                if isinstance(inner, list) and len(inner) >= 2 and isinstance(inner[1], str) and inner[1].startswith(("http://", "https://")):
+                    return inner[1].strip()
+        except Exception:
+            pass
+    m = re.search(r'"garturlres"[^"]*"(https?://[^"]+)"', str(batch_raw or "").replace('\\"', '"'))
+    if m:
+        return m.group(1).replace("\\u003d", "=").replace("\\u0026", "&").replace("\\/", "/")
+    return ""
+
+
 def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
     host = (urllib.parse.urlparse(url).hostname or "").lower()
     if "news.google.com" not in host:
@@ -723,16 +785,15 @@ def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
 
     try:
         try:
-            raw_bytes, _, final_url = http_fetch_fn(url, headers=_ARTICLE_FETCH_HEADERS, timeout=8)
+            raw_bytes, ct, final_url = http_fetch_fn(url, headers=_ARTICLE_FETCH_HEADERS, timeout=8)
         except TypeError:
-            raw_bytes, _, final_url = http_fetch_fn(url, timeout=8)
+            raw_bytes, ct, final_url = http_fetch_fn(url, timeout=8)
         if final_url and "news.google.com" not in final_url and "consent.google." not in final_url:
             if is_safe_url_fn(final_url):
                 return final_url
 
-        html_text = raw_bytes[:500_000].decode("utf-8", errors="ignore")
+        html_text = _decode_html_bytes(raw_bytes, ct)
 
-        # Método oficial interno DotsSplashUi (sin navegador ni aceptar consentimiento)
         sg_m = re.search(r'data-n-a-sg=["\']([^"\']+)["\']', html_text)
         ts_m = re.search(r'data-n-a-ts=["\'](\d+)["\']', html_text)
         id_m = re.search(r"/articles/([^/?#]+)", urllib.parse.urlparse(url).path)
@@ -774,17 +835,13 @@ def _resolve_google_news_url(url, *, http_fetch_fn, is_safe_url_fn):
             )
             with urllib.request.urlopen(req, timeout=8, context=_SSL_CTX) as resp:
                 batch_raw = resp.read().decode("utf-8", errors="ignore")
-            dec_m = re.search(r'\["garturlres","(https?:[^"]+)"', batch_raw.replace('\\"', '"').replace("\\\\", "\\"))
-            if not dec_m:
-                dec_m = re.search(r'"(https?://[^"]+)"', batch_raw.split("garturlres", 1)[-1]) if "garturlres" in batch_raw else None
-            if dec_m:
-                resolved = dec_m.group(1).replace("\\u003d", "=").replace("\\u0026", "&").replace("\\/", "/")
-                if is_safe_url_fn(resolved) and "google." not in (urllib.parse.urlparse(resolved).hostname or "").lower():
-                    return resolved
+            resolved = _parse_batchexecute_url(batch_raw)
+            if resolved and is_safe_url_fn(resolved) and "google." not in (urllib.parse.urlparse(resolved).hostname or "").lower():
+                return resolved
 
-        # Respaldo HTML: data-n-au / enlace saliente no-Google
         for pat in (
             r'data-n-au=["\'](https?://[^"\']+)["\']',
+            r'<meta[^>]+http-equiv=["\']refresh["\'][^>]+url=([^"\'>\s]+)',
             r'<a[^>]+href=["\'](https?://[^"\']+)["\']',
         ):
             for lm in re.finditer(pat, html_text, re.IGNORECASE):
@@ -825,13 +882,13 @@ def _extract_amp_url(html_text, base_url):
 
 
 def _extract_jsonld_article_body(html_text):
-    best_texts = []
+    collected = []
 
     def _walk(node):
         if isinstance(node, dict):
             ab = node.get("articleBody")
-            if isinstance(ab, str) and len(ab.strip()) > 120:
-                best_texts.append(ab.strip())
+            if isinstance(ab, str) and len(ab.strip()) > 80:
+                collected.append(ab.strip())
             for v in node.values():
                 _walk(v)
         elif isinstance(node, list):
@@ -848,33 +905,95 @@ def _extract_jsonld_article_body(html_text):
         except Exception:
             continue
 
-    if not best_texts:
+    if not collected:
         return []
-    richest = max(best_texts, key=len)
-    return _split_long_text_into_paragraphs(richest, max_paragraphs=45)
+    # Si hay varios articleBody (p.ej. partes de un mismo reportaje), unir sin duplicados
+    unique_blocks = []
+    seen = set()
+    for blk in collected:
+        key = blk[:100].lower()
+        if key not in seen:
+            seen.add(key)
+            unique_blocks.append(blk)
+    return _split_long_text_into_paragraphs("\n\n".join(unique_blocks), max_paragraphs=55)
+
+
+def _extract_balanced_json_object(text, start_pos):
+    if start_pos < 0 or start_pos >= len(text) or text[start_pos] != "{":
+        return None
+    depth = 0
+    in_str = False
+    esc = False
+    end_limit = min(len(text), start_pos + 600_000)
+    for i in range(start_pos, end_limit):
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(text[start_pos : i + 1])
+                except Exception:
+                    return None
+    return None
 
 
 def _extract_embedded_cms_paragraphs(html_text):
-    # Soporta Prisa/Arc Fusion (content_elements) y __NEXT_DATA__ si están embebidos en el HTML
+    """Extrae texto de estructuras SSR (El País/AS Fusion.globalContent, __NEXT_DATA__, Arc content_elements)."""
     collected = []
-    for fm in re.finditer(r'"content_elements"\s*:\s*(\[.*?\])\s*,\s*"[a-zA-Z0-9_]+"', html_text, re.DOTALL):
-        chunk = fm.group(1)
-        if len(chunk) > 300_000:
-            continue
+
+    def _collect_from_obj(node):
+        if isinstance(node, dict):
+            ce = node.get("content_elements")
+            if isinstance(ce, list):
+                for el in ce:
+                    if isinstance(el, dict) and el.get("type") in ("text", "header", "quote", "interstitial_link"):
+                        c = el.get("content")
+                        if isinstance(c, str):
+                            clean = _strip_html(c)
+                            if len(clean) >= 28 and not _NOISE_PARAGRAPH_RE.search(clean):
+                                collected.append(clean)
+            ab = node.get("articleBody") or node.get("body")
+            if isinstance(ab, str) and "<" not in ab and len(ab) > 200:
+                collected.extend(_split_long_text_into_paragraphs(ab, max_paragraphs=40))
+            for k, v in node.items():
+                if k != "content_elements":
+                    _collect_from_obj(v)
+        elif isinstance(node, list):
+            for it in node:
+                _collect_from_obj(it)
+
+    for marker in ("Fusion.globalContent=", "Fusion.globalContent =", "__INITIAL_STATE__="):
+        idx = html_text.find(marker)
+        if idx >= 0:
+            brace = html_text.find("{", idx)
+            if brace >= 0:
+                obj = _extract_balanced_json_object(html_text, brace)
+                if obj:
+                    _collect_from_obj(obj)
+                    if len(collected) >= 3:
+                        return collected[:55]
+
+    nm = re.search(r'(?is)<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>', html_text)
+    if nm:
         try:
-            arr = json.loads(chunk)
+            _collect_from_obj(json.loads(nm.group(1)))
+            if len(collected) >= 3:
+                return collected[:55]
         except Exception:
-            continue
-        if isinstance(arr, list):
-            for el in arr:
-                if not isinstance(el, dict):
-                    continue
-                if el.get("type") in ("text", "header", "quote") and isinstance(el.get("content"), str):
-                    clean = _strip_html(el["content"])
-                    if len(clean) >= 35 and not _NOISE_PARAGRAPH_RE.search(clean):
-                        collected.append(clean)
-        if len(collected) >= 3:
-            return collected[:45]
+            pass
+
     return []
 
 
@@ -884,7 +1003,7 @@ def _is_consent_wall_page(html_text, title="", paragraphs=None):
         return True
     if not paragraphs:
         snippet = _strip_html(html_text[:8000]).lower()
-        if any(k in snippet for k in ("antes de ir a google", "before you continue to google", "acepta nuestras cookies para continuar")):
+        if any(k in snippet for k in ("antes de ir a google", "before you continue to google", "acepta nuestras cookies para continuar", "habilita javascript")):
             return True
     return False
 
@@ -913,47 +1032,36 @@ def extract_article_content(html_text, base_url):
     if image and not image.startswith(("http://", "https://")):
         image = ""
 
-    # 1) HTML semántico (<article>, [itemprop=articleBody], <main>)
-    body_html = html_text
+    # 1) HTML SSR estático (equivalente a ver la página con JavaScript deshabilitado)
+    dom_candidates = []
     for pat in (
-        r'(?is)<[^>]+itemprop=["\']articleBody["\'][^>]*>(.*?)</(?:div|section|article)>',
         r"(?is)<article\b[^>]*>(.*?)</article>",
         r"(?is)<main\b[^>]*>(.*?)</main>",
+        r"(?is)<body\b[^>]*>(.*?)</body>",
     ):
-        m = re.search(pat, html_text)
-        if m and len(m.group(1)) > 250:
-            body_html = m.group(1)
-            break
+        for m in re.finditer(pat, html_text):
+            frag = m.group(1)
+            if len(frag) > 200:
+                paras = _extract_paragraphs_from_html_fragment(frag, max_paragraphs=55)
+                if paras:
+                    dom_candidates.append(paras)
+            if pat == r"(?is)<body\b[^>]*>(.*?)</body>":
+                break
 
-    cleaned = re.sub(
-        r"(?is)<(script|style|noscript|svg|header|nav|footer|aside|form|button)[^>]*>.*?</\1>",
-        " ",
-        body_html,
-    )
+    if not dom_candidates:
+        whole_paras = _extract_paragraphs_from_html_fragment(html_text, max_paragraphs=55)
+        if whole_paras:
+            dom_candidates.append(whole_paras)
 
-    dom_paragraphs = []
-    seen_p = set()
-    for pm in re.finditer(r"(?is)<(?:p|h2)\b[^>]*>(.*?)</(?:p|h2)>", cleaned):
-        text = _strip_html(pm.group(1))
-        if len(text) < 35 or _NOISE_PARAGRAPH_RE.search(text):
-            continue
-        norm = text[:80].lower()
-        if norm in seen_p:
-            continue
-        seen_p.add(norm)
-        dom_paragraphs.append(text)
-        if len(dom_paragraphs) >= 45:
-            break
-
-    # 2) JSON-LD articleBody & 3) CMS JSON embebido (suele tener el texto completo sin bloqueo CMP)
+    # 2) JSON-LD articleBody & 3) CMS JSON embebido (Fusion / __NEXT_DATA__)
     jsonld_paragraphs = _extract_jsonld_article_body(html_text)
     cms_paragraphs = _extract_embedded_cms_paragraphs(html_text)
 
     def _chars(lst):
         return sum(len(x) for x in lst)
 
-    candidates = [dom_paragraphs, jsonld_paragraphs, cms_paragraphs]
-    paragraphs = max(candidates, key=_chars)
+    all_candidates = dom_candidates + [jsonld_paragraphs, cms_paragraphs]
+    paragraphs = max(all_candidates, key=_chars) if all_candidates else []
 
     return {
         "title": title,
@@ -964,6 +1072,19 @@ def extract_article_content(html_text, base_url):
         "ampUrl": _extract_amp_url(html_text, base_url),
         "consentWall": _is_consent_wall_page(html_text, title=title, paragraphs=paragraphs),
     }
+
+
+def _fetch_article_html(url, *, headers, http_fetch_fn, is_safe_url_fn):
+    try:
+        raw_bytes, ct, final_url = http_fetch_fn(url, headers=headers, timeout=10)
+    except TypeError:
+        raw_bytes, ct, final_url = http_fetch_fn(url, timeout=10)
+    if final_url and not is_safe_url_fn(final_url):
+        raise ValueError("La redirección de la noticia apunta a una URL no permitida.")
+    if ct and "html" not in ct.lower() and "xml" not in ct.lower():
+        raise ValueError("El enlace no corresponde a un artículo legible.")
+    eff = final_url or url
+    return _decode_html_bytes(raw_bytes, ct), eff
 
 
 def fetch_news_article(
@@ -978,7 +1099,7 @@ def fetch_news_article(
     if not is_safe_url_fn(target):
         raise ValueError("URL de noticia no válida o no permitida.")
 
-    cache_key = f"news_article_v2:{target}"
+    cache_key = f"news_article_v3:{target}"
     cached = cache_get_fn(cache_key, 900)
     if cached is not None:
         return cached
@@ -991,43 +1112,48 @@ def fetch_news_article(
     if not is_safe_url_fn(resolved_target):
         raise ValueError("URL de noticia no válida o no permitida.")
 
-    try:
-        raw_bytes, content_type, final_url = http_fetch_fn(
-            resolved_target,
-            headers=_ARTICLE_FETCH_HEADERS,
-            timeout=10,
-        )
-    except TypeError:
-        raw_bytes, content_type, final_url = http_fetch_fn(resolved_target, timeout=10)
-
-    if final_url and not is_safe_url_fn(final_url):
-        raise ValueError("La redirección de la noticia apunta a una URL no permitida.")
-
-    if content_type and "html" not in content_type.lower() and "xml" not in content_type.lower():
-        raise ValueError("El enlace no corresponde a un artículo legible.")
-
-    effective_url = final_url or resolved_target
-    html_text = raw_bytes[:1_500_000].decode("utf-8", errors="ignore")
+    html_text, effective_url = _fetch_article_html(
+        resolved_target,
+        headers=_ARTICLE_FETCH_HEADERS,
+        http_fetch_fn=http_fetch_fn,
+        is_safe_url_fn=is_safe_url_fn,
+    )
     extracted = extract_article_content(html_text, effective_url)
 
-    # Si el medio puso muro de confirmación o apenas texto, probar automáticamente versión AMPHTML si existe
-    amp_url = extracted.get("ampUrl") or ""
-    if (len(extracted["paragraphs"]) < 2 or extracted["consentWall"]) and amp_url and is_safe_url_fn(amp_url):
+    # Si con cookies CMP vino poco texto o muro, reintentar como navegador limpio sin cookies ni JS
+    if len(extracted["paragraphs"]) < 3 or extracted["consentWall"]:
         try:
-            try:
-                amp_bytes, amp_ct, amp_final = http_fetch_fn(amp_url, headers=_ARTICLE_FETCH_HEADERS, timeout=9)
-            except TypeError:
-                amp_bytes, amp_ct, amp_final = http_fetch_fn(amp_url, timeout=9)
-            if (not amp_final or is_safe_url_fn(amp_final)) and (not amp_ct or "html" in amp_ct.lower()):
-                amp_html = amp_bytes[:1_500_000].decode("utf-8", errors="ignore")
-                amp_extracted = extract_article_content(amp_html, amp_final or amp_url)
-                if len(amp_extracted["paragraphs"]) > len(extracted["paragraphs"]):
-                    extracted["paragraphs"] = amp_extracted["paragraphs"]
-                    if amp_extracted["image"] and not extracted["image"]:
-                        extracted["image"] = amp_extracted["image"]
-                    if amp_extracted["description"] and not extracted["description"]:
-                        extracted["description"] = amp_extracted["description"]
-                    extracted["consentWall"] = amp_extracted["consentWall"]
+            plain_html, plain_eff = _fetch_article_html(
+                resolved_target,
+                headers=_PLAIN_BROWSER_HEADERS,
+                http_fetch_fn=http_fetch_fn,
+                is_safe_url_fn=is_safe_url_fn,
+            )
+            plain_ext = extract_article_content(plain_html, plain_eff)
+            if sum(len(p) for p in plain_ext["paragraphs"]) > sum(len(p) for p in extracted["paragraphs"]):
+                extracted = plain_ext
+                effective_url = plain_eff
+        except Exception:
+            pass
+
+    # Si sigue habiendo < 3 párrafos o muro y existe <link rel="amphtml">, extraer versión AMP
+    amp_url = extracted.get("ampUrl") or ""
+    if (len(extracted["paragraphs"]) < 3 or extracted["consentWall"]) and amp_url and is_safe_url_fn(amp_url):
+        try:
+            amp_html, amp_eff = _fetch_article_html(
+                amp_url,
+                headers=_PLAIN_BROWSER_HEADERS,
+                http_fetch_fn=http_fetch_fn,
+                is_safe_url_fn=is_safe_url_fn,
+            )
+            amp_extracted = extract_article_content(amp_html, amp_eff)
+            if sum(len(p) for p in amp_extracted["paragraphs"]) > sum(len(p) for p in extracted["paragraphs"]):
+                extracted["paragraphs"] = amp_extracted["paragraphs"]
+                if amp_extracted["image"] and not extracted["image"]:
+                    extracted["image"] = amp_extracted["image"]
+                if amp_extracted["description"] and not extracted["description"]:
+                    extracted["description"] = amp_extracted["description"]
+                extracted["consentWall"] = amp_extracted["consentWall"]
         except Exception:
             pass
 
@@ -1042,3 +1168,39 @@ def fetch_news_article(
     }
     cache_set_fn(cache_key, result)
     return result
+
+
+def fetch_news_tts_audio(text, lang="es", *, http_fetch_fn, cache_get_fn, cache_set_fn):
+    clean = re.sub(r"\s+", " ", str(text or "").strip())[:240]
+    if not clean:
+        raise ValueError("Texto vacío para locución.")
+    clean_lang = re.sub(r"[^a-zA-Z-]", "", str(lang or "es"))[:8] or "es"
+    cache_key = f"news_tts:{clean_lang}:{hashlib.sha1(clean.encode('utf-8')).hexdigest()}"
+    cached = cache_get_fn(cache_key, 1800)
+    if cached is not None:
+        return cached
+
+    q = urllib.parse.quote(clean)
+    endpoints = [
+        f"https://translate.googleapis.com/translate_tts?ie=UTF-8&tl={clean_lang}&client=gtx&q={q}",
+        f"https://translate.google.com/translate_tts?ie=UTF-8&tl={clean_lang}&client=tw-ob&q={q}",
+    ]
+    last_err = None
+    for ep in endpoints:
+        try:
+            raw, ct, _ = http_fetch_fn(
+                ep,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                    "Referer": "https://translate.google.com/",
+                    "Accept": "audio/mpeg,audio/*;q=0.9,*/*;q=0.8",
+                },
+                timeout=8,
+            )
+            if raw and len(raw) > 256 and ("audio" in ct.lower() or "mpeg" in ct.lower() or "octet" in ct.lower() or not ct):
+                cache_set_fn(cache_key, raw)
+                return raw
+        except Exception as e:
+            last_err = e
+            continue
+    raise RuntimeError(f"Voz web no disponible temporalmente: {last_err}")

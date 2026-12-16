@@ -41,6 +41,7 @@ from pw_server.assets import compute_asset_version, render_versioned_static
 from pw_server.news import (
     fetch_news as _fetch_news_impl,
     fetch_news_article as _fetch_news_article_impl,
+    fetch_news_tts_audio as _fetch_news_tts_audio_impl,
 )
 from pw_server.remote import RemoteRoomRegistry
 from pw_server.security import (
@@ -2988,6 +2989,33 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo leer el artículo original: {e}"})
+
+        if path == "/api/news/tts":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("news_tts_get", client_ip, max_requests=90, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas solicitudes de voz seguidas."})
+            text = (qs.get("text") or [""])[0]
+            lang = (qs.get("lang") or ["es"])[0]
+            try:
+                audio_bytes = _fetch_news_tts_audio_impl(
+                    text,
+                    lang=lang,
+                    http_fetch_fn=http_fetch,
+                    cache_get_fn=cache_get,
+                    cache_set_fn=cache_set,
+                )
+                self.send_response(200)
+                self.send_cors_headers()
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(audio_bytes)))
+                self.send_header("Cache-Control", "public, max-age=1800")
+                self.end_headers()
+                self.wfile.write(audio_bytes)
+                return
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": str(e)})
 
         if path == "/api/proxy":
             target = (qs.get("url") or [""])[0]

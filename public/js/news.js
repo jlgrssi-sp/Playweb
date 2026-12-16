@@ -1,5 +1,10 @@
 import { playAudioTrack, playRadio, playYouTube } from "./player.js?v=9";
 
+const NEWS_VOICE_STORAGE_KEY = "playweb_news_voice_v1";
+
+const METALLIC_VOICE_RE = /\b(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|albert|fred|bells|boing|bubbles|cellos|deranged|hysterical|trinoids|zarvox|whisper|compact|espeak|bad news|good news|pipe organ|bahh)\b/i;
+const NATURAL_VOICE_RE = /\b(natural|neural|online|google|microsoft|siri|enhanced|mejorad[ao]|premium|studio|wavenet|elvira|alvaro|monica|m[oó]nica|paulina|luciana|helena|jorge\s*\()\b/i;
+
 let ctx = null;
 let currentPeriod = "day"; // day | week | month
 let currentCategory = "all"; // all | espana | internacional | deportes | politica | economia | entretenimiento
@@ -8,18 +13,29 @@ let currentQuery = "";
 let currentItems = [];
 let fetchSeq = 0;
 
-// Estado de locución por voz (SpeechSynthesis)
+// Estado de locución por voz (Audio natural web + SpeechSynthesis)
 let speechQueue = [];
 let speechIndex = -1;
 let speechPaused = false;
 let speechActiveItemId = "";
+let speechSessionToken = 0;
 let activeReaderItem = null;
 let activeReaderParagraphs = [];
+let ttsAudio = null;
+let selectedVoiceId = "cloud_es";
+
+try {
+  selectedVoiceId = localStorage.getItem(NEWS_VOICE_STORAGE_KEY) || "cloud_es";
+} catch (_) {
+  selectedVoiceId = "cloud_es";
+}
 
 const els = {
   periodTabs: document.getElementById("newsPeriodTabs"),
   categoryTabs: document.getElementById("newsCategoryTabs"),
   mediaTabs: document.getElementById("newsMediaFilterTabs"),
+  voiceSelect: document.getElementById("newsVoiceSelect"),
+  readerVoiceSelect: document.getElementById("newsReaderVoiceSelect"),
   searchForm: document.getElementById("newsSearchForm"),
   searchInput: document.getElementById("newsSearchInput"),
   clearSearchBtn: document.getElementById("newsClearSearchBtn"),
@@ -47,14 +63,144 @@ function hasSpeechSupport() {
   return typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance === "function";
 }
 
-function pickSpanishVoice() {
-  if (!hasSpeechSupport()) return null;
-  const voices = window.speechSynthesis.getVoices() || [];
-  return (
-    voices.find((v) => /^es[-_]ES/i.test(v.lang)) ||
-    voices.find((v) => /^es/i.test(v.lang)) ||
-    null
-  );
+function scoreSpanishVoice(v) {
+  const name = v.name || "";
+  const lang = v.lang || "";
+  let score = 0;
+  if (/^es[-_]ES/i.test(lang)) score += 35;
+  else if (/^es/i.test(lang)) score += 20;
+  else return -999;
+
+  if (NATURAL_VOICE_RE.test(name)) score += 120;
+  if (!v.localService) score += 45;
+  if (METALLIC_VOICE_RE.test(name)) score -= 140;
+  return score;
+}
+
+function getRankedSpanishVoices() {
+  if (!hasSpeechSupport()) return [];
+  const all = window.speechSynthesis.getVoices() || [];
+  return all
+    .map((v) => ({ voice: v, score: scoreSpanishVoice(v), metallic: METALLIC_VOICE_RE.test(v.name || "") }))
+    .filter((entry) => entry.score > -500)
+    .sort((a, b) => b.score - a.score || (a.voice.name || "").localeCompare(b.voice.name || ""));
+}
+
+function resolveBrowserVoice() {
+  const ranked = getRankedSpanishVoices();
+  if (!ranked.length) return null;
+  if (selectedVoiceId.startsWith("voice:")) {
+    const targetName = selectedVoiceId.slice(6);
+    const exact = ranked.find((r) => `${r.voice.name}||${r.voice.lang}` === targetName || r.voice.name === targetName);
+    if (exact) return exact.voice;
+  }
+  return ranked[0].voice;
+}
+
+function refreshVoiceDropdowns() {
+  const ranked = getRankedSpanishVoices();
+  const options = [
+    { value: "cloud_es", label: "✨ Voz Natural (Español)" },
+    { value: "browser_auto", label: "🗣️ Mejor voz del dispositivo" },
+  ];
+  for (const r of ranked) {
+    const v = r.voice;
+    const tag = r.metallic ? " (Sintética)" : "";
+    const langTag = v.lang ? ` [${v.lang}]` : "";
+    options.push({
+      value: `voice:${v.name}||${v.lang || ""}`,
+      label: `${v.name}${langTag}${tag}`,
+    });
+  }
+
+  const validValues = new Set(options.map((o) => o.value));
+  if (!validValues.has(selectedVoiceId)) {
+    selectedVoiceId = "cloud_es";
+  }
+
+  for (const sel of [els.voiceSelect, els.readerVoiceSelect]) {
+    if (!sel) continue;
+    sel.innerHTML = options
+      .map((o) => `<option value="${ctx ? ctx.escapeHtml(o.value) : o.value}">${ctx ? ctx.escapeHtml(o.label) : o.label}</option>`)
+      .join("");
+    sel.value = selectedVoiceId;
+  }
+}
+
+function setSelectedVoice(newVal) {
+  selectedVoiceId = newVal || "cloud_es";
+  try {
+    localStorage.setItem(NEWS_VOICE_STORAGE_KEY, selectedVoiceId);
+  } catch (_) {}
+  for (const sel of [els.voiceSelect, els.readerVoiceSelect]) {
+    if (sel && sel.value !== selectedVoiceId) sel.value = selectedVoiceId;
+  }
+  if (speechQueue.length > 0 && speechIndex >= 0) {
+    speakChunkAt(speechIndex);
+  }
+}
+
+function splitTextIntoSpeechChunks(text, maxLen = 200) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const pieces = clean.split(/(?<=[.!?;:])\s+/);
+  const out = [];
+  let buf = "";
+
+  const pushWrapped = (str) => {
+    let rem = str.trim();
+    while (rem.length > maxLen) {
+      let cut = rem.lastIndexOf(",", maxLen);
+      if (cut < 40) cut = rem.lastIndexOf(" ", maxLen);
+      if (cut < 30) cut = maxLen;
+      out.push(rem.slice(0, cut).trim());
+      rem = rem.slice(cut).trim();
+    }
+    if (rem) out.push(rem);
+  };
+
+  for (const p of pieces) {
+    if (!p) continue;
+    if ((buf ? buf.length + 1 : 0) + p.length <= maxLen) {
+      buf = buf ? `${buf} ${p}` : p;
+    } else {
+      if (buf) out.push(buf);
+      buf = "";
+      if (p.length <= maxLen) {
+        buf = p;
+      } else {
+        pushWrapped(p);
+      }
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+function ensureTtsAudio() {
+  if (!ttsAudio && typeof Audio === "function") {
+    ttsAudio = new Audio();
+    ttsAudio.preload = "auto";
+  }
+  return ttsAudio;
+}
+
+function cancelActiveAudioEngines() {
+  if (ttsAudio) {
+    try {
+      ttsAudio.onended = null;
+      ttsAudio.onerror = null;
+      ttsAudio.pause();
+      ttsAudio.removeAttribute("src");
+    } catch (_) {}
+  }
+  if (hasSpeechSupport()) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch (_) {}
+  }
 }
 
 function syncSpeechUI() {
@@ -71,7 +217,7 @@ function syncSpeechUI() {
   }
   if (active && els.speechTitle) {
     const cur = speechQueue[speechIndex];
-    els.speechTitle.textContent = `${speechIndex + 1}/${speechQueue.length} · ${cur.label || cur.title}`;
+    els.speechTitle.textContent = `${speechIndex + 1}/${speechQueue.length} · ${cur.label || ""}`;
   }
   if (els.readerSpeakBtn && activeReaderItem) {
     const readingThis = active && speechActiveItemId === activeReaderItem.id;
@@ -85,45 +231,30 @@ function syncSpeechUI() {
 }
 
 export function stopNewsSpeech() {
+  speechSessionToken += 1;
   speechQueue = [];
   speechIndex = -1;
   speechPaused = false;
   speechActiveItemId = "";
-  if (hasSpeechSupport()) {
-    try {
-      window.speechSynthesis.cancel();
-    } catch (_) {}
-  }
+  cancelActiveAudioEngines();
   syncSpeechUI();
 }
 
-function speakChunkAt(idx) {
+function speakWithBrowserTts(entry, idx, token) {
   if (!hasSpeechSupport()) {
+    stopNewsSpeech();
     ctx?.toast("Tu navegador no soporta lectura por voz.");
     return;
   }
-  if (idx < 0 || idx >= speechQueue.length) {
-    stopNewsSpeech();
-    return;
-  }
-  speechIndex = idx;
-  speechPaused = false;
-  const entry = speechQueue[idx];
-  speechActiveItemId = entry.itemId || "";
-  syncSpeechUI();
-
-  try {
-    window.speechSynthesis.cancel();
-  } catch (_) {}
-
   const utter = new SpeechSynthesisUtterance(entry.text);
-  const voice = pickSpanishVoice();
+  const voice = resolveBrowserVoice();
   if (voice) utter.voice = voice;
   utter.lang = voice?.lang || "es-ES";
-  utter.rate = 1.02;
+  utter.rate = 0.98;
+  utter.pitch = 1.0;
 
   utter.onend = () => {
-    if (speechQueue.length === 0 || speechIndex !== idx) return;
+    if (token !== speechSessionToken || speechIndex !== idx) return;
     if (idx + 1 < speechQueue.length) {
       speakChunkAt(idx + 1);
     } else {
@@ -131,18 +262,82 @@ function speakChunkAt(idx) {
     }
   };
   utter.onerror = () => {
-    if (speechIndex === idx) {
-      stopNewsSpeech();
-    }
+    if (token !== speechSessionToken || speechIndex !== idx) return;
+    stopNewsSpeech();
   };
   window.speechSynthesis.speak(utter);
 }
 
-function toggleSpeakHeadlineQueue() {
-  if (!hasSpeechSupport()) {
-    ctx?.toast("Lectura por voz no disponible en este navegador.");
+function speakWithCloudNaturalAudio(entry, idx, token) {
+  const audio = ensureTtsAudio();
+  if (!audio) {
+    speakWithBrowserTts(entry, idx, token);
     return;
   }
+  const ttsUrl = `/api/news/tts?lang=es&text=${encodeURIComponent(entry.text)}`;
+  audio.src = ttsUrl;
+
+  // Precalentar el siguiente fragmento para transición fluida sin pausas largas
+  if (idx + 1 < speechQueue.length) {
+    const nextUrl = `/api/news/tts?lang=es&text=${encodeURIComponent(speechQueue[idx + 1].text)}`;
+    fetch(nextUrl).catch(() => {});
+  }
+
+  audio.onended = () => {
+    if (token !== speechSessionToken || speechIndex !== idx) return;
+    if (idx + 1 < speechQueue.length) {
+      speakChunkAt(idx + 1);
+    } else {
+      stopNewsSpeech();
+    }
+  };
+  audio.onerror = () => {
+    if (token !== speechSessionToken || speechIndex !== idx) return;
+    // Respaldo automático a la mejor voz local si el audio web no pudo cargar
+    speakWithBrowserTts(entry, idx, token);
+  };
+  audio.play().catch(() => {
+    if (token !== speechSessionToken || speechIndex !== idx) return;
+    speakWithBrowserTts(entry, idx, token);
+  });
+}
+
+function speakChunkAt(idx) {
+  if (idx < 0 || idx >= speechQueue.length) {
+    stopNewsSpeech();
+    return;
+  }
+  const token = ++speechSessionToken;
+  speechIndex = idx;
+  speechPaused = false;
+  const entry = speechQueue[idx];
+  speechActiveItemId = entry.itemId || "";
+  cancelActiveAudioEngines();
+  syncSpeechUI();
+
+  if (selectedVoiceId === "cloud_es") {
+    speakWithCloudNaturalAudio(entry, idx, token);
+  } else {
+    speakWithBrowserTts(entry, idx, token);
+  }
+}
+
+function buildQueueForEntries(items) {
+  const out = [];
+  for (const it of items) {
+    const chunks = splitTextIntoSpeechChunks(it.fullText, 200);
+    for (const chunk of chunks) {
+      out.push({
+        itemId: it.itemId,
+        label: it.label,
+        text: chunk,
+      });
+    }
+  }
+  return out;
+}
+
+function toggleSpeakHeadlineQueue() {
   const active = speechQueue.length > 0 && speechIndex >= 0;
   if (active) {
     stopNewsSpeech();
@@ -152,34 +347,41 @@ function toggleSpeakHeadlineQueue() {
     ctx?.toast("No hay noticias cargadas para leer.");
     return;
   }
-  speechQueue = currentItems.slice(0, 12).map((item, i) => ({
-    itemId: item.id,
-    label: item.source ? `${item.source}: ${item.title}` : item.title,
-    text: `Noticia ${i + 1}. ${item.source ? item.source + "." : ""} ${item.title}. ${item.summary || ""}`,
-  }));
-  speakChunkAt(0);
+  speechQueue = buildQueueForEntries(
+    currentItems.slice(0, 12).map((item, i) => ({
+      itemId: item.id,
+      label: item.source ? `${item.source}: ${item.title}` : item.title,
+      fullText: `Noticia ${i + 1}. ${item.source ? item.source + "." : ""} ${item.title}. ${item.summary || ""}`,
+    }))
+  );
+  if (speechQueue.length) speakChunkAt(0);
 }
 
 function speakSingleItem(item, customParagraphs = null) {
-  if (!hasSpeechSupport()) {
-    ctx?.toast("Lectura por voz no disponible en este navegador.");
-    return;
-  }
   const active = speechQueue.length > 0 && speechActiveItemId === item.id;
   if (active) {
     stopNewsSpeech();
     return;
   }
-  const parts = Array.isArray(customParagraphs) && customParagraphs.length
-    ? [`${item.title}.`, ...customParagraphs]
+  const sourceParas =
+    Array.isArray(customParagraphs) && customParagraphs.length
+      ? customParagraphs
+      : Array.isArray(item.rssParagraphs) && item.rssParagraphs.length
+      ? item.rssParagraphs
+      : [];
+
+  const blocks = sourceParas.length
+    ? [`${item.source ? item.source + "." : ""} ${item.title}.`, ...sourceParas]
     : [`${item.source ? item.source + "." : ""} ${item.title}. ${item.summary || ""}`];
 
-  speechQueue = parts.map((txt, idx) => ({
-    itemId: item.id,
-    label: idx === 0 ? item.title : `${item.title} (${idx + 1}/${parts.length})`,
-    text: txt,
-  }));
-  speakChunkAt(0);
+  speechQueue = buildQueueForEntries(
+    blocks.map((txt, idx) => ({
+      itemId: item.id,
+      label: idx === 0 ? item.title : `${item.title} (${idx + 1}/${blocks.length})`,
+      fullText: txt,
+    }))
+  );
+  if (speechQueue.length) speakChunkAt(0);
 }
 
 function closeNewsReader() {
@@ -265,7 +467,7 @@ async function openNewsReader(item) {
       els.readerBody.innerHTML = `
         ${desc ? `<p class="news-reader-lead">${ctx.escapeHtml(desc)}</p>` : ""}
         <div class="news-reader-notice">
-          Este medio protege el texto completo bajo suscripción o muro JavaScript estricto. Puedes pulsar <strong>"🎙️ Escuchar artículo"</strong> o abrir el enlace directo arriba.
+          Este medio protege el texto completo bajo suscripción o muro estricto del servidor. Puedes pulsar <strong>"🎙️ Escuchar artículo"</strong> o abrir el enlace directo arriba.
         </div>
       `;
     }
@@ -347,7 +549,6 @@ function renderNewsCards() {
         ? `<img src="${ctx.escapeHtml(item.image)}" alt="" loading="lazy" onerror="this.remove()" />`
         : `<span class="news-thumb-fallback">${fallbackIcon}</span>`;
 
-      // Botones adaptados dinámicamente según la fuente de la noticia
       let actionsHtml = "";
       if (item.mediaType === "video" && item.videoId) {
         actionsHtml = `
@@ -449,6 +650,14 @@ export function setNewsFilter({ category = null, period = null, media = null, qu
 export function initNews(appCtx) {
   ctx = appCtx;
 
+  refreshVoiceDropdowns();
+  if (hasSpeechSupport() && typeof window.speechSynthesis.addEventListener === "function") {
+    window.speechSynthesis.addEventListener("voiceschanged", refreshVoiceDropdowns);
+  }
+
+  els.voiceSelect?.addEventListener("change", () => setSelectedVoice(els.voiceSelect.value));
+  els.readerVoiceSelect?.addEventListener("change", () => setSelectedVoice(els.readerVoiceSelect.value));
+
   els.periodTabs?.addEventListener("click", (e) => {
     const btn = e.target.closest(".seg-btn");
     if (!btn || !btn.dataset.period) return;
@@ -494,12 +703,19 @@ export function initNews(appCtx) {
   els.speakAllBtn?.addEventListener("click", toggleSpeakHeadlineQueue);
 
   els.speechPauseBtn?.addEventListener("click", () => {
-    if (!hasSpeechSupport()) return;
     if (speechPaused) {
-      window.speechSynthesis.resume();
+      if (ttsAudio && ttsAudio.src) {
+        ttsAudio.play().catch(() => {});
+      } else if (hasSpeechSupport()) {
+        window.speechSynthesis.resume();
+      }
       speechPaused = false;
     } else {
-      window.speechSynthesis.pause();
+      if (ttsAudio && !ttsAudio.paused) {
+        ttsAudio.pause();
+      } else if (hasSpeechSupport()) {
+        window.speechSynthesis.pause();
+      }
       speechPaused = true;
     }
     syncSpeechUI();
@@ -539,7 +755,6 @@ export function initNews(appCtx) {
       return;
     }
 
-    // Pulsación general sobre la tarjeta: acción principal según fuente
     if (item.mediaType === "video" && item.videoId) {
       triggerNewsPlayVideo(item);
     } else if (item.mediaType === "audio" && item.audioUrl) {
