@@ -21,7 +21,7 @@ import {
   normalizeVoice,
   getWakeWord,
   findTrackInPlaylists,
-} from "./voice.js?v=8";
+} from "./voice.js?v=9";
 
 let ctx = null;
 let currentTab = "playlists"; // "playlists" | "favorites" | "recents" | "radios"

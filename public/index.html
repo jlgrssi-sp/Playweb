@@ -701,8 +701,12 @@
               <h3>Conecta tu móvil de forma privada y segura</h3>
               <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con tu móvil para enviar fotos, vídeos o enlaces web directamente a esta pantalla.</p>
               <div class="mobile-media-connect-actions">
-                <label class="btn btn-primary" for="mobileMediaLocalInput" style="cursor:pointer;">📱 Elegir fotos y vídeos</label>
+                <label class="btn btn-primary" for="mobileMediaLocalInput" data-no-voice-autostart="1" style="cursor:pointer;">📱 Elegir fotos y vídeos</label>
+                <label class="btn btn-secondary" for="mobileMediaCamPhotoInput" data-no-voice-autostart="1" style="cursor:pointer;">📷 Hacer foto</label>
+                <label class="btn btn-secondary" for="mobileMediaCamVideoInput" data-no-voice-autostart="1" style="cursor:pointer;">🎬 Grabar vídeo</label>
                 <input type="file" id="mobileMediaLocalInput" multiple accept="image/*,video/*" class="hidden" />
+                <input type="file" id="mobileMediaCamPhotoInput" accept="image/*" capture="environment" class="hidden" />
+                <input type="file" id="mobileMediaCamVideoInput" accept="video/*" capture="environment" class="hidden" />
               </div>
               <form id="mobileMediaLinkForm" class="mobile-media-album-form">
                 <input type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="mobileMediaLinkInput" class="input-search" placeholder="Pega enlace web (iCloud, Google Fotos o URL)..." required />
@@ -1337,10 +1341,20 @@
           <span id="remoteMediaSecBadge">🔒 Conexión privada activa</span>
           <span>PIN: <strong id="remoteMediaPinCode">----</strong></span>
         </div>
-        <label for="remoteMediaFileInput" class="btn btn-primary remote-media-pick-btn">
+        <label for="remoteMediaFileInput" data-no-voice-autostart="1" class="btn btn-primary remote-media-pick-btn">
           📱 Elegir fotos y vídeos del móvil
         </label>
+        <div class="mobile-media-picker-grid" style="margin-top:8px;">
+          <label for="remoteMediaCamPhotoInput" data-no-voice-autostart="1" class="btn btn-secondary remote-media-pick-btn" style="padding:10px 12px;font-size:0.88rem;">
+            📷 Hacer foto
+          </label>
+          <label for="remoteMediaCamVideoInput" data-no-voice-autostart="1" class="btn btn-secondary remote-media-pick-btn" style="padding:10px 12px;font-size:0.88rem;">
+            🎬 Grabar vídeo
+          </label>
+        </div>
         <input type="file" id="remoteMediaFileInput" multiple accept="image/*,video/*" class="hidden" />
+        <input type="file" id="remoteMediaCamPhotoInput" accept="image/*" capture="environment" class="hidden" />
+        <input type="file" id="remoteMediaCamVideoInput" accept="video/*" capture="environment" class="hidden" />
         <form id="remoteMediaLinkForm" class="mobile-media-album-form" style="margin-top:8px;">
           <input type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="remoteMediaLinkInput" class="input-search" placeholder="Pega enlace web (iCloud, Google Fotos, URL)..." required />
           <button type="submit" class="btn btn-secondary">📺 Mostrar</button>
@@ -1377,6 +1391,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=38"></script>
+  <script type="module" src="./js/app.js?v=39"></script>
 </body>
 </html>

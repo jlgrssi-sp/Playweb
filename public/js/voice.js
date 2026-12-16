@@ -18,6 +18,20 @@ export function normalizeVoice(s) {
 }
 
 let sharedAudioCtx = null;
+const registeredVoiceControllers = new Set();
+
+export function suspendAllVoiceForMedia() {
+  for (const ctrl of registeredVoiceControllers) {
+    try {
+      ctrl.suspend();
+    } catch (_) {}
+  }
+  if (sharedAudioCtx && sharedAudioCtx.state === "running") {
+    try {
+      sharedAudioCtx.suspend().catch(() => {});
+    } catch (_) {}
+  }
+}
 
 export function playWakeChime() {
   try {
@@ -472,7 +486,7 @@ export function createWakeWordController({
     }
   };
 
-  const stop = ({ keepPref = true } = {}) => {
+  const stop = ({ keepPref = true, immediateAbort = false } = {}) => {
     if (!keepPref) {
       autoEnabled = false;
       savePref(false);
@@ -491,7 +505,11 @@ export function createWakeWordController({
     recognition = null;
     if (prev) {
       try { prev.onend = null; } catch (_) {}
-      try { prev.stop(); } catch (_) {}
+      try { prev.onerror = null; } catch (_) {}
+      try {
+        if (immediateAbort && typeof prev.abort === "function") prev.abort();
+        else prev.stop();
+      } catch (_) {}
     }
     notify();
   };
@@ -598,7 +616,11 @@ export function createWakeWordController({
     if (!gestureListener) {
       gestureListener = (ev) => {
         detachGestureStarter();
-        if (ev?.target?.closest?.("#remoteVoiceBtn, #voiceModeBtnTop, #voiceModeBtnMobile, #carVoiceBtn")) {
+        if (
+          ev?.target?.closest?.(
+            "#remoteVoiceBtn, #voiceModeBtnTop, #voiceModeBtnMobile, #carVoiceBtn, #remoteTabMedia, #mobileMediaConnectCard, input[type='file'], [data-no-voice-autostart]"
+          )
+        ) {
           return;
         }
         if (autoEnabled && !blocked && !suspended && !recognition) {
@@ -637,7 +659,7 @@ export function createWakeWordController({
 
   const suspend = () => {
     suspended = true;
-    stop();
+    stop({ immediateAbort: true });
   };
 
   const resume = ({ silent = true } = {}) => {
@@ -650,7 +672,7 @@ export function createWakeWordController({
   };
 
   notify();
-  return {
+  const api = {
     start,
     stop,
     toggle,
@@ -663,6 +685,8 @@ export function createWakeWordController({
     isArmed: () => Date.now() < armedUntil,
     isBlocked: () => blocked,
   };
+  registeredVoiceControllers.add(api);
+  return api;
 }
 
 function editDistanceAtMost2(a, b) {

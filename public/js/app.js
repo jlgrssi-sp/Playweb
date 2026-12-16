@@ -4,12 +4,12 @@ import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=11";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
 import { initNews, setNewsFilter, stopNewsSpeech } from "./news.js?v=1";
-import { initMobileMediaView, handleMobileMediaCommand, refreshRemoteMediaList } from "./mobile-media.js?v=7";
+import { initMobileMediaView, handleMobileMediaCommand, refreshRemoteMediaList } from "./mobile-media.js?v=8";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
-import { initCarMode } from "./car-mode.js?v=15";
-import { initRemoteControl } from "./remote.js?v=13";
+import { initCarMode } from "./car-mode.js?v=16";
+import { initRemoteControl } from "./remote.js?v=14";
 import {
   createWakeWordController,
   isVoiceSupported,
@@ -17,7 +17,7 @@ import {
   getWakeWord,
   setWakeWord,
   findTrackInPlaylists,
-} from "./voice.js?v=8";
+} from "./voice.js?v=9";
 import {
   installAuthFetchInterceptor,
   getAccessToken,

@@ -1,12 +1,12 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
-import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=8";
+import { createWakeWordController, isVoiceSupported, getWakeWord, suspendAllVoiceForMedia } from "./voice.js?v=9";
 import {
   ensureLanOriginResolved,
   generateE2eKeyB64,
   getEffectiveShareOrigin,
   initMobileRemoteMediaTab,
-} from "./mobile-media.js?v=7";
+} from "./mobile-media.js?v=8";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 const REMOTE_RECENT_ROOMS_KEY = "playweb_remote_recent_rooms_v1";
@@ -731,7 +731,11 @@ export function initRemoteControl({
       btn.classList.toggle("active", btn.dataset.rtab === target);
     });
     if (target === "media") {
+      // Liberar inmediatamente micrófono y AVAudioSession para que la cámara nativa no salga en negro
+      suspendAllVoiceForMedia();
       remoteMediaTabCtrl?.onTabOpened?.();
+    } else if (remoteVoiceCtrl) {
+      remoteVoiceCtrl.resume({ silent: true });
     }
   }
 
@@ -746,12 +750,13 @@ export function initRemoteControl({
     if (els.ctrlOverlay) els.ctrlOverlay.classList.remove("hidden");
     renderRecentRooms();
     remoteMediaTabCtrl?.syncSecurityUI?.();
-    switchRemoteTab(tab || "touch");
+    const targetTab = tab === "dpad" || tab === "media" ? tab : "touch";
+    switchRemoteTab(targetTab);
     refreshRemoteState();
     if (ctrlPollTimer) clearInterval(ctrlPollTimer);
     ctrlPollTimer = setInterval(refreshRemoteState, 2200);
     if (els.voiceBar) els.voiceBar.classList.remove("hidden");
-    if (remoteVoiceCtrl) {
+    if (remoteVoiceCtrl && targetTab !== "media") {
       remoteVoiceCtrl.ensureArmedOrAutoStart({ silent: false });
     }
   }

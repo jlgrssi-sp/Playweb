@@ -1,5 +1,6 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { playRadio, playVideo } from "./player.js?v=10";
+import { suspendAllVoiceForMedia } from "./voice.js?v=9";
 
 const E2EE_MAX_BYTES = 38 * 1024 * 1024; // 38 MB para cifrado cliente AES-GCM fluido en navegador móvil
 const RECENT_ROOMS_STORAGE_KEY = "playweb_remote_recent_rooms_v1";
@@ -32,6 +33,8 @@ const els = {
   statusText: document.getElementById("mobileMediaStatusText"),
   quickRemoteBar: document.getElementById("mobileMediaQuickRemoteBar"),
   localInput: document.getElementById("mobileMediaLocalInput"),
+  camPhotoInput: document.getElementById("mobileMediaCamPhotoInput"),
+  camVideoInput: document.getElementById("mobileMediaCamVideoInput"),
   linkForm: document.getElementById("mobileMediaLinkForm"),
   linkInput: document.getElementById("mobileMediaLinkInput"),
   grid: document.getElementById("mobileMediaGrid"),
@@ -95,6 +98,21 @@ export function getEffectiveShareOrigin() {
 export async function ensureLanOriginResolved() {
   await fetchServerAuthMeta();
   return getEffectiveShareOrigin();
+}
+
+function wireMediaPickerInputs(inputs, onFiles) {
+  for (const inp of inputs) {
+    if (!inp) continue;
+    const lbl = inp.id ? document.querySelector(`label[for="${inp.id}"]`) : null;
+    lbl?.addEventListener("pointerdown", () => suspendAllVoiceForMedia(), { passive: true });
+    lbl?.addEventListener("click", () => suspendAllVoiceForMedia(), { passive: true });
+    inp.addEventListener("click", () => suspendAllVoiceForMedia(), { passive: true });
+    inp.addEventListener("change", () => {
+      const files = Array.from(inp.files || []);
+      inp.value = "";
+      if (files.length) onFiles(files);
+    });
+  }
 }
 
 function makePickedFileObject(blob, filename, mime) {
@@ -838,9 +856,7 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     renderMobileMediaGrid();
   }
 
-  els.localInput?.addEventListener("change", () => {
-    const files = Array.from(els.localInput.files || []);
-    els.localInput.value = "";
+  wireMediaPickerInputs([els.localInput, els.camPhotoInput, els.camVideoInput], (files) => {
     addLocalFilesToGallery(files);
   });
 
@@ -967,6 +983,8 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
   const secBadge = document.getElementById("remoteMediaSecBadge");
   const pinCode = document.getElementById("remoteMediaPinCode");
   const fileInput = document.getElementById("remoteMediaFileInput");
+  const camPhotoInput = document.getElementById("remoteMediaCamPhotoInput");
+  const camVideoInput = document.getElementById("remoteMediaCamVideoInput");
   const linkForm = document.getElementById("remoteMediaLinkForm");
   const linkInput = document.getElementById("remoteMediaLinkInput");
   const uploadStatus = document.getElementById("remoteMediaUploadStatus");
@@ -1116,9 +1134,7 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
     }
   }
 
-  fileInput?.addEventListener("change", async () => {
-    const files = Array.from(fileInput.files || []);
-    fileInput.value = "";
+  wireMediaPickerInputs([fileInput, camPhotoInput, camVideoInput], async (files) => {
     await uploadFilesToPairedScreen(files);
   });
 
