@@ -1,7 +1,7 @@
 import { renderQrSvg } from "./mobile.js?v=3";
 import { getAccessToken, randomHexToken } from "./sync.js?v=3";
 import { createWakeWordController, isVoiceSupported, getWakeWord } from "./voice.js?v=8";
-import { generateE2eKeyB64, initMobileRemoteMediaTab } from "./mobile-media.js?v=1";
+import { generateE2eKeyB64, initMobileRemoteMediaTab } from "./mobile-media.js?v=2";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 const REMOTE_RECENT_ROOMS_KEY = "playweb_remote_recent_rooms_v1";

@@ -2748,6 +2748,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 "ok": True,
                 "authRequired": bool(ACCESS_CODE),
                 "authenticated": self._is_authorized(qs),
+                "googlePhotosClientId": os.environ.get("GOOGLE_PHOTOS_CLIENT_ID", "").strip(),
             })
 
         if path.startswith("/api/") and not self._is_authorized(qs):
@@ -3381,6 +3382,64 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": str(e)})
             except Exception as e:
                 return self.send_json(502, {"error": f"No se pudo importar el álbum: {e}"})
+
+        if path == "/api/remote/media/google-fetch":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("remote_gfetch", client_ip, max_requests=100, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas descargas seguidas."})
+            try:
+                body = self.read_json_body()
+                room_id = str(body.get("room") or self.headers.get("X-Remote-Room") or "").strip()
+                secret = str(body.get("secret") or self.headers.get("X-Remote-Secret") or "").strip()
+                room = _ensure_remote_room(room_id, secret, create=False)
+                if not room:
+                    return self.send_json(404, {"error": "Sala multimedia no conectada."})
+                target_u = str(body.get("url") or "").strip()
+                bearer = str(body.get("token") or "").strip()
+                parsed_u = urllib.parse.urlparse(target_u)
+                u_host = (parsed_u.hostname or "").lower()
+                if parsed_u.scheme != "https" or not (u_host == "googleusercontent.com" or u_host.endswith(".googleusercontent.com")):
+                    return self.send_json(400, {"error": "URL de Google Fotos no válida."})
+                if not is_safe_public_url(target_u) or not bearer or len(bearer) > 2048 or "\r" in bearer or "\n" in bearer:
+                    return self.send_json(400, {"error": "Petición de descarga inválida."})
+                req = urllib.request.Request(
+                    target_u,
+                    headers={
+                        "Authorization": f"Bearer {bearer}",
+                        "User-Agent": USER_AGENT,
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=20, context=STRICT_SSL_CTX) as resp:
+                    final_u = resp.geturl() or target_u
+                    final_parsed = urllib.parse.urlparse(final_u)
+                    final_host = (final_parsed.hostname or "").lower()
+                    if final_parsed.scheme != "https" or not (
+                        final_host == "googleusercontent.com"
+                        or final_host.endswith(".googleusercontent.com")
+                        or final_host.endswith(".google.com")
+                    ) or not is_safe_public_url(final_u):
+                        return self.send_json(400, {"error": "Redirección de descarga no permitida."})
+                    ct = resp.headers.get("Content-Type", "application/octet-stream")
+                    data = resp.read(64 * 1024 * 1024 + 1)
+                if len(data) > 64 * 1024 * 1024:
+                    return self.send_json(400, {"error": "El archivo supera el límite de 64 MB."})
+                self.send_response(200)
+                self.send_cors_headers()
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            except PermissionError as e:
+                return self.send_json(403, {"error": str(e)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo descargar de Google Fotos: {e}"})
+
+        if path == "/api/yt-prewarm":
             try:
                 body = self.read_json_body()
                 vids = body.get("videoIds") if isinstance(body.get("videoIds"), list) else []
