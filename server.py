@@ -38,6 +38,10 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from pw_server.assets import compute_asset_version, render_versioned_static
+from pw_server.news import (
+    fetch_news as _fetch_news_impl,
+    fetch_news_article as _fetch_news_article_impl,
+)
 from pw_server.remote import RemoteRoomRegistry
 from pw_server.security import (
     STRICT_SSL_CTX,
@@ -2929,6 +2933,48 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                 return self.send_json(200, data)
             except Exception as e:
                 return self.send_json(500, {"error": str(e), "results": []})
+
+        if path == "/api/news":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("news_get", client_ip, max_requests=35, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas consultas de noticias. Espera un minuto.", "items": []})
+            category = (qs.get("category") or ["all"])[0]
+            period = (qs.get("period") or ["day"])[0]
+            media = (qs.get("media") or ["all"])[0]
+            q = (qs.get("q") or [""])[0]
+            try:
+                data = _fetch_news_impl(
+                    category=category,
+                    period=period,
+                    media=media,
+                    query=q,
+                    http_fetch_fn=http_fetch,
+                    yt_search_fn=search_youtube,
+                    cache_get_fn=cache_get,
+                    cache_set_fn=cache_set,
+                )
+                return self.send_json(200, data)
+            except Exception as e:
+                return self.send_json(500, {"error": str(e), "items": []})
+
+        if path == "/api/news/article":
+            client_ip = self._get_client_ip()
+            if not _check_rate_limit("news_article_get", client_ip, max_requests=40, window_seconds=60):
+                return self.send_json(429, {"error": "Demasiadas lecturas seguidas. Espera un minuto."})
+            target_url = (qs.get("url") or [""])[0]
+            try:
+                data = _fetch_news_article_impl(
+                    target_url,
+                    http_fetch_fn=http_fetch,
+                    is_safe_url_fn=is_safe_public_url,
+                    cache_get_fn=cache_get,
+                    cache_set_fn=cache_set,
+                )
+                return self.send_json(200, data)
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except Exception as e:
+                return self.send_json(502, {"error": f"No se pudo leer el artículo original: {e}"})
 
         if path == "/api/proxy":
             target = (qs.get("url") or [""])[0]

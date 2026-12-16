@@ -188,9 +188,33 @@ export function parseVoiceAction(rawOrder, { inCarMode = false } = {}) {
     return { type: "cmd", action: "back" };
   }
 
+  // Filtro de noticias por categoría o periodo ("noticias de deportes", "noticias de la semana")
+  const newsFilterMatch = clean.match(
+    /^(?:ir a |ve a |abre |ver |muestra |pon |escuchar |leer )?(?:las |el )?(?:noticias|actualidad|prensa)(?: de(?:l| la)? (.+))?$/
+  );
+  if (newsFilterMatch) {
+    const mod = (newsFilterMatch[1] || "").trim();
+    if (!mod) {
+      return { type: "cmd", action: "switch_view", value: "news", label: "noticias" };
+    }
+    const payload = {};
+    if (/^(hoy|dia)$/.test(mod)) payload.period = "day";
+    else if (/^(semana)$/.test(mod)) payload.period = "week";
+    else if (/^(mes)$/.test(mod)) payload.period = "month";
+    else if (/^(espana|nacional)$/.test(mod)) payload.category = "espana";
+    else if (/^(internacional|mundo)$/.test(mod)) payload.category = "internacional";
+    else if (/^(deportes?|futbol)$/.test(mod)) payload.category = "deportes";
+    else if (/^(politica)$/.test(mod)) payload.category = "politica";
+    else if (/^(economia|finanzas)$/.test(mod)) payload.category = "economia";
+    else if (/^(entretenimiento|cultura|cine)$/.test(mod)) payload.category = "entretenimiento";
+    else if (/^(todas)$/.test(mod)) payload.category = "all";
+    else payload.query = mod;
+    return { type: "cmd", action: "open_news", value: payload, label: clean };
+  }
+
   // Navegación por vistas y pestañas de la web
   const viewMatch = clean.match(
-    /^(?:ir a |ve a |vete a |cambia a |cambiate a |entra en |entra a |abre |ver |muestra |pon )?(?:la |el |las |los |mi |mis )?(inicio|home|principal|portada|radios?|emisoras?|tv|tele|television|canales|iptv|smarters|videos?|musica|buscador|buscar|listas?|playlists?|favoritos?|preferidos?|recientes|directo|en vivo|cine|peliculas|pelis|series)$/
+    /^(?:ir a |ve a |vete a |cambia a |cambiate a |entra en |entra a |abre |ver |muestra |pon )?(?:la |el |las |los |mi |mis )?(inicio|home|principal|portada|radios?|emisoras?|tv|tele|television|canales|iptv|smarters|videos?|musica|buscador|buscar|noticias|actualidad|prensa|listas?|playlists?|favoritos?|preferidos?|recientes|directo|en vivo|cine|peliculas|pelis|series)$/
   );
   if (viewMatch) {
     const rawView = viewMatch[1];
@@ -210,6 +234,7 @@ export function parseVoiceAction(rawOrder, { inCarMode = false } = {}) {
     else if (/^(tv|tele|television|canales)$/.test(rawView)) view = "tv";
     else if (/^(iptv|smarters)$/.test(rawView)) view = "iptv";
     else if (/^(videos?|musica|buscador|buscar)$/.test(rawView)) view = "search";
+    else if (/^(noticias|actualidad|prensa)$/.test(rawView)) view = "news";
     else if (/^(listas?|playlists?)$/.test(rawView)) view = "playlists";
     else if (/^(favoritos?|preferidos?)$/.test(rawView)) view = "favorites";
     return { type: "cmd", action: "switch_view", value: view, label: rawView };

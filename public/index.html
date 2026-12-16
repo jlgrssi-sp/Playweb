@@ -54,6 +54,10 @@
           <span class="nav-icon">🎵</span>
           <span>Vídeos y Música</span>
         </button>
+        <button class="nav-item" data-view="news">
+          <span class="nav-icon">📰</span>
+          <span>Noticias</span>
+        </button>
         <button class="nav-item" data-view="playlists">
           <span class="nav-icon">🎶</span>
           <span>Mis Listas</span>
@@ -112,6 +116,7 @@
           <div class="mobile-more-wrap">
             <button class="mobile-icon-pill" id="mobileMoreBtn" aria-label="Más opciones" aria-expanded="false" title="Más opciones">⋯</button>
             <div class="mobile-more-menu hidden" id="mobileMoreMenu" role="menu">
+              <button type="button" class="mobile-more-item" data-mobile-goto="news">📰 Noticias</button>
               <button type="button" class="mobile-more-item" id="mobileThemeBtn">🎨 Tema: Oscuro</button>
               <button type="button" class="mobile-more-item" id="mobileSyncBtn">🔄 Sincronizar dispositivos</button>
               <button type="button" class="mobile-more-item" id="mobileVoiceWakeBtn">🗣️ Palabra de voz: "Picha"</button>
@@ -223,10 +228,22 @@
                 <h3>Vídeos y Música</h3>
                 <p>Audio continuo y vídeos</p>
               </div>
+              <div class="quick-card q-news" data-goto="news">
+                <div class="quick-icon">📰</div>
+                <h3>Noticias</h3>
+                <p>Día, semana y mes por temas</p>
+              </div>
             </div>
           </div>
 
           <div class="mobile-library-strip">
+            <button class="mobile-lib-card" data-goto="news">
+              <div class="mobile-lib-icon">📰</div>
+              <div>
+                <div class="mobile-lib-title">Noticias</div>
+                <div class="mobile-lib-sub">Leer, oír o vídeo</div>
+              </div>
+            </button>
             <button class="mobile-lib-card" data-goto="playlists">
               <div class="mobile-lib-icon">🎶</div>
               <div>
@@ -605,6 +622,66 @@
             </div>
           </div>
           <div class="cards-grid" id="favoritesGrid"></div>
+        </section>
+
+        <!-- VISTA NOTICIAS -->
+        <section class="view" id="view-news">
+          <div class="view-header">
+            <div>
+              <h1>Noticias</h1>
+              <p class="subtitle">Lo más relevante para leer, escuchar o ver en vídeo</p>
+            </div>
+            <div class="news-header-actions">
+              <div class="segmented" id="newsPeriodTabs" role="tablist" aria-label="Periodo temporal">
+                <button type="button" class="seg-btn active" data-period="day">📅 Hoy</button>
+                <button type="button" class="seg-btn" data-period="week">🗓️ Semana</button>
+                <button type="button" class="seg-btn" data-period="month">📆 Mes</button>
+              </div>
+              <button type="button" class="btn btn-secondary" id="newsSpeakAllBtn" title="Escuchar resumen hablado de los titulares">🎙️ Oír titulares</button>
+              <button type="button" class="icon-btn" id="newsRefreshBtn" title="Actualizar noticias">🔄</button>
+            </div>
+          </div>
+
+          <div class="chips-bar news-category-bar" id="newsCategoryTabs" role="tablist" aria-label="Categorías de noticias">
+            <button type="button" class="chip active" data-category="all">🌐 Todas</button>
+            <button type="button" class="chip" data-category="espana">🇪🇸 España</button>
+            <button type="button" class="chip" data-category="internacional">🌍 Internacional</button>
+            <button type="button" class="chip" data-category="deportes">⚽ Deportes</button>
+            <button type="button" class="chip" data-category="politica">🏛️ Política</button>
+            <button type="button" class="chip" data-category="economia">📈 Economía</button>
+            <button type="button" class="chip" data-category="entretenimiento">🎭 Entretenimiento</button>
+          </div>
+
+          <div class="news-toolbar-row">
+            <div class="segmented" id="newsMediaFilterTabs" role="tablist" aria-label="Formato de fuente">
+              <button type="button" class="seg-btn active" data-media="all">Todo</button>
+              <button type="button" class="seg-btn" data-media="article">📖 Lectura</button>
+              <button type="button" class="seg-btn" data-media="video">🎬 Vídeo</button>
+              <button type="button" class="seg-btn" data-media="audio">🎙️ Audio</button>
+            </div>
+            <form id="newsSearchForm" class="news-search-form">
+              <input type="text" id="newsSearchInput" class="input-search" placeholder="Filtrar o buscar tema de noticias..." />
+              <button type="submit" class="btn btn-primary">Buscar</button>
+              <button type="button" class="btn btn-secondary hidden" id="newsClearSearchBtn" title="Limpiar filtro">✕</button>
+            </form>
+          </div>
+
+          <div class="news-speech-banner hidden" id="newsSpeechBanner">
+            <div class="news-speech-info">
+              <span class="live-dot"></span>
+              <div style="min-width:0;">
+                <div class="news-speech-kicker">Lectura en voz alta</div>
+                <div class="news-speech-title" id="newsSpeechTitle">Preparando locución...</div>
+              </div>
+            </div>
+            <div class="news-speech-controls">
+              <button type="button" class="btn-mini" id="newsSpeechPauseBtn">⏸ Pausar</button>
+              <button type="button" class="btn-mini" id="newsSpeechNextBtn">⏭ Siguiente</button>
+              <button type="button" class="btn-mini" id="newsSpeechStopBtn">⏹ Detener</button>
+            </div>
+          </div>
+
+          <div class="cards-grid news-grid" id="newsGrid"></div>
         </section>
       </main>
     </div>
@@ -1051,6 +1128,28 @@
     </div>
   </div>
 
+  <!-- MODAL LECTOR DE NOTICIAS -->
+  <div class="modal-backdrop hidden" id="newsReaderModal">
+    <div class="modal-card news-reader-card">
+      <div class="modal-header">
+        <div class="news-reader-meta-top">
+          <span class="news-source-pill" id="newsReaderSource">Prensa</span>
+          <span class="news-date-pill" id="newsReaderDate"></span>
+        </div>
+        <button type="button" class="icon-btn" id="closeNewsReaderBtn" aria-label="Cerrar lector">✕</button>
+      </div>
+      <h2 class="news-reader-title" id="newsReaderTitle">Cargando noticia...</h2>
+      <div class="news-reader-toolbar">
+        <button type="button" class="btn btn-primary" id="newsReaderSpeakBtn">🎙️ Escuchar artículo</button>
+        <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" id="newsReaderOriginalLink">↗ Abrir en el medio</a>
+      </div>
+      <div class="news-reader-image-wrap hidden" id="newsReaderImageWrap">
+        <img id="newsReaderImage" src="" alt="" loading="lazy" />
+      </div>
+      <div class="news-reader-body" id="newsReaderBody"></div>
+    </div>
+  </div>
+
   <!-- OVERLAY MANDO A DISTANCIA EN EL MÓVIL -->
   <div class="remote-ctrl-overlay hidden" id="remoteControllerOverlay" role="dialog" aria-label="Mando a distancia PlayWeb">
     <div class="remote-ctrl-card">
@@ -1160,6 +1259,7 @@
           <button type="button" class="chip" data-rview="tv">📺 TV</button>
           <button type="button" class="chip" data-rview="iptv">📡 IPTV</button>
           <button type="button" class="chip" data-rview="search">🎵 Música</button>
+          <button type="button" class="chip" data-rview="news">📰 Noticias</button>
           <button type="button" class="chip" data-rview="playlists">🎶 Listas</button>
           <button type="button" class="chip" data-rview="favorites">⭐ Favoritos</button>
           <button type="button" class="chip" data-rcmd="toggle_car">🚗 Coche</button>

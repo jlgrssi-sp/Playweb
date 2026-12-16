@@ -25,6 +25,7 @@ import { initRadios, renderRadios } from "./radios.js?v=7";
 import { initTv, renderTv } from "./tv.js?v=8";
 import { initIptv, refreshIptvProfiles, openIptvByShareCode } from "./iptv.js?v=11";
 import { initSearch, performSearch, renderResults } from "./search.js?v=12";
+import { initNews, setNewsFilter, stopNewsSpeech } from "./news.js?v=1";
 import { initPlaylists, renderPlaylists, openAddToPlaylistModal, fetchPlaylists, openPlaylistById, getAllPlaylists } from "./playlists.js?v=18";
 import { initMobileExperience, renderQrSvg } from "./mobile.js?v=3";
 import { initTvRemote, triggerRemoteBack, triggerRemoteDirection, triggerRemoteOk, isSmartTvUserAgent } from "./tv-remote.js?v=5";
@@ -422,6 +423,7 @@ const initializedViews = {
   radios: false,
   tv: false,
   iptv: false,
+  news: false,
 };
 
 function ensureViewInitialized(viewName) {
@@ -434,6 +436,9 @@ function ensureViewInitialized(viewName) {
   } else if (viewName === "iptv" && !initializedViews.iptv) {
     initializedViews.iptv = true;
     initIptv(appCtx);
+  } else if (viewName === "news" && !initializedViews.news) {
+    initializedViews.news = true;
+    initNews(appCtx);
   }
 }
 
@@ -1008,7 +1013,8 @@ async function bootstrap() {
         schedulePushSyncProfile();
       }
     },
-    onPlaybackChange: () => {
+    onPlaybackChange: (active) => {
+      if (active) stopNewsSpeech();
       renderRadios();
       renderTv();
       renderResults();
@@ -1294,12 +1300,17 @@ async function bootstrap() {
       }
       toast(muted ? "🔇 Silenciado" : "🔊 Sonido activado");
     } else if (action === "stop") {
+      stopNewsSpeech();
       stopVideo();
       stopAudio();
       toast("⏹ Reproducción detenida");
     } else if (action === "switch_view" && value && document.getElementById(`view-${value}`)) {
       revealScreenForRemote({ closeCar: true, minimizeVideo: true });
       switchView(String(value));
+    } else if (action === "open_news" && value && typeof value === "object") {
+      revealScreenForRemote({ closeCar: true, minimizeVideo: true });
+      switchView("news");
+      setNewsFilter(value);
     } else if (action === "search_play" && value) {
       revealScreenForRemote({ closeCar: true, minimizeVideo: true });
       switchView("search");
