@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 VALID_CATEGORIES = (
     "all",
@@ -148,11 +148,8 @@ _CATEGORY_FEED_CONFIG = {
     "politica": {
         "rss": [
             ("elDiario Política", "https://www.eldiario.es/rss/politica/"),
-            ("RTVE España", "https://api2.rtve.es/rss/temas_espana.xml"),
-            ("El País España", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada"),
-            ("El Mundo España", "https://e00-elmundo.uecdn.es/elmundo/rss/espana.xml"),
         ],
-        "gnews_query": "política España gobierno congreso",
+        "gnews_query": "política España gobierno congreso elecciones",
         "yt_query": {
             "day": "actualidad politica españa hoy noticias",
             "week": "analisis politica españa semana",
@@ -576,26 +573,68 @@ def _parse_rss_feed(xml_bytes, default_source, category, max_items=24, force_aud
     return items
 
 
-def _period_max_age_seconds(period):
-    if period == "day":
-        return 26 * 3600
-    if period == "week":
-        return 7 * 86400
-    if period == "month":
-        return 31 * 86400
-    return 365 * 86400
+def _resolve_tz_offset_min(tz_offset_min):
+    if tz_offset_min is not None:
+        try:
+            val = int(tz_offset_min)
+            return max(-840, min(840, val))
+        except (TypeError, ValueError):
+            pass
+    local_off = datetime.now().astimezone().utcoffset() or timedelta(0)
+    return max(-840, min(840, -int(local_off.total_seconds() // 60)))
 
 
-def _google_news_rss_url(query_text, period):
+def _local_dt_from_ts(ts, tz_offset_min):
+    return datetime.fromtimestamp(int(ts), tz=timezone.utc) - timedelta(minutes=tz_offset_min)
+
+
+def _local_midnight_ts(local_date, tz_offset_min):
+    utc_dt = datetime(local_date.year, local_date.month, local_date.day, 0, 0, 0, tzinfo=timezone.utc) + timedelta(minutes=tz_offset_min)
+    return int(utc_dt.timestamp())
+
+
+def _compute_calendar_range(period, tz_offset_min, now_ts):
+    local_now = _local_dt_from_ts(now_ts, tz_offset_min)
+    today = local_now.date()
+
     if period == "day":
-        when_token = "when:1d"
+        start_date = today
+        end_excl_date = today + timedelta(days=1)
+        label = f"Hoy ({today.day} dic)" if today.month == 12 else today.strftime("%d/%m/%Y")
     elif period == "week":
-        when_token = "when:7d"
+        # Semana natural Domingo -> Sábado que contiene hoy (p.ej. 13 al 19)
+        sunday_off = (today.weekday() + 1) % 7
+        start_date = today - timedelta(days=sunday_off)
+        end_excl_date = start_date + timedelta(days=7)
+        end_incl_date = end_excl_date - timedelta(days=1)
+        label = f"{start_date.day}–{end_incl_date.day}"
     elif period == "month":
-        when_token = "when:30d"
+        start_date = today.replace(day=1)
+        end_excl_date = (start_date.replace(day=28) + timedelta(days=4)).replace(day=1)
+        label = "Mes actual"
     else:
-        when_token = "when:365d"
-    q = f"{query_text} {when_token}".strip()
+        start_date = today - timedelta(days=365)
+        end_excl_date = today + timedelta(days=1)
+        label = "Histórico"
+
+    return {
+        "today": today,
+        "start_date": start_date,
+        "end_excl_date": end_excl_date,
+        "start_ts": _local_midnight_ts(start_date, tz_offset_min),
+        "end_excl_ts": _local_midnight_ts(end_excl_date, tz_offset_min),
+        "label": label,
+    }
+
+
+def _google_news_rss_url(query_text, period, *, after_date=None, before_date=None):
+    if after_date is not None and before_date is not None:
+        q = f"{query_text} after:{after_date.isoformat()} before:{before_date.isoformat()}".strip()
+    elif after_date is not None:
+        q = f"{query_text} after:{after_date.isoformat()}".strip()
+    else:
+        when_token = "when:1d" if period == "day" else ("when:7d" if period == "week" else ("when:30d" if period == "month" else "when:365d"))
+        q = f"{query_text} {when_token}".strip()
     return f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=es&gl=ES&ceid=ES:es"
 
 
@@ -609,6 +648,8 @@ def fetch_news(
     period="day",
     media="all",
     query="",
+    tz_offset_min=None,
+    now_ts=None,
     http_fetch_fn,
     yt_search_fn,
     cache_get_fn,
@@ -624,30 +665,76 @@ def fetch_news(
     if med not in VALID_MEDIA_FILTERS:
         med = "all"
     clean_q = re.sub(r"\s+", " ", str(query or "").strip())[:100]
+    tz_min = _resolve_tz_offset_min(tz_offset_min)
+    cur_now = int(now_ts if now_ts is not None else time.time())
+    cal = _compute_calendar_range(per, tz_min, cur_now)
 
-    cache_key = f"news_v6:{cat}:{per}:{med}:{clean_q.lower()}"
+    cache_key = f"news_v7:{cat}:{per}:{med}:{tz_min}:{cal['today'].isoformat()}:{clean_q.lower()}"
     cached = cache_get_fn(cache_key, 240)
     if cached is not None:
         return cached
 
     cfg = _CATEGORY_FEED_CONFIG[cat]
-    max_age = _period_max_age_seconds(per)
-    now_ts = int(time.time())
+    topic_q = clean_q if clean_q else cfg["gnews_query"]
+    today = cal["today"]
+    start_date = cal["start_date"]
 
     rss_jobs = []
     if med in ("all", "article"):
-        if clean_q:
-            rss_jobs.append(("Bing Noticias", _bing_news_rss_url(clean_q), False))
-            rss_jobs.append(("Google News", _google_news_rss_url(clean_q, per), False))
+        # 1) Consultas acotadas por calendario en Google News para la categoría/búsqueda elegida
+        if per == "day":
+            rss_jobs.append((
+                "Google News",
+                _google_news_rss_url(topic_q, per, after_date=today - timedelta(days=1), before_date=today + timedelta(days=1)),
+                False,
+            ))
+            if cat == "all" and not clean_q:
+                rss_jobs.append(("Google News", "https://news.google.com/rss?hl=es&gl=ES&ceid=ES:es", False))
+        elif per == "week":
+            rss_jobs.append((
+                "Google News",
+                _google_news_rss_url(topic_q, per, after_date=start_date - timedelta(days=1), before_date=today + timedelta(days=1)),
+                False,
+            ))
+            # Cubrir también los primeros días de la semana (p.ej. 13, 14, 15) para agrupar por día con contenido real
+            d_ptr = start_date
+            while d_ptr < today:
+                rss_jobs.append((
+                    "Google News",
+                    _google_news_rss_url(topic_q, per, after_date=d_ptr - timedelta(days=1), before_date=d_ptr + timedelta(days=1)),
+                    False,
+                ))
+                d_ptr += timedelta(days=1)
+        elif per == "month":
+            rss_jobs.append((
+                "Google News",
+                _google_news_rss_url(topic_q, per, after_date=start_date - timedelta(days=1), before_date=today + timedelta(days=1)),
+                False,
+            ))
+            # Cortar el mes en semanas (Dom-Sáb) hasta hoy para traer noticias relevantes de todo el mes
+            cur_slice_start = start_date
+            slices = 0
+            while cur_slice_start <= today and slices < 6:
+                sunday_off = (cur_slice_start.weekday() + 1) % 7
+                week_sat = cur_slice_start + timedelta(days=(6 - sunday_off))
+                slice_end = min(today, week_sat)
+                rss_jobs.append((
+                    "Google News",
+                    _google_news_rss_url(topic_q, per, after_date=cur_slice_start - timedelta(days=1), before_date=slice_end + timedelta(days=1)),
+                    False,
+                ))
+                cur_slice_start = week_sat + timedelta(days=1)
+                slices += 1
         else:
+            rss_jobs.append(("Google News", _google_news_rss_url(topic_q, per), False))
+
+        # 2) Medios directos españoles de la categoría + Bing News
+        rss_jobs.append(("Bing Noticias", _bing_news_rss_url(topic_q), False))
+        if not clean_q:
             for src_name, src_url in cfg["rss"]:
                 rss_jobs.append((src_name, src_url, False))
-            rss_jobs.append(("Bing Noticias", _bing_news_rss_url(cfg["gnews_query"]), False))
-            if cat == "all" and per == "day":
-                rss_jobs.append(("Google News", "https://news.google.com/rss?hl=es&gl=ES&ceid=ES:es", False))
-            rss_jobs.append(("Google News", _google_news_rss_url(cfg["gnews_query"], per), False))
 
-    if med in ("all", "audio"):
+    if med == "audio" or (med == "all" and cat in ("all", "espana", "politica")):
         for src_name, src_url in _AUDIO_PODCAST_FEEDS:
             rss_jobs.append((src_name, src_url, True))
 
@@ -683,8 +770,8 @@ def fetch_news(
                     continue
                 is_live = bool(v.get("isLive"))
                 pub_raw = (v.get("published") or "").strip()
-                pts = _parse_yt_published_ts(pub_raw, now_ts, is_live=is_live)
-                if pts <= 0 or (now_ts - pts) > max_age:
+                pts = _parse_yt_published_ts(pub_raw, cur_now, is_live=is_live)
+                if pts < cal["start_ts"] or pts >= cal["end_excl_ts"]:
                     continue
                 pub_label = "EN DIRECTO" if is_live else (pub_raw or _relative_time_es(pts))
                 dur = (v.get("duration") or "").strip()
@@ -711,7 +798,7 @@ def fetch_news(
             return []
 
     collected = []
-    max_workers = min(8, max(2, len(rss_jobs) + 1))
+    max_workers = min(10, max(2, len(rss_jobs) + 1))
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         rss_futures = [pool.submit(_run_rss, job) for job in rss_jobs]
         yt_future = pool.submit(_run_yt) if med in ("all", "video") else None
@@ -726,12 +813,17 @@ def fetch_news(
             except Exception:
                 pass
 
+    # Filtrado ESTRICTO por calendario natural:
+    # Hoy = [00:00 hoy .. 23:59 hoy], Semana = [Dom .. Sáb], Mes = [día 1 .. fin de mes]
+    range_start = cal["start_ts"]
+    range_end_excl = cal["end_excl_ts"]
+    max_future = cur_now + 7200
     pool_items = []
     for item in collected:
         pts = item.get("publishedTs") or 0
-        if pts <= 0 or pts > now_ts + 7200:
+        if pts <= 0 or pts > max_future:
             continue
-        if (now_ts - pts) <= max_age:
+        if range_start <= pts < range_end_excl:
             pool_items.append(item)
 
     if clean_q:
@@ -756,7 +848,6 @@ def fetch_news(
             continue
         existing_direct = bool(existing.get("url")) and "news.google.com/" not in existing["url"]
         if is_direct and not existing_direct:
-            # Fusionar imagen o resumen si faltaban
             if not it.get("image") and existing.get("image"):
                 it["image"] = existing["image"]
             if not it.get("summary") and existing.get("summary"):
@@ -781,7 +872,26 @@ def fetch_news(
             bonus += 1000
         return pts + bonus
 
-    final_items = sorted(best_by_key.values(), key=_score, reverse=True)[:60]
+    all_deduped = list(best_by_key.values())
+    if per in ("week", "month"):
+        # Equilibrar cupos por día (en Semana) o por semana (en Mes) para que los días/semanas anteriores no queden vacíos
+        buckets = {}
+        for it in all_deduped:
+            ldt = _local_dt_from_ts(it["publishedTs"], tz_min).date()
+            if per == "week":
+                b_key = ldt.isoformat()
+            else:
+                sun_off = (ldt.weekday() + 1) % 7
+                b_key = (ldt - timedelta(days=sun_off)).isoformat()
+            buckets.setdefault(b_key, []).append(it)
+        per_bucket_cap = 12 if per == "week" else 16
+        selected = []
+        for b_key in sorted(buckets.keys(), reverse=True):
+            b_items = sorted(buckets[b_key], key=_score, reverse=True)[:per_bucket_cap]
+            selected.extend(b_items)
+        final_items = sorted(selected, key=_score, reverse=True)[:72]
+    else:
+        final_items = sorted(all_deduped, key=_score, reverse=True)[:60]
 
     result = {
         "ok": True,
@@ -789,6 +899,8 @@ def fetch_news(
         "period": per,
         "media": med,
         "query": clean_q,
+        "rangeStartTs": range_start,
+        "rangeEndTs": range_end_excl,
         "count": len(final_items),
         "items": final_items,
     }

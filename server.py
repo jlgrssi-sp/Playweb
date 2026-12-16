@@ -2956,12 +2956,14 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
             period = (qs.get("period") or ["day"])[0]
             media = (qs.get("media") or ["all"])[0]
             q = (qs.get("q") or [""])[0]
+            tz_raw = (qs.get("tz") or [None])[0]
             try:
                 data = _fetch_news_impl(
                     category=category,
                     period=period,
                     media=media,
                     query=q,
+                    tz_offset_min=tz_raw,
                     http_fetch_fn=http_fetch,
                     yt_search_fn=search_youtube,
                     cache_get_fn=cache_get,

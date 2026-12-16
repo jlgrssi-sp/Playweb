@@ -568,6 +568,31 @@ function triggerNewsPlayAudio(item) {
   }
 }
 
+function syncPeriodTabLabels() {
+  if (!els.periodTabs) return;
+  const now = new Date();
+  const dayStr = now.toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+  const dowSun = now.getDay(); // 0=Dom .. 6=Sáb
+  const wStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dowSun);
+  const wEnd = new Date(wStart.getFullYear(), wStart.getMonth(), wStart.getDate() + 6);
+  const weekRange =
+    wStart.getMonth() === wEnd.getMonth()
+      ? `${wStart.getDate()}–${wEnd.getDate()} ${wEnd.toLocaleDateString("es-ES", { month: "short" })}`
+      : `${wStart.toLocaleDateString("es-ES", { day: "numeric", month: "short" })}–${wEnd.toLocaleDateString("es-ES", { day: "numeric", month: "short" })}`;
+  const monthLabel = capitalizeEs(now.toLocaleDateString("es-ES", { month: "long" }));
+
+  const labels = {
+    day: `📅 Hoy (${dayStr})`,
+    week: `🗓️ ${weekRange}`,
+    month: `📆 ${monthLabel}`,
+    all: "🕰️ Más",
+  };
+  els.periodTabs.querySelectorAll(".seg-btn").forEach((b) => {
+    const p = b.dataset.period;
+    if (p && labels[p]) b.textContent = labels[p];
+  });
+}
+
 function defaultGroupModeForPeriod(period) {
   if (period === "week") return "days";
   if (period === "month" || period === "all") return "weeks";
@@ -615,21 +640,31 @@ function formatDayGroupInfo(tsSec) {
 
 function formatWeekGroupInfo(tsSec) {
   const now = new Date();
-  const todayDow = (now.getDay() + 6) % 7;
+  const todayDow = now.getDay(); // 0=Domingo .. 6=Sábado (semana 13-19)
   const thisWeekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - todayDow).getTime();
 
   const d = tsSec > 0 ? new Date(tsSec * 1000) : now;
-  const dow = (d.getDay() + 6) % 7;
+  const dow = d.getDay();
   const weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
   const weekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 6);
   const diffWeeks = Math.round((thisWeekStart - weekStart.getTime()) / (7 * 86400000));
   const key = `w_${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, "0")}-${String(weekStart.getDate()).padStart(2, "0")}`;
 
-  const startStr = weekStart.toLocaleDateString("es-ES", { day: "numeric", month: "short" });
-  const endStr = weekEnd.toLocaleDateString("es-ES", {
+  // Si estamos filtrando por un mes concreto, acotar visualmente los extremos al mes actual
+  let visStart = weekStart;
+  let visEnd = weekEnd;
+  if (currentPeriod === "month") {
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    if (visStart < monthStart) visStart = monthStart;
+    if (visEnd > monthEnd) visEnd = monthEnd;
+  }
+
+  const startStr = visStart.toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+  const endStr = visEnd.toLocaleDateString("es-ES", {
     day: "numeric",
     month: "short",
-    ...(weekEnd.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+    ...(visEnd.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
   });
 
   if (diffWeeks === 0) {
@@ -773,6 +808,7 @@ export async function loadNews({ forceRefresh = false } = {}) {
     category: currentCategory,
     media: currentMedia,
     q: currentQuery,
+    tz: String(new Date().getTimezoneOffset()),
   });
   if (forceRefresh) params.set("_t", String(Date.now()));
 
@@ -830,6 +866,7 @@ export function setNewsFilter({ category = null, period = null, media = null, qu
 export function initNews(appCtx) {
   ctx = appCtx;
 
+  syncPeriodTabLabels();
   refreshVoiceDropdowns();
   if (hasSpeechSupport() && typeof window.speechSynthesis.addEventListener === "function") {
     window.speechSynthesis.addEventListener("voiceschanged", refreshVoiceDropdowns);
