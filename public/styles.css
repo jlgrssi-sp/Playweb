@@ -64,7 +64,7 @@ button, input, select, textarea {
   top: 0;
   left: 0;
   bottom: 0;
-  z-index: 40;
+  z-index: 45;
   transition: transform 0.22s ease;
 }
 
@@ -192,18 +192,22 @@ button, input, select, textarea {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding-bottom: 110px;
+  padding-bottom: 42px;
+}
+
+body.has-active-audio .main-wrap {
+  padding-bottom: 120px;
 }
 
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 42;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 28px;
-  background: rgba(9, 11, 16, 0.82);
+  gap: 12px;
+  padding: 12px 24px;
+  background: rgba(9, 11, 16, 0.84);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border);
 }
@@ -1053,17 +1057,21 @@ button, input, select, textarea {
 
 .iptv-cats {
   position: sticky;
-  top: calc(var(--topbar-h, 68px) + 74px);
+  top: var(--sticky-sub-top, 146px);
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 8px;
-  max-height: calc(100vh - var(--topbar-h, 68px) - 150px);
+  max-height: calc(100vh - var(--sticky-sub-top, 146px) - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+body.has-active-audio .iptv-cats {
+  max-height: calc(100vh - var(--sticky-sub-top, 146px) - 102px);
 }
 
 .iptv-cat-btn {
@@ -1198,12 +1206,12 @@ button, input, select, textarea {
 .video-player-overlay {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 85;
   background: rgba(4, 6, 10, 0.96);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 20px;
 }
 
 .is-smart-tv * {
@@ -1216,12 +1224,16 @@ button, input, select, textarea {
 }
 
 .video-player-overlay.minimized {
-  inset: auto 20px 92px auto;
+  inset: auto 20px 20px auto;
   width: 390px;
   max-width: calc(100vw - 24px);
   padding: 0;
   background: transparent;
   backdrop-filter: none;
+}
+
+body.has-active-audio .video-player-overlay.minimized {
+  bottom: 98px;
 }
 
 .video-stage {
@@ -1236,9 +1248,10 @@ button, input, select, textarea {
 
 .video-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 12px 16px;
   background: rgba(255, 255, 255, 0.03);
   border-bottom: 1px solid var(--border);
@@ -1249,6 +1262,7 @@ button, input, select, textarea {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1 1 220px;
 }
 
 .live-badge {
@@ -1277,9 +1291,21 @@ button, input, select, textarea {
 
 .video-controls-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.video-player-overlay.minimized .video-controls-top select,
+.video-player-overlay.minimized #videoSpeedBtn,
+.video-player-overlay.minimized #videoPipBtn,
+.video-player-overlay.minimized #videoCastBtn,
+.video-player-overlay.minimized #videoAddPlaylistBtn,
+.video-player-overlay.minimized .video-subtitle {
+  display: none !important;
 }
 
 .source-select {
@@ -1423,8 +1449,10 @@ button, input, select, textarea {
 
 .audio-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 8px;
 }
 
 .play-btn {
@@ -1441,7 +1469,7 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 1;
+  flex: 0 1 190px;
   justify-content: flex-end;
 }
 
@@ -1484,7 +1512,7 @@ button, input, select, textarea {
   position: fixed;
   top: 20px;
   right: 20px;
-  z-index: 120;
+  z-index: 220;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1720,6 +1748,7 @@ button, input, select, textarea {
 }
 
 #view-playlists.in-playlist-detail > .view-header,
+#view-playlists.in-playlist-detail > .playlists-toolbar-row,
 #view-playlists.in-playlist-detail > .playlists-filter-bar,
 #view-playlists.in-playlist-detail > #aiPlaylistPanel,
 #view-playlists.in-playlist-detail > #importYtPanel,
@@ -1803,9 +1832,80 @@ button, input, select, textarea {
   gap: 8px;
 }
 
-.playlists-filter-bar {
-  margin-bottom: 16px;
+.playlists-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.playlists-filter-bar {
+  margin-bottom: 0;
+  flex-wrap: wrap;
+}
+
+.playlists-view-toggle {
+  flex-shrink: 0;
+}
+
+#playlistsGrid.playlists-list-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 12px 16px;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card .card-top {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card .card-desc {
+  flex: 1 1 200px;
+  -webkit-line-clamp: 1;
+  margin: 0;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card .pl-card-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 0;
+  padding-top: 0;
+  flex-shrink: 0;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card .pl-card-actions-main {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card .pl-card-actions-main .btn-mini {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card .pl-card-actions-owner {
+  width: auto;
+  padding-top: 0;
+  border-top: none;
+}
+
+#playlistsGrid.playlists-list-view .playlist-card .vis-select {
+  flex: 0 0 auto;
+  width: auto;
 }
 
 .cloud-persistence-alert {
@@ -1974,7 +2074,7 @@ button, input, select, textarea {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: 110;
   background: rgba(4, 6, 10, 0.78);
   backdrop-filter: blur(8px);
   display: grid;
@@ -2144,10 +2244,24 @@ button, input, select, textarea {
 
 .tv-remote-mode {
   font-size: 18px;
+  --sidebar-w: 266px;
 }
 
-.tv-remote-mode #connectMobileBtnTop {
+.tv-remote-mode #connectMobileBtnTop,
+.tv-remote-mode .view-header .subtitle {
   display: none;
+}
+
+.tv-remote-mode .cards-grid,
+.tv-remote-mode .quick-grid,
+.tv-remote-mode .song-list {
+  padding: 6px;
+  margin: -6px;
+}
+
+.tv-remote-mode .chips-bar,
+.tv-remote-mode .segmented {
+  padding: 5px;
 }
 
 .tv-remote-mode .cards-grid {
@@ -2171,10 +2285,20 @@ button, input, select, textarea {
   min-height: 44px;
 }
 
+.tv-remote-mode .video-controls-top button,
+.tv-remote-mode .video-controls-top select {
+  min-height: 40px;
+}
+
 .tv-remote-mode :focus {
   outline: 3px solid #818cf8 !important;
-  outline-offset: 3px !important;
-  box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.3) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 5px rgba(99, 102, 241, 0.28) !important;
+}
+
+html[data-theme="light"].tv-remote-mode :focus {
+  outline-color: #4338ca !important;
+  box-shadow: 0 0 0 5px rgba(79, 70, 229, 0.24) !important;
 }
 
 .tv-remote-mode .media-card:focus,
@@ -2182,7 +2306,7 @@ button, input, select, textarea {
 .tv-remote-mode .song-row:focus {
   background: var(--bg-card-hover) !important;
   border-color: #818cf8 !important;
-  transform: scale(1.02);
+  transform: scale(1.015);
 }
 
 /* =========================================================================
@@ -2360,19 +2484,21 @@ body.car-mode-open {
 
 .car-extra-controls {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .car-pill-btn {
-  flex: 1;
-  min-height: 48px;
+  flex: 1 1 auto;
+  min-height: 46px;
+  padding: 0 10px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: #101624;
   color: #e2e8f0;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -2391,8 +2517,81 @@ body.car-mode-open {
 
 .car-source-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .car-mode-overlay {
+    gap: 8px;
+  }
+  .car-now-card {
+    padding: 12px;
+    gap: 12px;
+  }
+  .car-now-cover {
+    width: 60px;
+    height: 60px;
+  }
+  .car-now-title {
+    font-size: 1.08rem;
+  }
+  .car-ctrl-btn {
+    height: 62px;
+    font-size: 1.65rem;
+  }
+  .car-source-tabs {
+    gap: 6px;
+  }
+  .car-tab-btn {
+    min-height: 44px;
+    font-size: 0.78rem;
+    padding: 0 4px;
+  }
+  .car-pill-btn {
+    min-height: 42px;
+    font-size: 0.82rem;
+    padding: 0 8px;
+  }
+}
+
+@media (max-height: 580px) and (min-width: 580px) {
+  .car-mode-overlay {
+    display: grid;
+    grid-template-columns: minmax(300px, 46%) 1fr;
+    gap: 14px;
+    align-items: stretch;
+  }
+  .car-mode-top-fixed {
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 4px;
+    gap: 8px;
+  }
+  .car-now-card {
+    padding: 10px 12px;
+  }
+  .car-now-cover {
+    width: 54px;
+    height: 54px;
+  }
+  .car-now-title {
+    font-size: 1.04rem;
+  }
+  .car-ctrl-btn {
+    height: 56px;
+    font-size: 1.5rem;
+  }
+  .car-pill-btn,
+  .car-tab-btn {
+    min-height: 40px;
+    font-size: 0.82rem;
+  }
+  .car-items-grid {
+    height: 100%;
+    max-height: 100%;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  }
 }
 
 .car-tab-btn {
@@ -4256,6 +4455,63 @@ html[data-theme="light"] #audioBar.expanded.tv-screensaver-audio .audio-cover {
   background: rgba(9, 11, 16, 0.62);
   color: #f8fafc;
   opacity: 0.72;
+}
+
+/* ==========================================================================
+   USABILIDAD EN PORTÁTILES / ESCRITORIO COMPACTO Y VISTA LISTA DE PLAYLISTS
+   ========================================================================== */
+@media (min-width: 1025px) and (max-width: 1340px) {
+  .topbar {
+    padding: 10px 18px;
+    gap: 10px;
+  }
+  .global-search {
+    min-width: 180px;
+  }
+  .topbar-mode-btn {
+    padding: 0 10px;
+    font-size: 0.8rem;
+    gap: 5px;
+  }
+  .audio-bar {
+    padding: 10px 16px;
+    gap: 10px;
+  }
+  .audio-center {
+    min-width: 190px;
+  }
+  .audio-controls {
+    gap: 5px;
+  }
+  .audio-controls .icon-btn {
+    width: 32px;
+    height: 32px;
+    font-size: 0.92rem;
+  }
+  .audio-controls .play-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .audio-right input[type="range"] {
+    width: 82px;
+  }
+}
+
+@media (max-width: 760px) {
+  #playlistsGrid.playlists-list-view .playlist-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  #playlistsGrid.playlists-list-view .playlist-card .card-top,
+  #playlistsGrid.playlists-list-view .playlist-card .card-desc {
+    flex: 1 1 auto;
+  }
+  #playlistsGrid.playlists-list-view .playlist-card .pl-card-footer {
+    width: 100%;
+    justify-content: flex-start;
+  }
 }
 
 

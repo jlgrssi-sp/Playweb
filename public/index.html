@@ -577,12 +577,18 @@
             </form>
           </div>
 
-          <div class="segmented playlists-filter-bar" id="playlistsFilterTabs">
-            <button class="seg-btn active" data-filter="all">Todas</button>
-            <button class="seg-btn" data-filter="private">🔒 Privadas</button>
-            <button class="seg-btn" data-filter="unlisted">🔗 Solo enlace</button>
-            <button class="seg-btn" data-filter="public">🌐 Públicas</button>
-            <button class="seg-btn" data-filter="shared">🤝 Compartidas</button>
+          <div class="playlists-toolbar-row" id="playlistsToolbarRow">
+            <div class="segmented playlists-filter-bar" id="playlistsFilterTabs">
+              <button class="seg-btn active" data-filter="all">Todas</button>
+              <button class="seg-btn" data-filter="private">🔒 Privadas</button>
+              <button class="seg-btn" data-filter="unlisted">🔗 Solo enlace</button>
+              <button class="seg-btn" data-filter="public">🌐 Públicas</button>
+              <button class="seg-btn" data-filter="shared">🤝 Compartidas</button>
+            </div>
+            <div class="segmented playlists-view-toggle" id="playlistsViewModeTabs" title="Cambiar diseño de listas">
+              <button type="button" class="seg-btn active" data-layout="grid" aria-label="Vista en mosaico">▦ Mosaico</button>
+              <button type="button" class="seg-btn" data-layout="list" aria-label="Vista en lista">☰ Lista</button>
+            </div>
           </div>
 
           <div class="cloud-persistence-alert hidden" id="playlistsCloudAlert"></div>

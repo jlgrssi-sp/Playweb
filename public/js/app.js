@@ -1746,6 +1746,7 @@ function syncStickyHeaderMetrics() {
     }
   }
 
+  root.style.setProperty("--sticky-sub-top", `${topbarH + subH + 8}px`);
   root.style.setProperty("--sticky-scroll-pad", `${topbarH + subH + 16}px`);
 }
 

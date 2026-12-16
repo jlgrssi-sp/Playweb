@@ -12,6 +12,7 @@ import {
 import { renderQrSvg } from "./mobile.js?v=3";
 
 const PLAYLISTS_KEY = "playweb_playlists_v1";
+const PLAYLISTS_VIEW_MODE_KEY = "playweb_playlists_view_v1";
 const OWNED_PUBLIC_MIRROR_KEY = "playweb_owned_public_mirror_v1";
 const PUBLIC_CACHE_KEY = "playweb_public_cache_v1";
 const CLOUD_SEEN_IDS_KEY = "playweb_cloud_seen_ids_v1";
@@ -148,6 +149,13 @@ let privatePlaylists = [];
 let publicPlaylists = [];
 let playlists = [];
 let activeFilter = "all"; // "all" | "private" | "public" | "shared"
+let playlistsViewMode = (() => {
+  try {
+    return localStorage.getItem(PLAYLISTS_VIEW_MODE_KEY) === "list" ? "list" : "grid";
+  } catch {
+    return "grid";
+  }
+})();
 let newFormVisibility = "private";
 let importYtVisibility = "private";
 let aiPlaylistVisibility = "private";
@@ -192,7 +200,9 @@ const els = {
   collabRow: document.getElementById("newPlaylistCollabRow"),
   allowCollabCheck: document.getElementById("newPlaylistAllowCollab"),
   cancelBtn: document.getElementById("cancelNewPlaylistBtn"),
+  toolbarRow: document.getElementById("playlistsToolbarRow"),
   filterTabs: document.getElementById("playlistsFilterTabs"),
+  viewModeTabs: document.getElementById("playlistsViewModeTabs"),
   grid: document.getElementById("playlistsGrid"),
   detail: document.getElementById("playlistDetail"),
 
@@ -698,6 +708,23 @@ export async function initPlaylists(appCtx) {
       els.filterTabs.querySelectorAll(".seg-btn").forEach((b) => {
         b.classList.toggle("active", b === btn);
       });
+      renderPlaylists();
+    });
+  }
+
+  if (els.viewModeTabs) {
+    const syncViewModeBtns = () => {
+      els.viewModeTabs.querySelectorAll("[data-layout]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.layout === playlistsViewMode);
+      });
+    };
+    syncViewModeBtns();
+    els.viewModeTabs.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-layout]");
+      if (!btn) return;
+      playlistsViewMode = btn.dataset.layout === "list" ? "list" : "grid";
+      try { localStorage.setItem(PLAYLISTS_VIEW_MODE_KEY, playlistsViewMode); } catch (_) {}
+      syncViewModeBtns();
       renderPlaylists();
     });
   }
@@ -1635,6 +1662,7 @@ export function renderPlaylists() {
   if (selectedPlaylistId) {
     const pl = playlists.find((p) => p.id === selectedPlaylistId);
     if (pl) {
+      if (els.toolbarRow) els.toolbarRow.classList.add("hidden");
       if (els.filterTabs) els.filterTabs.classList.add("hidden");
       renderPlaylistDetail(pl);
       return;
@@ -1643,9 +1671,11 @@ export function renderPlaylists() {
   }
 
   setInPlaylistDetailMode(false);
+  if (els.toolbarRow) els.toolbarRow.classList.remove("hidden");
   if (els.filterTabs) els.filterTabs.classList.remove("hidden");
   els.detail.classList.add("hidden");
   els.grid.classList.remove("hidden");
+  els.grid.classList.toggle("playlists-list-view", playlistsViewMode === "list");
 
   const filtered = playlists.filter((pl) => {
     const vis = getVisibility(pl);
