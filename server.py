@@ -3407,7 +3407,7 @@ class PlayWebHandler(SimpleHTTPRequestHandler):
                     "provider": resolved.get("provider") or "",
                     "albumTitle": resolved.get("albumTitle") or "Enlace web",
                     "count": len(added_items),
-                    "firstId": added_items[-1]["id"] if added_items else "",
+                    "firstId": added_items[0]["id"] if added_items else "",
                 })
             except PermissionError as e:
                 return self.send_json(403, {"error": str(e)})

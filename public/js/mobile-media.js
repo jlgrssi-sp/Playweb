@@ -48,7 +48,7 @@ const els = {
   webModal: document.getElementById("mobileWebViewerModal"),
   webTitle: document.getElementById("mobileWebViewerTitle"),
   webUrlText: document.getElementById("mobileWebViewerUrlText"),
-  webOpenLink: document.getElementById("mobileWebViewerOpenLink"),
+  webOpenWinBtn: document.getElementById("mobileWebViewerOpenWinBtn"),
   webCopyBtn: document.getElementById("mobileWebViewerCopyBtn"),
   closeWebBtn: document.getElementById("closeMobileWebBtn"),
 };
@@ -451,11 +451,33 @@ function closeWebViewerModal() {
   if (els.webModal) els.webModal.classList.add("hidden");
 }
 
+function openWebPopupWindow(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!/^https?:\/\//i.test(url)) return null;
+  const isDesktopLike = (window.innerWidth || 1024) > 760;
+  if (!isDesktopLike) {
+    return window.open(url, "_blank", "noopener,noreferrer");
+  }
+  const availW = window.screen?.availWidth || window.innerWidth || 1280;
+  const availH = window.screen?.availHeight || window.innerHeight || 900;
+  const w = Math.min(1120, Math.max(760, Math.round(availW * 0.86)));
+  const h = Math.min(860, Math.max(600, Math.round(availH * 0.88)));
+  const left = Math.max(0, Math.round((availW - w) / 2));
+  const top = Math.max(0, Math.round((availH - h) / 2));
+  const features = `width=${w},height=${h},left=${left},top=${top},scrollbars=yes,resizable=yes,noopener,noreferrer`;
+  const win = window.open(url, "playweb_media_web_win", features);
+  if (win && typeof win.focus === "function") {
+    try { win.focus(); } catch (_) {}
+    return win;
+  }
+  return window.open(url, "_blank", "noopener,noreferrer");
+}
+
 function openWebViewerModal(item) {
   closePhotoLightbox();
   if (!item?.url) return;
   try {
-    const win = window.open(item.url, "_blank", "noopener,noreferrer");
+    const win = openWebPopupWindow(item.url);
     if (win && !win.closed) {
       closeWebViewerModal();
       return;
@@ -464,7 +486,7 @@ function openWebViewerModal(item) {
   if (!els.webModal) return;
   if (els.webTitle) els.webTitle.textContent = item.name || "Enlace web";
   if (els.webUrlText) els.webUrlText.textContent = item.url;
-  if (els.webOpenLink) els.webOpenLink.href = item.url;
+  if (els.webOpenWinBtn) els.webOpenWinBtn.dataset.webUrl = item.url;
   els.webModal.classList.remove("hidden");
 }
 
@@ -891,11 +913,14 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     if (e.target === els.photoModal) closePhotoLightbox();
   });
 
-  els.webOpenLink?.addEventListener("click", () => {
-    setTimeout(closeWebViewerModal, 150);
+  els.webOpenWinBtn?.addEventListener("click", () => {
+    const url = els.webOpenWinBtn?.dataset?.webUrl || els.webUrlText?.textContent || "";
+    if (!url) return;
+    openWebPopupWindow(url);
+    closeWebViewerModal();
   });
   els.webCopyBtn?.addEventListener("click", async () => {
-    const url = els.webUrlText?.textContent || els.webOpenLink?.href || "";
+    const url = els.webUrlText?.textContent || els.webOpenWinBtn?.dataset?.webUrl || "";
     if (!url) return;
     try {
       await navigator.clipboard.writeText(url);
