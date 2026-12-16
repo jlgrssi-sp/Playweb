@@ -603,6 +603,7 @@
                 <button type="button" class="seg-btn active" data-period="day">📅 Hoy</button>
                 <button type="button" class="seg-btn" data-period="week">🗓️ Semana</button>
                 <button type="button" class="seg-btn" data-period="month">📆 Mes</button>
+                <button type="button" class="seg-btn" data-period="all">🕰️ Más</button>
               </div>
               <select id="newsVoiceSelect" class="source-select news-voice-select" title="Elegir voz para escuchar noticias" aria-label="Voz de lectura">
                 <option value="cloud_es">✨ Voz Natural (Español)</option>
@@ -629,12 +630,19 @@
               <button type="button" class="seg-btn" data-media="video">🎬 Vídeo</button>
               <button type="button" class="seg-btn" data-media="audio">🎙️ Audio</button>
             </div>
+            <div class="segmented hidden" id="newsGroupModeTabs" role="tablist" aria-label="Agrupación temporal">
+              <button type="button" class="seg-btn active" data-group="days">📅 Por días</button>
+              <button type="button" class="seg-btn" data-group="weeks">📆 Por semanas</button>
+              <button type="button" class="seg-btn" data-group="none">☷ Todo</button>
+            </div>
             <form id="newsSearchForm" class="news-search-form">
               <input type="text" id="newsSearchInput" class="input-search" placeholder="Filtrar o buscar tema de noticias..." />
               <button type="submit" class="btn btn-primary">Buscar</button>
               <button type="button" class="btn btn-secondary hidden" id="newsClearSearchBtn" title="Limpiar filtro">✕</button>
             </form>
           </div>
+
+          <div class="chips-bar news-group-nav hidden" id="newsGroupNav" aria-label="Saltar a día o semana"></div>
 
           <div class="news-speech-banner hidden" id="newsSpeechBanner">
             <div class="news-speech-info">

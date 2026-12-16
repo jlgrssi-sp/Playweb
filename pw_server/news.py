@@ -25,7 +25,7 @@ VALID_CATEGORIES = (
     "entretenimiento",
 )
 
-VALID_PERIODS = ("day", "week", "month")
+VALID_PERIODS = ("day", "week", "month", "all")
 
 VALID_MEDIA_FILTERS = ("all", "article", "video", "audio")
 
@@ -43,6 +43,7 @@ PERIOD_LABELS = {
     "day": "Hoy",
     "week": "Esta semana",
     "month": "Este mes",
+    "all": "Histórico",
 }
 
 # Cookies de consentimiento EXCLUSIVAS para dominios de Google (no enviarlas a periódicos)
@@ -580,11 +581,20 @@ def _period_max_age_seconds(period):
         return 26 * 3600
     if period == "week":
         return 7 * 86400
-    return 31 * 86400
+    if period == "month":
+        return 31 * 86400
+    return 365 * 86400
 
 
 def _google_news_rss_url(query_text, period):
-    when_token = "when:1d" if period == "day" else ("when:7d" if period == "week" else "when:30d")
+    if period == "day":
+        when_token = "when:1d"
+    elif period == "week":
+        when_token = "when:7d"
+    elif period == "month":
+        when_token = "when:30d"
+    else:
+        when_token = "when:365d"
     q = f"{query_text} {when_token}".strip()
     return f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=es&gl=ES&ceid=ES:es"
 
@@ -615,7 +625,7 @@ def fetch_news(
         med = "all"
     clean_q = re.sub(r"\s+", " ", str(query or "").strip())[:100]
 
-    cache_key = f"news_v5:{cat}:{per}:{med}:{clean_q.lower()}"
+    cache_key = f"news_v6:{cat}:{per}:{med}:{clean_q.lower()}"
     cached = cache_get_fn(cache_key, 240)
     if cached is not None:
         return cached
@@ -771,7 +781,7 @@ def fetch_news(
             bonus += 1000
         return pts + bonus
 
-    final_items = sorted(best_by_key.values(), key=_score, reverse=True)[:42]
+    final_items = sorted(best_by_key.values(), key=_score, reverse=True)[:60]
 
     result = {
         "ok": True,

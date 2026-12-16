@@ -6,7 +6,8 @@ const METALLIC_VOICE_RE = /\b(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|
 const NATURAL_VOICE_RE = /\b(natural|neural|online|google|microsoft|siri|enhanced|mejorad[ao]|premium|studio|wavenet|elvira|alvaro|monica|m[oó]nica|paulina|luciana|helena|jorge\s*\()\b/i;
 
 let ctx = null;
-let currentPeriod = "day"; // day | week | month
+let currentPeriod = "day"; // day | week | month | all
+let currentGroupMode = "none"; // none | days | weeks
 let currentCategory = "all"; // all | espana | internacional | deportes | politica | economia | entretenimiento
 let currentMedia = "all"; // all | article | video | audio
 let currentQuery = "";
@@ -34,6 +35,8 @@ const els = {
   periodTabs: document.getElementById("newsPeriodTabs"),
   categoryTabs: document.getElementById("newsCategoryTabs"),
   mediaTabs: document.getElementById("newsMediaFilterTabs"),
+  groupModeTabs: document.getElementById("newsGroupModeTabs"),
+  groupNav: document.getElementById("newsGroupNav"),
   voiceSelect: document.getElementById("newsVoiceSelect"),
   readerVoiceSelect: document.getElementById("newsReaderVoiceSelect"),
   searchForm: document.getElementById("newsSearchForm"),
@@ -565,59 +568,197 @@ function triggerNewsPlayAudio(item) {
   }
 }
 
+function defaultGroupModeForPeriod(period) {
+  if (period === "week") return "days";
+  if (period === "month" || period === "all") return "weeks";
+  return "none";
+}
+
+function syncGroupModeUI() {
+  const showGroupToggle = currentPeriod !== "day";
+  if (els.groupModeTabs) {
+    els.groupModeTabs.classList.toggle("hidden", !showGroupToggle);
+    els.groupModeTabs.querySelectorAll(".seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.group === currentGroupMode);
+    });
+  }
+}
+
+function capitalizeEs(str) {
+  return str ? str.charAt(0).toUpperCase() + str.slice(1) : "";
+}
+
+function formatDayGroupInfo(tsSec) {
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const d = tsSec > 0 ? new Date(tsSec * 1000) : now;
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffDays = Math.round((todayStart - dayStart.getTime()) / 86400000);
+  const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  const shortMonth = d.toLocaleDateString("es-ES", {
+    day: "numeric",
+    month: "short",
+    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+  const weekday = capitalizeEs(d.toLocaleDateString("es-ES", { weekday: "long" }));
+
+  if (diffDays === 0) {
+    return { key, sortTs: dayStart.getTime(), title: `Hoy · ${weekday} ${shortMonth}`, pill: "Hoy" };
+  }
+  if (diffDays === 1) {
+    return { key, sortTs: dayStart.getTime(), title: `Ayer · ${weekday} ${shortMonth}`, pill: "Ayer" };
+  }
+  const shortWd = capitalizeEs(d.toLocaleDateString("es-ES", { weekday: "short" })).replace(".", "");
+  return { key, sortTs: dayStart.getTime(), title: `${weekday} ${shortMonth}`, pill: `${shortWd} ${shortMonth}` };
+}
+
+function formatWeekGroupInfo(tsSec) {
+  const now = new Date();
+  const todayDow = (now.getDay() + 6) % 7;
+  const thisWeekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - todayDow).getTime();
+
+  const d = tsSec > 0 ? new Date(tsSec * 1000) : now;
+  const dow = (d.getDay() + 6) % 7;
+  const weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
+  const weekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 6);
+  const diffWeeks = Math.round((thisWeekStart - weekStart.getTime()) / (7 * 86400000));
+  const key = `w_${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, "0")}-${String(weekStart.getDate()).padStart(2, "0")}`;
+
+  const startStr = weekStart.toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+  const endStr = weekEnd.toLocaleDateString("es-ES", {
+    day: "numeric",
+    month: "short",
+    ...(weekEnd.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+
+  if (diffWeeks === 0) {
+    return { key, sortTs: weekStart.getTime(), title: `Esta semana (${startStr} – ${endStr})`, pill: "Esta semana" };
+  }
+  if (diffWeeks === 1) {
+    return { key, sortTs: weekStart.getTime(), title: `Semana pasada (${startStr} – ${endStr})`, pill: "Sem. pasada" };
+  }
+  return { key, sortTs: weekStart.getTime(), title: `Semana del ${startStr} al ${endStr}`, pill: `${startStr}–${endStr}` };
+}
+
+function renderSingleNewsCardHtml(item, idx) {
+  const formatBadge =
+    item.mediaType === "video"
+      ? `<span class="news-format-badge is-video">🎬 Vídeo</span>`
+      : item.mediaType === "audio"
+      ? `<span class="news-format-badge is-audio">🎙️ Audio</span>`
+      : `<span class="news-format-badge">📰 Prensa</span>`;
+
+  const fallbackIcon = item.mediaType === "video" ? "🎬" : item.mediaType === "audio" ? "🎙️" : "📰";
+  const thumbHtml = item.image
+    ? `<img src="${ctx.escapeHtml(item.image)}" alt="" loading="lazy" onerror="this.remove()" />`
+    : `<span class="news-thumb-fallback">${fallbackIcon}</span>`;
+
+  let actionsHtml = "";
+  if (item.mediaType === "video" && item.videoId) {
+    actionsHtml = `
+      <button type="button" class="btn-mini primary" data-news-action="video" data-idx="${idx}">▶ Ver vídeo</button>
+      <button type="button" class="btn-mini" data-news-action="audio" data-idx="${idx}">🎧 Oír audio</button>
+    `;
+  } else if (item.mediaType === "audio" && item.audioUrl) {
+    actionsHtml = `
+      <button type="button" class="btn-mini primary" data-news-action="audio" data-idx="${idx}">🎧 Escuchar</button>
+      ${item.url || item.summary ? `<button type="button" class="btn-mini" data-news-action="read" data-idx="${idx}">📖 Ver ficha</button>` : ""}
+    `;
+  } else {
+    actionsHtml = `
+      <button type="button" class="btn-mini primary" data-news-action="read" data-idx="${idx}">📖 Leer</button>
+      <button type="button" class="btn-mini" data-news-action="speak" data-idx="${idx}">🎙️ Oír</button>
+    `;
+  }
+
+  return `
+    <article class="media-card news-card" data-idx="${idx}" data-news-id="${ctx.escapeHtml(item.id)}">
+      <div class="news-thumb-wrap">
+        ${thumbHtml}
+        ${formatBadge}
+      </div>
+      <div class="news-meta-row">
+        <span class="news-source-pill">${ctx.escapeHtml(item.source || "Actualidad")}</span>
+        <span>${ctx.escapeHtml(item.publishedLabel || "")}</span>
+      </div>
+      <div class="news-card-title">${ctx.escapeHtml(item.title)}</div>
+      ${item.summary ? `<div class="news-card-summary">${ctx.escapeHtml(item.summary)}</div>` : ""}
+      <div class="news-card-actions">${actionsHtml}</div>
+    </article>
+  `;
+}
+
 function renderNewsCards() {
   if (!els.grid) return;
+  syncGroupModeUI();
+
   if (!currentItems.length) {
+    els.grid.classList.remove("news-grid-grouped");
+    if (els.groupNav) {
+      els.groupNav.classList.add("hidden");
+      els.groupNav.innerHTML = "";
+    }
     els.grid.innerHTML = `<div class="empty-state">No se encontraron noticias para esta combinación de fecha, categoría y búsqueda.</div>`;
     return;
   }
 
-  els.grid.innerHTML = currentItems
-    .map((item, idx) => {
-      const formatBadge =
-        item.mediaType === "video"
-          ? `<span class="news-format-badge is-video">🎬 Vídeo</span>`
-          : item.mediaType === "audio"
-          ? `<span class="news-format-badge is-audio">🎙️ Audio</span>`
-          : `<span class="news-format-badge">📰 Prensa</span>`;
+  const activeGroupMode = currentPeriod === "day" ? "none" : currentGroupMode;
+  if (activeGroupMode === "none") {
+    els.grid.classList.remove("news-grid-grouped");
+    if (els.groupNav) {
+      els.groupNav.classList.add("hidden");
+      els.groupNav.innerHTML = "";
+    }
+    els.grid.innerHTML = currentItems.map((item, idx) => renderSingleNewsCardHtml(item, idx)).join("");
+    syncSpeechUI();
+    return;
+  }
 
-      const fallbackIcon = item.mediaType === "video" ? "🎬" : item.mediaType === "audio" ? "🎙️" : "📰";
-      const thumbHtml = item.image
-        ? `<img src="${ctx.escapeHtml(item.image)}" alt="" loading="lazy" onerror="this.remove()" />`
-        : `<span class="news-thumb-fallback">${fallbackIcon}</span>`;
+  const groupMap = new Map();
+  currentItems.forEach((item, idx) => {
+    const info =
+      activeGroupMode === "days"
+        ? formatDayGroupInfo(item.publishedTs || 0)
+        : formatWeekGroupInfo(item.publishedTs || 0);
+    if (!groupMap.has(info.key)) {
+      groupMap.set(info.key, { ...info, entries: [] });
+    }
+    groupMap.get(info.key).entries.push({ item, idx });
+  });
 
-      let actionsHtml = "";
-      if (item.mediaType === "video" && item.videoId) {
-        actionsHtml = `
-          <button type="button" class="btn-mini primary" data-news-action="video" data-idx="${idx}">▶ Ver vídeo</button>
-          <button type="button" class="btn-mini" data-news-action="audio" data-idx="${idx}">🎧 Oír audio</button>
-        `;
-      } else if (item.mediaType === "audio" && item.audioUrl) {
-        actionsHtml = `
-          <button type="button" class="btn-mini primary" data-news-action="audio" data-idx="${idx}">🎧 Escuchar</button>
-          ${item.url || item.summary ? `<button type="button" class="btn-mini" data-news-action="read" data-idx="${idx}">📖 Ver ficha</button>` : ""}
-        `;
-      } else {
-        actionsHtml = `
-          <button type="button" class="btn-mini primary" data-news-action="read" data-idx="${idx}">📖 Leer</button>
-          <button type="button" class="btn-mini" data-news-action="speak" data-idx="${idx}">🎙️ Oír</button>
-        `;
-      }
+  const groups = Array.from(groupMap.values()).sort((a, b) => b.sortTs - a.sortTs);
+  if (els.groupNav) {
+    if (groups.length >= 2) {
+      els.groupNav.innerHTML = groups
+        .map(
+          (g, i) =>
+            `<button type="button" class="chip${i === 0 ? " active" : ""}" data-jump-group="${ctx.escapeHtml(g.key)}">${ctx.escapeHtml(g.pill)} (${g.entries.length})</button>`
+        )
+        .join("");
+      els.groupNav.classList.remove("hidden");
+    } else {
+      els.groupNav.classList.add("hidden");
+      els.groupNav.innerHTML = "";
+    }
+  }
 
+  els.grid.classList.add("news-grid-grouped");
+  els.grid.innerHTML = groups
+    .map((g) => {
+      const cardsHtml = g.entries.map(({ item, idx }) => renderSingleNewsCardHtml(item, idx)).join("");
+      const countLabel = g.entries.length === 1 ? "1 noticia" : `${g.entries.length} noticias`;
       return `
-        <article class="media-card news-card" data-idx="${idx}" data-news-id="${ctx.escapeHtml(item.id)}">
-          <div class="news-thumb-wrap">
-            ${thumbHtml}
-            ${formatBadge}
-          </div>
-          <div class="news-meta-row">
-            <span class="news-source-pill">${ctx.escapeHtml(item.source || "Actualidad")}</span>
-            <span>${ctx.escapeHtml(item.publishedLabel || "")}</span>
-          </div>
-          <div class="news-card-title">${ctx.escapeHtml(item.title)}</div>
-          ${item.summary ? `<div class="news-card-summary">${ctx.escapeHtml(item.summary)}</div>` : ""}
-          <div class="news-card-actions">${actionsHtml}</div>
-        </article>
+        <section class="news-group-section" id="news-grp-${ctx.escapeHtml(g.key)}" data-group-key="${ctx.escapeHtml(g.key)}">
+          <button type="button" class="news-group-header" data-toggle-group="${ctx.escapeHtml(g.key)}" aria-expanded="true">
+            <span>${activeGroupMode === "days" ? "📅" : "📆"} ${ctx.escapeHtml(g.title)}</span>
+            <span class="news-group-header-meta">
+              <span class="news-group-count">${countLabel}</span>
+              <span class="news-group-chevron">▾</span>
+            </span>
+          </button>
+          <div class="news-group-cards">${cardsHtml}</div>
+        </section>
       `;
     })
     .join("");
@@ -652,11 +793,13 @@ export async function loadNews({ forceRefresh = false } = {}) {
 
 export function setNewsFilter({ category = null, period = null, media = null, query = null } = {}) {
   let changed = false;
-  if (period && ["day", "week", "month"].includes(period) && period !== currentPeriod) {
+  if (period && ["day", "week", "month", "all"].includes(period) && period !== currentPeriod) {
     currentPeriod = period;
+    currentGroupMode = defaultGroupModeForPeriod(currentPeriod);
     els.periodTabs?.querySelectorAll(".seg-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.period === currentPeriod);
     });
+    syncGroupModeUI();
     changed = true;
   }
   if (category && category !== currentCategory) {
@@ -701,7 +844,33 @@ export function initNews(appCtx) {
     els.periodTabs.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     currentPeriod = btn.dataset.period;
+    currentGroupMode = defaultGroupModeForPeriod(currentPeriod);
+    syncGroupModeUI();
     loadNews();
+  });
+
+  els.groupModeTabs?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn || !btn.dataset.group) return;
+    currentGroupMode = btn.dataset.group;
+    renderNewsCards();
+  });
+
+  els.groupNav?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-jump-group]");
+    if (!chip) return;
+    const key = chip.dataset.jumpGroup;
+    els.groupNav.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    const targetSec = document.getElementById(`news-grp-${key}`);
+    if (targetSec) {
+      targetSec.classList.remove("collapsed");
+      const hdr = targetSec.querySelector(".news-group-header");
+      if (hdr) hdr.setAttribute("aria-expanded", "true");
+      const chev = targetSec.querySelector(".news-group-chevron");
+      if (chev) chev.textContent = "▾";
+      targetSec.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   });
 
   els.categoryTabs?.addEventListener("click", (e) => {
@@ -767,6 +936,18 @@ export function initNews(appCtx) {
   els.speechStopBtn?.addEventListener("click", stopNewsSpeech);
 
   els.grid?.addEventListener("click", (e) => {
+    const grpToggle = e.target.closest("[data-toggle-group]");
+    if (grpToggle) {
+      const sec = grpToggle.closest(".news-group-section");
+      if (sec) {
+        const collapsed = sec.classList.toggle("collapsed");
+        grpToggle.setAttribute("aria-expanded", String(!collapsed));
+        const chev = grpToggle.querySelector(".news-group-chevron");
+        if (chev) chev.textContent = collapsed ? "▸" : "▾";
+      }
+      return;
+    }
+
     const actionBtn = e.target.closest("[data-news-action]");
     const card = e.target.closest(".news-card");
     if (!card) return;

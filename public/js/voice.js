@@ -201,6 +201,7 @@ export function parseVoiceAction(rawOrder, { inCarMode = false } = {}) {
     if (/^(hoy|dia)$/.test(mod)) payload.period = "day";
     else if (/^(semana)$/.test(mod)) payload.period = "week";
     else if (/^(mes)$/.test(mod)) payload.period = "month";
+    else if (/^(mas|historico|archivo|ano)$/.test(mod)) payload.period = "all";
     else if (/^(espana|nacional)$/.test(mod)) payload.category = "espana";
     else if (/^(internacional|mundo)$/.test(mod)) payload.category = "internacional";
     else if (/^(deportes?|futbol)$/.test(mod)) payload.category = "deportes";
