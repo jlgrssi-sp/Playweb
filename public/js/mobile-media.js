@@ -32,12 +32,23 @@ const els = {
   pinCode: document.getElementById("mobileMediaPinCode"),
   statusText: document.getElementById("mobileMediaStatusText"),
   quickRemoteBar: document.getElementById("mobileMediaQuickRemoteBar"),
-  localInput: document.getElementById("mobileMediaLocalInput"),
-  camPhotoInput: document.getElementById("mobileMediaCamPhotoInput"),
-  camVideoInput: document.getElementById("mobileMediaCamVideoInput"),
+  localInput: null,
+  galleryBtn: document.getElementById("mobileMediaGalleryBtn"),
+  camPhotoBtn: document.getElementById("mobileMediaCamPhotoBtn"),
+  camVideoBtn: document.getElementById("mobileMediaCamVideoBtn"),
   linkForm: document.getElementById("mobileMediaLinkForm"),
   linkInput: document.getElementById("mobileMediaLinkInput"),
   grid: document.getElementById("mobileMediaGrid"),
+
+  liveCamModal: document.getElementById("mobileLiveCameraModal"),
+  liveCamTitle: document.getElementById("mobileLiveCamTitle"),
+  liveCamFlipBtn: document.getElementById("mobileLiveCamFlipBtn"),
+  closeLiveCamBtn: document.getElementById("closeMobileLiveCamBtn"),
+  liveCamVideo: document.getElementById("mobileLiveCamVideo"),
+  liveCamTimer: document.getElementById("mobileLiveCamTimer"),
+  liveCamStatus: document.getElementById("mobileLiveCamStatus"),
+  liveCamSnapBtn: document.getElementById("mobileLiveCamSnapBtn"),
+  liveCamRecBtn: document.getElementById("mobileLiveCamRecBtn"),
 
   photoModal: document.getElementById("mobilePhotoViewerModal"),
   photoTitle: document.getElementById("mobilePhotoViewerTitle"),
@@ -100,17 +111,235 @@ export async function ensureLanOriginResolved() {
   return getEffectiveShareOrigin();
 }
 
-function wireMediaPickerInputs(inputs, onFiles) {
-  for (const inp of inputs) {
-    if (!inp) continue;
-    const lbl = inp.id ? document.querySelector(`label[for="${inp.id}"]`) : null;
-    lbl?.addEventListener("pointerdown", () => suspendAllVoiceForMedia(), { passive: true });
-    lbl?.addEventListener("click", () => suspendAllVoiceForMedia(), { passive: true });
-    inp.addEventListener("click", () => suspendAllVoiceForMedia(), { passive: true });
-    inp.addEventListener("change", () => {
-      const files = Array.from(inp.files || []);
-      inp.value = "";
-      if (files.length) onFiles(files);
+function triggerFreshFileInput({ accept = "image/*,video/*", multiple = true, onFiles }) {
+  suspendAllVoiceForMedia();
+  const prev = document.getElementById("pwDynMediaInput");
+  if (prev) prev.remove();
+  const inp = document.createElement("input");
+  inp.id = "pwDynMediaInput";
+  inp.type = "file";
+  inp.accept = accept;
+  if (multiple) inp.multiple = true;
+  inp.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;";
+  inp.addEventListener("change", () => {
+    const files = Array.from(inp.files || []);
+    setTimeout(() => inp.remove(), 50);
+    if (files.length) onFiles?.(files);
+  });
+  document.body.appendChild(inp);
+  inp.click();
+}
+
+let liveCamStream = null;
+let liveCamRecorder = null;
+let liveCamChunks = [];
+let liveCamTimerId = null;
+let liveCamFacing = "environment";
+let liveCamMode = "photo";
+let liveCamCallback = null;
+let liveCamBound = false;
+
+function stopLiveCamStreamOnly() {
+  if (liveCamTimerId) {
+    clearInterval(liveCamTimerId);
+    liveCamTimerId = null;
+  }
+  if (liveCamRecorder && liveCamRecorder.state !== "inactive") {
+    try { liveCamRecorder.onstop = null; liveCamRecorder.stop(); } catch (_) {}
+  }
+  liveCamRecorder = null;
+  liveCamChunks = [];
+  if (liveCamStream) {
+    try {
+      for (const tr of liveCamStream.getTracks()) tr.stop();
+    } catch (_) {}
+    liveCamStream = null;
+  }
+  if (els.liveCamVideo) {
+    try { els.liveCamVideo.srcObject = null; } catch (_) {}
+  }
+}
+
+function closeLiveCameraModal() {
+  stopLiveCamStreamOnly();
+  if (els.liveCamTimer) {
+    els.liveCamTimer.classList.add("hidden");
+    els.liveCamTimer.textContent = "● 00:00";
+  }
+  if (els.liveCamRecBtn) {
+    els.liveCamRecBtn.textContent = "🔴 Empezar vídeo";
+    els.liveCamRecBtn.disabled = false;
+  }
+  if (els.liveCamModal) els.liveCamModal.classList.add("hidden");
+  liveCamCallback = null;
+}
+
+async function startLiveCamFeed() {
+  stopLiveCamStreamOnly();
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error(window.isSecureContext === false ? "HTTPS_REQUIRED" : "NO_GETUSERMEDIA");
+  }
+  const wantsAudio = liveCamMode === "video";
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: liveCamFacing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: wantsAudio,
+    });
+  } catch (err1) {
+    stream = await navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: liveCamFacing }, audio: wantsAudio })
+      .catch(() =>
+        wantsAudio ? navigator.mediaDevices.getUserMedia({ video: true, audio: false }) : Promise.reject(err1)
+      );
+  }
+  liveCamStream = stream;
+  if (els.liveCamVideo) {
+    els.liveCamVideo.playsInline = true;
+    els.liveCamVideo.muted = true;
+    els.liveCamVideo.srcObject = stream;
+    await els.liveCamVideo.play().catch(() => {});
+  }
+}
+
+function ensureLiveCamModalBindings() {
+  if (liveCamBound) return;
+  liveCamBound = true;
+
+  els.closeLiveCamBtn?.addEventListener("click", closeLiveCameraModal);
+  els.liveCamModal?.addEventListener("click", (e) => {
+    if (e.target === els.liveCamModal) closeLiveCameraModal();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && els.liveCamModal && !els.liveCamModal.classList.contains("hidden")) {
+      closeLiveCameraModal();
+    }
+  });
+
+  els.liveCamFlipBtn?.addEventListener("click", async () => {
+    if (liveCamRecorder && liveCamRecorder.state === "recording") return;
+    liveCamFacing = liveCamFacing === "environment" ? "user" : "environment";
+    try {
+      await startLiveCamFeed();
+    } catch (_) {
+      ctx?.toast?.("No se pudo cambiar de cámara");
+    }
+  });
+
+  els.liveCamSnapBtn?.addEventListener("click", async () => {
+    const vid = els.liveCamVideo;
+    if (!vid || !vid.videoWidth || !vid.videoHeight || !liveCamCallback) {
+      ctx?.toast?.("Espera un momento a que cargue la imagen de la cámara");
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = vid.videoWidth;
+    canvas.height = vid.videoHeight;
+    const c2d = canvas.getContext("2d");
+    if (!c2d) return;
+    c2d.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.92));
+    if (!blob) return;
+    const cb = liveCamCallback;
+    closeLiveCameraModal();
+    const file = makePickedFileObject(blob, `foto_${Date.now()}.jpg`, "image/jpeg");
+    await cb([file]);
+  });
+
+  els.liveCamRecBtn?.addEventListener("click", () => {
+    if (!liveCamStream || !liveCamCallback) return;
+    if (liveCamRecorder && liveCamRecorder.state === "recording") {
+      els.liveCamRecBtn.disabled = true;
+      els.liveCamRecBtn.textContent = "⏳ Guardando vídeo...";
+      try { liveCamRecorder.stop(); } catch (_) {}
+      return;
+    }
+    if (typeof MediaRecorder === "undefined") {
+      const cb = liveCamCallback;
+      closeLiveCameraModal();
+      triggerFreshFileInput({ accept: "video/*", multiple: false, onFiles: (files) => cb?.(files) });
+      return;
+    }
+    const candidates = ["video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+    const mime =
+      typeof MediaRecorder.isTypeSupported === "function"
+        ? candidates.find((m) => MediaRecorder.isTypeSupported(m)) || ""
+        : "";
+    liveCamChunks = [];
+    const rec = mime ? new MediaRecorder(liveCamStream, { mimeType: mime }) : new MediaRecorder(liveCamStream);
+    liveCamRecorder = rec;
+    const cb = liveCamCallback;
+    const startedAt = Date.now();
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) liveCamChunks.push(ev.data);
+    };
+    rec.onstop = async () => {
+      const outType = rec.mimeType || mime || "video/mp4";
+      const ext = outType.includes("webm") ? "webm" : "mp4";
+      const blob = new Blob(liveCamChunks, { type: outType });
+      closeLiveCameraModal();
+      if (blob.size > 0 && cb) {
+        const file = makePickedFileObject(blob, `video_${Date.now()}.${ext}`, outType);
+        await cb([file]);
+      }
+    };
+    rec.start(500);
+    els.liveCamRecBtn.textContent = "⏹ Parar y enviar vídeo";
+    if (els.liveCamTimer) {
+      els.liveCamTimer.classList.remove("hidden");
+      els.liveCamTimer.textContent = "● 00:00";
+      liveCamTimerId = setInterval(() => {
+        const sec = Math.floor((Date.now() - startedAt) / 1000);
+        const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+        const ss = String(sec % 60).padStart(2, "0");
+        if (els.liveCamTimer) els.liveCamTimer.textContent = `● ${mm}:${ss}`;
+        if (sec >= 60 && liveCamRecorder?.state === "recording") {
+          liveCamRecorder.stop();
+        }
+      }, 500);
+    }
+  });
+}
+
+async function openLiveCamera({ mode = "photo", onFiles, toast }) {
+  suspendAllVoiceForMedia();
+  ensureLiveCamModalBindings();
+  liveCamMode = mode === "video" ? "video" : "photo";
+  liveCamCallback = onFiles;
+
+  if (els.liveCamTitle) {
+    els.liveCamTitle.textContent = liveCamMode === "video" ? "🎬 Grabar vídeo" : "📷 Hacer foto";
+  }
+  if (els.liveCamSnapBtn) els.liveCamSnapBtn.classList.toggle("hidden", liveCamMode !== "photo");
+  if (els.liveCamRecBtn) {
+    els.liveCamRecBtn.classList.toggle("hidden", liveCamMode !== "video");
+    els.liveCamRecBtn.textContent = "🔴 Empezar vídeo";
+    els.liveCamRecBtn.disabled = false;
+  }
+  if (els.liveCamStatus) {
+    els.liveCamStatus.textContent = "";
+    els.liveCamStatus.classList.add("hidden");
+  }
+  if (els.liveCamModal) els.liveCamModal.classList.remove("hidden");
+
+  try {
+    await startLiveCamFeed();
+  } catch (err) {
+    closeLiveCameraModal();
+    const isInsecure = window.isSecureContext === false || err?.message === "HTTPS_REQUIRED";
+    const isDenied = err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError";
+    if (isInsecure) {
+      toast?.("🔒 En HTTP sin HTTPS el navegador bloquea la cámara directa. Abre PlayWeb por HTTPS o elige desde tu galería.");
+    } else if (isDenied) {
+      toast?.("📷 Permite acceso a la Cámara en los ajustes del navegador para usarla directamente.");
+    } else {
+      toast?.("📷 Abriendo selector del sistema (en iPhone si usas icono de pantalla de inicio, ábrelo en Safari).");
+    }
+    triggerFreshFileInput({
+      accept: liveCamMode === "video" ? "video/*" : "image/*",
+      multiple: false,
+      onFiles,
     });
   }
 }
@@ -856,8 +1085,26 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     renderMobileMediaGrid();
   }
 
-  wireMediaPickerInputs([els.localInput, els.camPhotoInput, els.camVideoInput], (files) => {
-    addLocalFilesToGallery(files);
+  els.galleryBtn?.addEventListener("click", () => {
+    triggerFreshFileInput({
+      accept: "image/*,video/*",
+      multiple: true,
+      onFiles: (files) => addLocalFilesToGallery(files),
+    });
+  });
+  els.camPhotoBtn?.addEventListener("click", () => {
+    openLiveCamera({
+      mode: "photo",
+      onFiles: (files) => addLocalFilesToGallery(files),
+      toast: (msg) => ctx?.toast(msg),
+    });
+  });
+  els.camVideoBtn?.addEventListener("click", () => {
+    openLiveCamera({
+      mode: "video",
+      onFiles: (files) => addLocalFilesToGallery(files),
+      toast: (msg) => ctx?.toast(msg),
+    });
   });
 
   els.linkForm?.addEventListener("submit", async (e) => {
@@ -982,9 +1229,9 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
 export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) {
   const secBadge = document.getElementById("remoteMediaSecBadge");
   const pinCode = document.getElementById("remoteMediaPinCode");
-  const fileInput = document.getElementById("remoteMediaFileInput");
-  const camPhotoInput = document.getElementById("remoteMediaCamPhotoInput");
-  const camVideoInput = document.getElementById("remoteMediaCamVideoInput");
+  const galleryBtn = document.getElementById("remoteMediaGalleryBtn");
+  const camPhotoBtn = document.getElementById("remoteMediaCamPhotoBtn");
+  const camVideoBtn = document.getElementById("remoteMediaCamVideoBtn");
   const linkForm = document.getElementById("remoteMediaLinkForm");
   const linkInput = document.getElementById("remoteMediaLinkInput");
   const uploadStatus = document.getElementById("remoteMediaUploadStatus");
@@ -1134,8 +1381,26 @@ export function initMobileRemoteMediaTab({ getCtrlCreds, sendCmd, toast } = {}) 
     }
   }
 
-  wireMediaPickerInputs([fileInput, camPhotoInput, camVideoInput], async (files) => {
-    await uploadFilesToPairedScreen(files);
+  galleryBtn?.addEventListener("click", () => {
+    triggerFreshFileInput({
+      accept: "image/*,video/*",
+      multiple: true,
+      onFiles: (files) => uploadFilesToPairedScreen(files),
+    });
+  });
+  camPhotoBtn?.addEventListener("click", () => {
+    openLiveCamera({
+      mode: "photo",
+      onFiles: (files) => uploadFilesToPairedScreen(files),
+      toast,
+    });
+  });
+  camVideoBtn?.addEventListener("click", () => {
+    openLiveCamera({
+      mode: "video",
+      onFiles: (files) => uploadFilesToPairedScreen(files),
+      toast,
+    });
   });
 
   linkForm?.addEventListener("submit", async (e) => {

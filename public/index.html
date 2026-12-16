@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="./styles.css?v=25" />
+  <link rel="stylesheet" href="./styles.css?v=26" />
   <link rel="stylesheet" href="./mobile.css?v=8" />
 </head>
 <body>
@@ -701,12 +701,9 @@
               <h3>Conecta tu móvil de forma privada y segura</h3>
               <p class="subtitle" id="mobileMediaStatusText">Escanea este código QR con tu móvil para enviar fotos, vídeos o enlaces web directamente a esta pantalla.</p>
               <div class="mobile-media-connect-actions">
-                <label class="btn btn-primary" for="mobileMediaLocalInput" data-no-voice-autostart="1" style="cursor:pointer;">📱 Elegir fotos y vídeos</label>
-                <label class="btn btn-secondary" for="mobileMediaCamPhotoInput" data-no-voice-autostart="1" style="cursor:pointer;">📷 Hacer foto</label>
-                <label class="btn btn-secondary" for="mobileMediaCamVideoInput" data-no-voice-autostart="1" style="cursor:pointer;">🎬 Grabar vídeo</label>
-                <input type="file" id="mobileMediaLocalInput" multiple accept="image/*,video/*" class="hidden" />
-                <input type="file" id="mobileMediaCamPhotoInput" accept="image/*" capture="environment" class="hidden" />
-                <input type="file" id="mobileMediaCamVideoInput" accept="video/*" capture="environment" class="hidden" />
+                <button type="button" class="btn btn-primary" id="mobileMediaGalleryBtn" data-no-voice-autostart="1">📱 Elegir fotos y vídeos</button>
+                <button type="button" class="btn btn-secondary" id="mobileMediaCamPhotoBtn" data-no-voice-autostart="1">📷 Hacer foto</button>
+                <button type="button" class="btn btn-secondary" id="mobileMediaCamVideoBtn" data-no-voice-autostart="1">🎬 Grabar vídeo</button>
               </div>
               <form id="mobileMediaLinkForm" class="mobile-media-album-form">
                 <input type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="mobileMediaLinkInput" class="input-search" placeholder="Pega enlace web (iCloud, Google Fotos o URL)..." required />
@@ -1233,6 +1230,28 @@
     </div>
   </div>
 
+  <!-- MODAL CÁMARA EN DIRECTO (EVITA VISOR NEGRO EN iOS PWA / SAFARI) -->
+  <div class="modal-backdrop hidden mobile-live-cam-backdrop" id="mobileLiveCameraModal">
+    <div class="modal-card mobile-live-cam-card">
+      <div class="modal-header">
+        <div style="font-weight:700;" id="mobileLiveCamTitle">📷 Cámara</div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn-mini" id="mobileLiveCamFlipBtn" title="Cambiar entre cámara trasera y frontal">🔄 Girar</button>
+          <button type="button" class="icon-btn" id="closeMobileLiveCamBtn" aria-label="Cerrar cámara">✕</button>
+        </div>
+      </div>
+      <div class="mobile-live-cam-stage">
+        <video id="mobileLiveCamVideo" autoplay playsinline muted></video>
+        <div class="mobile-live-cam-timer hidden" id="mobileLiveCamTimer">● 00:00</div>
+      </div>
+      <div id="mobileLiveCamStatus" class="subtitle hidden" style="font-size:0.82rem;text-align:center;"></div>
+      <div class="mobile-live-cam-actions">
+        <button type="button" class="btn btn-primary" id="mobileLiveCamSnapBtn" style="flex:1;justify-content:center;padding:13px 16px;">📷 Capturar foto</button>
+        <button type="button" class="btn btn-danger hidden" id="mobileLiveCamRecBtn" style="flex:1;justify-content:center;padding:13px 16px;">🔴 Empezar vídeo</button>
+      </div>
+    </div>
+  </div>
+
   <!-- OVERLAY MANDO A DISTANCIA EN EL MÓVIL -->
   <div class="remote-ctrl-overlay hidden" id="remoteControllerOverlay" role="dialog" aria-label="Mando a distancia PlayWeb">
     <div class="remote-ctrl-card">
@@ -1341,20 +1360,17 @@
           <span id="remoteMediaSecBadge">🔒 Conexión privada activa</span>
           <span>PIN: <strong id="remoteMediaPinCode">----</strong></span>
         </div>
-        <label for="remoteMediaFileInput" data-no-voice-autostart="1" class="btn btn-primary remote-media-pick-btn">
+        <button type="button" id="remoteMediaGalleryBtn" data-no-voice-autostart="1" class="btn btn-primary remote-media-pick-btn">
           📱 Elegir fotos y vídeos del móvil
-        </label>
+        </button>
         <div class="mobile-media-picker-grid" style="margin-top:8px;">
-          <label for="remoteMediaCamPhotoInput" data-no-voice-autostart="1" class="btn btn-secondary remote-media-pick-btn" style="padding:10px 12px;font-size:0.88rem;">
+          <button type="button" id="remoteMediaCamPhotoBtn" data-no-voice-autostart="1" class="btn btn-secondary remote-media-pick-btn" style="padding:10px 12px;font-size:0.88rem;">
             📷 Hacer foto
-          </label>
-          <label for="remoteMediaCamVideoInput" data-no-voice-autostart="1" class="btn btn-secondary remote-media-pick-btn" style="padding:10px 12px;font-size:0.88rem;">
+          </button>
+          <button type="button" id="remoteMediaCamVideoBtn" data-no-voice-autostart="1" class="btn btn-secondary remote-media-pick-btn" style="padding:10px 12px;font-size:0.88rem;">
             🎬 Grabar vídeo
-          </label>
+          </button>
         </div>
-        <input type="file" id="remoteMediaFileInput" multiple accept="image/*,video/*" class="hidden" />
-        <input type="file" id="remoteMediaCamPhotoInput" accept="image/*" capture="environment" class="hidden" />
-        <input type="file" id="remoteMediaCamVideoInput" accept="video/*" capture="environment" class="hidden" />
         <form id="remoteMediaLinkForm" class="mobile-media-album-form" style="margin-top:8px;">
           <input type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="remoteMediaLinkInput" class="input-search" placeholder="Pega enlace web (iCloud, Google Fotos, URL)..." required />
           <button type="submit" class="btn btn-secondary">📺 Mostrar</button>
@@ -1391,6 +1407,6 @@
   <!-- TOAST -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script type="module" src="./js/app.js?v=39"></script>
+  <script type="module" src="./js/app.js?v=40"></script>
 </body>
 </html>
