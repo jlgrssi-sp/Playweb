@@ -1017,11 +1017,13 @@
     overflow: hidden;
   }
 
-  /* Vídeos, Listas, Favoritos e IPTV: 1 columna legible */
+  /* Vídeos, Listas, Favoritos, Noticias e IPTV: 1 columna legible */
   .video-grid,
   #playlistsGrid,
   #favoritesGrid,
-  #iptvItemsGrid {
+  #iptvItemsGrid,
+  #newsGrid,
+  #newsGrid .news-group-cards {
     grid-template-columns: 1fr !important;
   }
 
@@ -1239,8 +1241,74 @@
   .news-speech-controls {
     justify-content: flex-end;
   }
-  .news-grid {
-    grid-template-columns: 1fr;
+  #newsGrid.cards-grid.news-grid,
+  #newsGrid .news-group-cards {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+
+  .news-card {
+    display: grid !important;
+    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+    column-gap: 12px;
+    row-gap: 4px;
+    min-height: 0 !important;
+    padding: 12px !important;
+  }
+
+  .news-thumb-wrap {
+    grid-column: 1;
+    grid-row: 1 / 4;
+    width: 88px !important;
+    height: 88px !important;
+    aspect-ratio: 1 / 1 !important;
+    border-radius: 10px !important;
+    align-self: start;
+  }
+
+  .news-format-badge {
+    top: 4px;
+    left: 4px;
+    padding: 2px 6px;
+    font-size: 0.64rem;
+  }
+
+  .news-meta-row {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .news-card-title {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 0.96rem !important;
+    line-height: 1.32 !important;
+    -webkit-line-clamp: 4 !important;
+  }
+
+  .news-card-summary {
+    grid-column: 2;
+    grid-row: 3;
+    font-size: 0.8rem !important;
+    -webkit-line-clamp: 2 !important;
+  }
+
+  .news-card-actions {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    padding-top: 8px;
+    margin-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  html[data-theme="light"] .news-card-actions {
+    border-top-color: rgba(15, 23, 42, 0.08);
+  }
+
+  .news-card-actions .btn-mini {
+    min-height: 36px;
+    font-size: 0.82rem;
   }
   .modal-card.news-reader-card {
     width: 96vw;
