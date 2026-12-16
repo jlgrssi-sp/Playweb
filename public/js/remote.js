@@ -6,7 +6,7 @@ import {
   generateE2eKeyB64,
   getEffectiveShareOrigin,
   initMobileRemoteMediaTab,
-} from "./mobile-media.js?v=5";
+} from "./mobile-media.js?v=6";
 
 const REMOTE_ROOM_STORAGE = "playweb_remote_host_v1";
 const REMOTE_RECENT_ROOMS_KEY = "playweb_remote_recent_rooms_v1";

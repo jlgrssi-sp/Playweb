@@ -49,7 +49,7 @@ const els = {
   webTitle: document.getElementById("mobileWebViewerTitle"),
   webUrlText: document.getElementById("mobileWebViewerUrlText"),
   webOpenLink: document.getElementById("mobileWebViewerOpenLink"),
-  webFrame: document.getElementById("mobileWebViewerFrame"),
+  webCopyBtn: document.getElementById("mobileWebViewerCopyBtn"),
   closeWebBtn: document.getElementById("closeMobileWebBtn"),
 };
 
@@ -449,16 +449,22 @@ function closePhotoLightbox() {
 
 function closeWebViewerModal() {
   if (els.webModal) els.webModal.classList.add("hidden");
-  if (els.webFrame) els.webFrame.src = "about:blank";
 }
 
 function openWebViewerModal(item) {
   closePhotoLightbox();
-  if (!els.webModal || !item?.url) return;
+  if (!item?.url) return;
+  try {
+    const win = window.open(item.url, "_blank", "noopener,noreferrer");
+    if (win && !win.closed) {
+      closeWebViewerModal();
+      return;
+    }
+  } catch (_) {}
+  if (!els.webModal) return;
   if (els.webTitle) els.webTitle.textContent = item.name || "Enlace web";
   if (els.webUrlText) els.webUrlText.textContent = item.url;
   if (els.webOpenLink) els.webOpenLink.href = item.url;
-  if (els.webFrame) els.webFrame.src = item.url;
   els.webModal.classList.remove("hidden");
 }
 
@@ -885,6 +891,19 @@ export function initMobileMediaView(appCtx, remoteCtrl) {
     if (e.target === els.photoModal) closePhotoLightbox();
   });
 
+  els.webOpenLink?.addEventListener("click", () => {
+    setTimeout(closeWebViewerModal, 150);
+  });
+  els.webCopyBtn?.addEventListener("click", async () => {
+    const url = els.webUrlText?.textContent || els.webOpenLink?.href || "";
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      ctx?.toast("📋 Enlace copiado");
+    } catch (_) {
+      ctx?.toast(url);
+    }
+  });
   els.closeWebBtn?.addEventListener("click", closeWebViewerModal);
   els.webModal?.addEventListener("click", (e) => {
     if (e.target === els.webModal) closeWebViewerModal();
